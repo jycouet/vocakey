@@ -315,6 +315,13 @@ or mailto. `npm run check:links` (in CI after the build) checks every link in th
 to `DOCS` in `web/src/lib/docs.ts` and its name and one-line description to `docs.pages` in `copy.ts`; an image it
 shows must be in `IMAGES` in `server/docs.ts`. `docs/streaming-transcription.md` is deliberately not published.
 
+The published docs are for people who use the device and are not technical: very simple language, nothing about how it
+works inside. The site's Hardware and Security pages are `docs/boards.md` and `docs/what-is-saved.md` (the slugs stay
+`hardware` and `security`). `docs/hardware.md` and `docs/security.md` are the developer's references: by the owner's
+decision they are not published, they keep their names because the code and this file cite them, and each short page
+ends with a link to its reference. The owner's line for the Security page: it says that the device saves the API key
+and the Wi-Fi password, to keep in mind if it is lost or given away, without drama and without a word on encryption.
+
 ## Working with the physical board
 
 - The attached board may be someone's configured device: on their Wi-Fi, paired to their computer. A real press of
