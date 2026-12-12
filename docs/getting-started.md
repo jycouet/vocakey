@@ -1,182 +1,212 @@
 # Getting started
 
-VocaKey is a keyboard you talk to. Hold the button, speak, let go, and your
-words are typed wherever your cursor is. This guide takes you from a new board
-to your first dictation.
+VocaKey is a keyboard you talk to. Hold the button, speak, and let go. Your
+words are typed on your computer, where the cursor is.
+
+This guide takes you from a new board to your first dictation.
 
 ## What you need
 
-- **The board:** Waveshare's
+- **The board.** Waveshare's
   [ESP32-S3-Touch-AMOLED-1.8](https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm?&aff_id=202794)
-  (affiliate link), about $30. Get the **V2**: Waveshare sells two boards under
-  that name, and VocaKey runs on V2 only
-  ([how to tell them apart](hardware.md#which-board)).
+  (affiliate link), about $30. Buy the **V2**: there are two versions with the
+  same name, and VocaKey works on V2 only. [Hardware](boards.md) says how to
+  check.
 - **A USB-C cable that carries data.** Some cables only charge.
-- **Chrome or Edge on a computer**, to install it.
-- **A speech service:** an OpenAI API key, another OpenAI-compatible service,
-  or a server on your own network, which may need no key at all.
-- **A phone**, or anything else with Wi-Fi, for the setup.
+- **A computer with the Chrome or Edge browser.** You install VocaKey from
+  it.
+- **A phone**, or anything else with Wi-Fi. You set VocaKey up from it.
+- **An API key from OpenAI.** VocaKey sends each recording to a speech service
+  on the internet, which turns it into text. An API key is a long code that
+  works as a password: it lets VocaKey use the service on your account. You
+  make one at
+  [platform.openai.com/api-keys](https://platform.openai.com/api-keys), and
+  OpenAI charges for what you use. Another service, or one you run at home,
+  works too: see [Custom endpoints](custom-endpoints.md).
 
 ## 1. Install VocaKey
 
+The board has two buttons on its right edge: **BOOT** above the USB port, and
+**PWR** below it. You only need them here if something goes wrong.
+
 1. Plug the board into your computer.
-2. Open the [install page](https://vocakey.dev/#install) in
-   Chrome or Edge, and click **Install VocaKey**.
-3. Pick the board in the list the browser shows, and click **Connect**.
-4. In the installer's window, click **Install VocaKey**.
-5. The installer asks whether to erase the device first. On a board that is
-   new to you (new, second-hand, or one that ran other firmware), tick **Erase
-   device**, so nothing of its old firmware or its last owner stays behind.
-   Then click **Next**.
-6. Click **Install**, and let the install finish. It takes a minute or two.
+2. On the computer, open the [install page](https://vocakey.dev/#install) in
+   Chrome or Edge.
+3. Click **Install VocaKey**.
+4. The browser shows a list. Pick the board in it, and click **Connect**.
+5. A window opens. Click **Install VocaKey** in it.
+6. It asks whether to erase the device. Tick the **Erase device** box: this
+   clears whatever the board had on it before. Then click **Next**.
+7. Click **Install**, and wait a minute or two.
 
-Both buttons are on the board's right edge: **BOOT** above the USB port, and
-**PWR** below it. If the installer can't connect to the board, start it in
-download mode and try again: switch it off (hold PWR until the screen goes
-dark), then hold BOOT, tap PWR, and let go of BOOT.
+When the installer says the install is complete, wait a few seconds. The
+board starts VocaKey by itself.
 
-A few seconds after the installer says the install is complete, the board
-starts VocaKey by itself. If the screen stays dark, switch the board off
-and on: hold PWR for six seconds, then tap it. Without a battery, unplugging the
-cable and plugging it in again does the same.
+**If something goes wrong**
+
+- **The board is not in the list, or the installer can't connect to it.**
+  Check the cable first: some only charge. Then hold PWR until the screen goes
+  dark. Hold BOOT, tap PWR, and let go of BOOT. The screen stays dark, and the
+  board waits for an install. Start again from step 3.
+- **The screen stays dark after the install.** Hold PWR for six seconds, to
+  switch the board off. Then tap PWR, to switch it on. If you bought the board
+  without a battery, you can unplug the cable and plug it in again instead.
 
 ## 2. Set it up
 
-The first time it starts, VocaKey has no Wi-Fi to join. So it makes a Wi-Fi
-hotspot of its own and shows how to join it:
+VocaKey needs to know your Wi-Fi and your API key. You tell it from your
+phone.
+
+The first time it starts, VocaKey makes a small Wi-Fi network of its own (a
+hotspot), and shows how to join it:
 
 ![The setup screen: a QR code, the hotspot's name, VocaKey-5E1A, and its password](../web/src/lib/screen/frames/still-setup.webp)
 
-1. Scan the QR code with your phone's camera to join the hotspot. Or join it
-   by hand: its name and password are under the code. The name is `VocaKey-`
-   and four characters. It belongs to this device and never changes. The
-   password is new every time the device starts.
-2. A setup page opens by itself. If it doesn't, open `http://192.168.4.1`, as
-   the screen says.
-3. Fill in the page:
-   - **Wi-Fi:** pick your network from the list (or type its name), and
-     enter its password.
-   - **Transcription:** paste your **API key**. The defaults are for OpenAI. For
-     another service, or a server of your own, change the endpoint and the
-     model too ([custom endpoints](custom-endpoints.md)).
-   - **Keyboard:** pick the layout your *computer* is set to. The two must
-     match, or accented letters and symbols come out wrong.
-4. Tap **Save and connect**. The device saves your settings and joins your
-   Wi-Fi. When its screen says **Ready**, it's set up. If it isn't plugged
-   into a computer, it says **Not ready** and **No computer connected** until
-   you [connect it](#3-connect-it-to-your-computer).
+1. Point your phone's camera at the QR code, and join the hotspot it offers.
+   You can also join it by hand: its name and password are under the code. The
+   name is `VocaKey-` and four letters or digits.
+2. A setup page opens on your phone. If it doesn't, open `http://192.168.4.1`
+   in the phone's browser.
+3. Under **Wi-Fi**, pick your network from the list, or type its name. Then
+   enter its password.
+4. Under **Transcription**, paste your **API key**.
+5. Under **Keyboard**, pick the layout your computer is set to. That is its
+   keyboard language: English (US), Deutsch and so on. You find it in your
+   computer's keyboard settings. If the two don't match, some letters and
+   symbols come out wrong.
+6. Tap **Save and connect**.
 
-**Your API key is stored unencrypted on the device.** Anyone who has the
-device and a USB cable can read the key. Use a key made just for VocaKey, with a spending
-limit if your provider offers one, and erase the device (**Erase stored
-credentials** on the settings page) before it leaves your hands.
-[Security](security.md) explains why.
+VocaKey saves your settings and joins your Wi-Fi. When its screen says
+**Ready**, it is set up. If it says **Not ready** and **No computer
+connected**, that is fine: connecting it is the next step.
+
+VocaKey keeps your Wi-Fi password and your API key. Keep that in mind if you
+lose it or give it away: [Security](what-is-saved.md) says what to do then.
+
+**If something goes wrong**
+
+- **Your Wi-Fi network is not in the list.** VocaKey can only join 2.4 GHz
+  Wi-Fi. Almost every router has it, sometimes under a second network name.
+- **The screen says Not ready and Wi-Fi not connected.** VocaKey could not
+  join your Wi-Fi. Check the network and its password: on VocaKey, tap the
+  gear button, then Wi-Fi, then **Setup hotspot**. The setup screen comes
+  back, and you can do the steps again.
 
 ## 3. Connect it to your computer
 
-**Over USB:** plug it in. Your computer sees an ordinary keyboard, so there is
-nothing to install.
+Your computer sees VocaKey as an ordinary keyboard. There is nothing to
+install.
 
-**Over Bluetooth:** open your computer's Bluetooth settings and pair with
-`VocaKey-` and its four characters, the same name as the hotspot. A computer
-can pair:
+**With the cable:** plug VocaKey into your computer. That is all.
 
-- while nothing is paired yet;
-- in the first three minutes after the device is switched on;
-- for three minutes after you tap **Pair a computer** in Settings → Bluetooth.
+**Over Bluetooth:** open your computer's Bluetooth settings, pick `VocaKey-`
+and its four letters or digits, and connect. This is called pairing. You do it
+once: after that, the two find each other by themselves. The name is the same
+as the hotspot's. VocaKey also shows it on its Bluetooth screen: tap the gear
+button, then Bluetooth.
 
-Once a computer is paired, and while Bluetooth is on, VocaKey types over
-Bluetooth only, even with a USB cable plugged in.
+Under **Ready**, the screen says how VocaKey types: **USB keyboard** or
+**Bluetooth keyboard**.
 
-The line under **Ready** says where it types: **USB keyboard** or **Bluetooth
-keyboard**.
+Good to know:
 
-Bluetooth is on by default, and until a computer is paired, anyone nearby can
-pair with it. So pair yours straight away. If you only use USB, switch
-Bluetooth off in Settings → Bluetooth.
-[More on Bluetooth](security.md#bluetooth).
+- Once a computer is paired over Bluetooth, VocaKey types over Bluetooth only,
+  even with the cable plugged in. To type over the cable again, switch
+  Bluetooth off on that Bluetooth screen.
+- To pair another computer later, tap **Pair a computer** on the same screen.
+  You then have three minutes to pair it.
+- If you only use the cable, switch Bluetooth off. Until a computer is paired,
+  any computer nearby can pair with VocaKey.
 
 ## 4. Talk
 
-- **Talk:** hold the big button on the screen, or BOOT, and speak. Let go,
-  and your words are typed where your cursor is. A recording can last two
-  minutes. The ring around the button fills as you talk, and turns amber for
-  the last 15 seconds.
-- **Send:** once something is typed, the **Send** and **Undo** buttons beside
-  the big button light up. Send presses Enter, or the Send key you picked in
-  the settings. A tap of BOOT sends too. To say more before you send, hold
-  BOOT again.
-- **Undo:** Undo deletes what was just typed. Tap it again to delete the
-  dictation before that, as far back as your last Send. A tap of PWR is Undo
-  too.
-- **Phrases:** save up to ten texts you use often on the settings page, under
-  **Phrases**. On the device, the speech-bubble button next to Settings opens
-  them. Tap one to type it and send it.
-- **Switch off:** hold PWR for four seconds. A ring on the screen counts down.
-  A short press of PWR switches it on again.
+This is VocaKey's main screen:
+
+![The main screen: Ready and USB keyboard at the top, the big button in the middle with Undo on its left and Send on its right, and the Settings and Phrases buttons below](../web/src/lib/screen/frames/still-usb.webp)
+
+1. On your computer, click where the words should go.
+2. Hold the big button in the middle, and speak.
+3. When you are done, let go. A moment later, your words are typed.
+
+The two buttons on the board's side work too:
+
+| | On the screen | On the side |
+|---|---|---|
+| **Talk** | Hold the big button | Hold BOOT |
+| **Send** | Tap the paper plane, on the right | Tap BOOT |
+| **Undo** | Tap the round arrow, on the left | Tap PWR |
+| **Switch off** | | Hold PWR for four seconds |
+| **Switch on** | | Press PWR |
+
+- **Talk:** you can talk for two minutes at a time. The ring around the button
+  fills as you talk, and turns amber for the last 15 seconds. At two minutes,
+  VocaKey stops and types what you said.
+- **Send** presses Enter for you, or the Send key you picked in the settings.
+  To say more before you send, hold the button and talk again.
+- **Undo** deletes what was just typed. Tap it again to delete what was typed
+  before that, as far back as your last Send.
+- Send and Undo light up once something is typed.
+- **Phrases** are texts you use often. You save up to ten on the settings
+  page, under **Phrases**. On VocaKey, tap the speech-bubble button, then tap
+  a phrase. VocaKey types it and sends it.
 
 ## 5. Change settings
 
-**On the device:** the gear button, at the left under the big button, opens
-Settings: Wi-Fi, Bluetooth, the keyboard layout, the Send key, Display, Sound,
-Updates and About.
+**On VocaKey:** tap the gear button, at the left under the big button. It
+opens Settings: Wi-Fi, Bluetooth, Keyboard, Send key, Display, Battery saver,
+Sound, Updates and About.
 
-**From a browser:** the setup page is on your network too, behind a PIN. On
-the device, open Settings → Wi-Fi to see the page's address and its six-digit
-PIN. Open that address in a browser on the same network, and enter the PIN.
-Your browser remembers it for next time. Five wrong PINs lock the page until
-you open that Wi-Fi screen on the device again, and **New PIN** there gives you
-a new one.
+**From a browser:** the setup page is on your Wi-Fi too.
 
-On your network the page isn't encrypted. To change your API key without
-sending it across the network, tap **Setup hotspot** on that same screen and
-change it from the setup page.
+1. On VocaKey, tap the gear button, then Wi-Fi. The screen shows the page's
+   address and a six-digit PIN.
+2. On a phone or computer on the same Wi-Fi, open that address in a browser.
+3. Enter the PIN. Your browser remembers it for next time.
+4. Change what you want, and tap **Save**.
 
-**Keep a copy:** **Export settings**, under **Settings file** on the page,
-saves your settings to a file. It holds your Wi-Fi password and API key as
-plain text, so keep it as safe as the key. **Import settings** fills the page
-in from a file.
+After five wrong PINs, the page locks. To unlock it, open that Wi-Fi screen on
+VocaKey again. **New PIN** on that screen gives you a new PIN.
+
+**Keep a copy:** on the settings page, under **Settings file**, **Export
+settings** saves your settings to a file. The file holds your Wi-Fi password
+and your API key, so keep it somewhere safe. **Import settings** fills the
+page in from a file. Then save.
 
 ## 6. Update
 
 New versions install from the same
-[install page](https://vocakey.dev/#install), and your settings
-stay: Wi-Fi, API key, PIN, phrases, preferences and the Bluetooth pairing.
+[install page](https://vocakey.dev/#install). Your settings stay.
 
-1. Leave the device on, plugged into your computer.
-2. Click **Install VocaKey**, pick VocaKey in the list, and click **Connect**.
-3. The page asks the device to restart for the update. Tap **Restart** on its
-   screen. (If it is set to update without asking, it restarts by itself.)
-4. The first time, the page then asks you to pick it once more: click
-   **Continue**, pick it, and click **Connect**. Your browser remembers it after
-   that.
-5. In the installer's window, click **Install VocaKey**.
-6. When the installer asks whether to erase the device, leave **Erase device**
-   unticked, and click **Next**. Ticking it erases everything, your settings
-   included, for a fresh start.
-7. Click **Install**. The device starts again with your settings. If the
-   screen stays dark, switch it off and on as in [Install](#1-install-vocakey).
+1. Leave VocaKey switched on, and plug it into your computer.
+2. Open the install page, and click **Install VocaKey**.
+3. Pick VocaKey in the list, and click **Connect**.
+4. VocaKey asks on its screen whether to restart. Tap **Restart**.
+5. The first time you update from a browser, the page asks you to pick VocaKey
+   once more. Click **Continue**, pick it, and click **Connect**.
+6. A window opens. Click **Install VocaKey** in it.
+7. It asks whether to erase the device. Leave the **Erase device** box
+   unticked, and click **Next**. Ticking it erases all your settings.
+8. Click **Install**, and wait. VocaKey starts again with your settings.
 
-No question on its screen? Its firmware is older than the question. Start it in
-download mode with the buttons instead, as in [Install](#1-install-vocakey):
-switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR,
-and let go of BOOT. Then click **Install VocaKey**.
+**If something goes wrong**
 
-A copy of your settings is still worth keeping: **Export settings**, as above.
-After an erase, the device starts with its setup screen, and **Import
-settings** on the setup page fills everything in from the file. If your phone
-can't open the file there, use **Paste a file's text instead**. The Bluetooth
-pairing is never in the file: remove VocaKey from your computer's Bluetooth
-settings and pair it again.
+- **VocaKey doesn't ask to restart.** Its version is too old to ask. Use the
+  buttons instead: hold PWR until the screen goes dark, then hold BOOT, tap
+  PWR, and let go of BOOT. Then click **Install VocaKey** again.
+- **The screen stays dark after the update.** Switch VocaKey off and on, as in
+  [Install](#1-install-vocakey).
 
-Building VocaKey yourself? `tools/flash.sh` updates it over the same cable and
-keeps your settings. It asks the device first: tap **Restart** on its screen.
-See [Flash](../README.md#flash) in the README.
+**Starting fresh:** after an erase, VocaKey shows its setup screen again, as
+in [Set it up](#2-set-it-up). If you kept a settings file, **Import settings**
+on the setup page fills everything in. If your phone can't open the file
+there, use **Paste a file's text instead**. Bluetooth is not in the file:
+remove VocaKey from your computer's Bluetooth settings, and pair it again.
 
 ## Where to go next
 
-- [Custom endpoints](custom-endpoints.md): another speech service, or a
-  server of your own.
-- [Security](security.md): where your key is kept, and who could read it.
-- [Hardware](hardware.md): the board, its pins, and how VocaKey drives it.
-- [The README](../README.md): build the firmware yourself.
+- [Custom endpoints](custom-endpoints.md): another speech service, or one you
+  run at home.
+- [Security](what-is-saved.md): what VocaKey saves, and what to do if you lose
+  it.
+- [Hardware](boards.md): the board VocaKey runs on.
+- [The README](../README.md): for developers.
