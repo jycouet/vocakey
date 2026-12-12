@@ -27,11 +27,17 @@ static const char *TAG = "board";
  * board_audio_wake() and board_audio_amp() drive it, and nothing else may. */
 #define PA_ENABLE_GPIO 46
 
-/* From its enable going high until the amplifier passes sound. Measured on
- * the board with the microphone: a tone that would sound 110-148 ms after the
- * enable is not heard at all, one at 140-178 ms is heard from 160 ms on, one
- * from 160 ms is whole. With a margin. */
-#define AMP_START_US 180000
+/* From its enable going high until the amplifier passes sound. It is the
+ * NS4150B's own start-up, silent and then all at once: its datasheet gives
+ * 120 ms. Measured on the board with the microphone, a tone already playing
+ * through the DAC when the enable goes high is heard from 157.4-159.2 ms on,
+ * at full level from the first 5 ms (14 starts), the same whether the
+ * amplifier had been off for 20 ms or 10 s. Neither the codec nor its driver
+ * adds to it: with the amplifier on, a tone written right behind the codec's
+ * wake plays in full. A tone written here starts within one DMA buffer, and
+ * its envelope is near silence for its first milliseconds: 165 ms leaves
+ * 6 ms over the latest start seen. */
+#define AMP_START_US 165000
 
 /* The amplifier runs from 5 V and the codec's DAC from 3.3 V. esp_codec_dev
  * turns these into a fixed hardware gain (20*log10(3.3/5) = -3.6 dB) that it
