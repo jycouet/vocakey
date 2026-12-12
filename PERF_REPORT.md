@@ -140,6 +140,61 @@ pace and boot did not move (two `perf_run.py run`s of each, and four zeroed `kbd
 2 KB lower (151 KB free at Ready on the shipping build, the largest block 76 KB): `docs/hardware.md` has the numbers, what the sleep costs, and what was left alone (Wi-Fi's own power
 saving, which is most of the time still awake).
 
+**Fewer wake-ups while it sleeps (12 December 2026, PR #31).** #19's dark legs woke the chip about 22 times a
+second: 10.8 for Wi-Fi's beacons, 6.3 for Bluetooth, the rest the firmware's own timers and lwIP's. Two changes were
+built for that, both only while it is quiet (Battery saver on, dark, no computer on USB), and then measured on the
+board: one stays, one was taken out again.
+
+| What | Change | Measured |
+|---|---|---|
+| Wi-Fi's beacons | One beacon in three (`WIFI_PS_MAX_MODEM`, `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`), every beacon again the moment the quiet ends, and for half a minute after a request to the settings page. With Bluetooth up the listen interval counts only with ESP-IDF's coexistence power management (`CONFIG_ESP_COEX_POWER_MANAGEMENT`, `esp_wifi_coex_pwr_configure()`): without it the coexistence scheme's one-beacon period decides, which is why `WIFI_PS_MAX_MODEM` alone had changed nothing (the "Not this" under L4). Uploads still run with `WIFI_PS_NONE` (L4), and win | **Kept.** 0.1045 → 0.0828 W. Wi-Fi's wake-ups 9.9 → 3.6 a second, asleep 70.9 → 79.7 % of the time |
+| The firmware's timers | Every wait by the clock on one 200 ms grid (a core module with its host test, a Halo patch, call sites in the touch task's look at the power chip, the dark frames, the UI worker, rotation, the `diag` line and the state machine, whose tick went to 0.4 s). With it, the battery and the worker's look at the network were not read while nothing showed them | **Removed.** 0 ± 2 mW: 1.7 naps a second fewer, the time asleep the same |
+| Bluetooth | Nothing changed, and nothing here can. It wakes more often than its latency says (2.9 a second on a Mac's link, 3 to 9.5 measured) because the Mac sends channel map updates: at each the controller listens to about 30 connection events in a row, 2 to 14 times a minute. And ESP-IDF wakes the chip 7 % of each Bluetooth sleep early. `radio` on a bring-up console counts both | The runs: 4.5 a minute over an hour, 2.2 wake-ups a second. The early wake: the `bt` lock held 6.9 to 7.8 points of the time more than Bluetooth had the radio, in 14 legs of 14 |
+
+Measured with a USB power meter on the board's cable (100 samples a second; M8's current, for the first time), the
+battery full and not charging, the screen dark, a Mac connected over Bluetooth, an access point with a DTIM period of
+1. First bring-up builds, the chip's sleep counted over 240 s windows (`sleep window`), medians of the legs;
+`radio ps 0|1` switches the beacons within one boot:
+
+| Build | Legs | Power | Asleep | Naps a second, and their length | Wi-Fi's wake-ups a second |
+|---|---|---|---|---|---|
+| `main` | 4 | 0.1001 W | 73.1 % | 23.4 of 31 ms | not counted: no `radio` there |
+| The branch, every beacon: the grid alone | 5 | 0.1016 W | 72.7 % | 21.7 of 33 ms | 9.9 |
+| One boot of it: every beacon | 2 | 0.1045 W | 70.9 % | 21.2 of 33 ms | 9.9 |
+| The same boot: one beacon in three | 2 | 0.0828 W | 79.7 % | 12.0 of 66 ms | 3.6 |
+| One beacon in three, an hour | 1 | 0.0761 W | 83.7 % | 12.6 of 66 ms | 3.4 |
+| Battery saver off (no sleep): `main`, the branch, the branch built without `CONFIG_ESP_COEX_POWER_MANAGEMENT` | 2 each | 0.170, 0.167, 0.167 W | 0 | – | 11.7 |
+
+Then shipping builds on a charger, 410 s each:
+
+| Build | Power |
+|---|---|
+| `main` | 0.119 W |
+| The branch: the beacons and the grid | 0.091 W |
+| The branch with `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS=0`: the grid alone | 0.122 W |
+
+- **Wi-Fi's beacons are the whole gain:** 22 mW of 105 in the bring-up legs, 28 mW of 119 as shipping builds. With
+  Battery saver off nothing moved, as intended: nothing is asked of the driver outside the quiet.
+- **The grid bought nothing.** It took 1.7 wake-ups a second away, the naps grew a little longer, and the chip was
+  asleep for the same share of the time: 0 ± 2 mW, which is the spread between legs. It was also the most invasive
+  part of the branch, so the owner had it taken out before the merge, with what rode on it (the battery's pause, the
+  worker's skipped look). Every wait by the clock runs "a period from now" again, and the state machine's tick is
+  0.5 s always.
+- **Dropped earlier, in review:** a variant in which the look at the power chip also "rode" on the radios, taken
+  early whenever one of them had woken the chip (`CONFIG_VOCAKEY_QUIET_RIDE`). A look taken off the grid has its next
+  one due 200 ms later, off the grid too, and nothing brings it back: counted with the other tasks' grid points it
+  made more wake-ups than the grid alone unless the radios woke the chip three times a second or more.
+- **Measured and not fixed: TCP's TIME_WAIT.** The connection a dictation closes stays in TIME_WAIT for two minutes,
+  and lwIP's TCP timer runs every 250 ms meanwhile. In the minute after an upload the chip took 15.5 and 15.0 naps a
+  second (two uploads, `radio` showing the connection); three minutes after it, 13.1 and 13.0. A few milliwatts at
+  most for two minutes after each dictation, which windows of a minute do not tell from Bluetooth's spread. Closing
+  with a reset or a shorter `CONFIG_LWIP_TCP_MSL` would end it.
+- **Also on the branch:** the error screen's four seconds and the waits between Wi-Fi attempts go by `esp_timer`'s
+  clock and are looked at on every pass of the state machine's loop. Counted in idle ticks, as on `main`, a steady
+  run of events could put either off for as long as it lasted.
+
+`docs/hardware.md` has each in full.
+
 ## How this was made
 
 Six reviewers covered three areas, each area reviewed by one Claude Opus 5.5 agent and one Gemini 4 Neon agent
@@ -758,6 +813,8 @@ the flash items (F) and the measure-first items (X).
   `finish()`, which every exit path reaches. With Bluetooth on, Wi-Fi still yields its coexistence slots.
 - **Not this:** Gemini's `WIFI_PS_MAX_MODEM` at idle works against this item (section 4, "Corrected or dropped").
   Opus expects only about 1–2 mA from it.
+  - **Since PR #31** it is used all the same, but only while the chip may sleep (dark, Battery saver on), where no
+    answer is being waited for: an upload sets `WIFI_PS_NONE` as here, and wins (`net_wifi.c` owns the mode).
 - **On the device:** M3 with 10 dictations.
   - Compare the median and spread of `answer`.
   - **Fail:** Bluetooth warnings after the answer.

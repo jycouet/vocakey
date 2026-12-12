@@ -44,6 +44,7 @@ extern "C" {
 #include "pmic.h"
 #include "provisioning.h"
 #include "qrcode.h"
+#include "radio_probe.h"
 #include "sleep_gate.h"
 }
 #if !CONFIG_VOCAKEY_ENABLE_HID
@@ -598,6 +599,7 @@ static void worker_task(void *) {
   halo_command("stt", perf_stt_command);
   halo_command("kbd", perf_kbd_command);
   halo_command("sleep", sleep_gate_command);  // the chip's sleep while the screen is dark (sleep_gate.h)
+  halo_command("radio", radio_probe_command);  // what the radios and the network do to it (radio_probe.h)
 #endif
 
   HaloConfig cfg;
@@ -629,6 +631,9 @@ static void worker_task(void *) {
     // that the next one is normal again
     halo_loop_step();
     ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(quiet ? QUIET_WORKER_MS : 5));
+    // Wi-Fi's power saving as the quiet's start or end asked for it (net_wifi.h): from here, because the call waits
+    // for the Wi-Fi task and whoever starts or ends the quiet (the frame task, for one) must not
+    net_wifi_ps_sync();
 #if UI_DEBUG
     dbg_worker();
 #endif

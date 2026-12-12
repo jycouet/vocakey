@@ -197,6 +197,15 @@ root. A patch that stops applying fails the build and names itself.
 - "Quiet" is the state in which a sleep can happen. A task that wakes by the clock more often than every 8 ms stops
   the sleep altogether, and every other periodic wake-up costs one: periodic work waits for an event while quiet
   (`ui_quiet()`, `hw_button_quiet()`, `orient_quiet()` are told when), or its comment says what it costs.
+- Those waits each run "a period from now". Putting them all on one grid, so that they wake the chip together, was
+  built and measured on the board at 0 ± 2 mW, and removed (PR #31, `PERF_REPORT.md`): do not bring it back
+  unmeasured.
+- Wi-Fi's power saving has one owner, `net_wifi.c`: quiet, it listens to one beacon in
+  `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS` (`WIFI_PS_MAX_MODEM`, with `esp_wifi_coex_pwr_configure(true)`: with
+  Bluetooth up the listen interval counts for nothing without it); a request to the settings page puts it back to
+  every beacon for half a minute; an upload has the radio awake and wins (`sleepgate_wifi()` in core). Never call
+  `esp_wifi_set_ps()` anywhere else. The calls wait for the Wi-Fi task, so the UI worker makes them
+  (`net_wifi_ps_sync()`), never the task that starts or ends the quiet.
 - An enabled driver holds a lock of its own (I2S, the display's SPI bus, I2C during a transfer, the radios while
   on). `sleep locks` on a bring-up console says who holds what. USB does not run in the sleep, and nothing on USB
   can wake the chip: that is why a computer on the cable keeps it awake.
