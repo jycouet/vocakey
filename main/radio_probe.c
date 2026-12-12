@@ -45,11 +45,11 @@ static const uint16_t ON_MS[BANDS - 1]  = {3, 6, 12, 25, 60, 150};
  * honoured wakes at every (latency + 1)th event, and each one that comes at
  * the very next event instead is one the latency did not save. The runs say
  * why. Ones and twos: an event that failed and was tried again at the next,
- * or a packet from the computer and its answer. A run of a hundred or more:
- * the controller listening to every event until a change the computer
- * announced takes effect (a new channel map: its instant is 6 x (latency + 1)
- * events ahead by the specification's advice, 138 on a Mac's link). The last
- * band is whatever is longer. */
+ * or a packet from the computer and its answer. A longer run: the controller
+ * listening to every event until a change the computer announced takes
+ * effect (a new channel map: measured on a Mac's link, about 30 events each,
+ * several times a minute, and nearly all of the excess; docs/hardware.md).
+ * The last band is whatever is longer. */
 #define RUNS 6
 static const uint16_t RUN_LEN[RUNS - 1] = {1, 3, 15, 63, 255};
 

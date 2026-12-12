@@ -165,8 +165,8 @@ Every build's `diag` line ends with `asleep P% in N naps, S s in all`: the last 
 What the radios and the network stack do to the chip's sleep, counted since the last `radio` (`main/radio_probe.h`).
 It stands in front of seven calls (`esp_phy_enable()` and `esp_phy_disable()`, `esp_vhci_host_send_packet()`,
 NimBLE's `ble_transport_to_hs_evt_impl()` and `ble_transport_to_hs_acl_impl()`, the two I²C transfers: `-Wl,--wrap`,
-bring-up builds only) and passes each on as it came. Print it once before a
-`sleep window`, to start the count, and once after:
+bring-up builds only) and passes each on as it came. Print it once before a `sleep window`, to start the count, and
+once after:
 
 - **Each radio's wake-ups:** how often Wi-Fi and Bluetooth each switched the radio's front end on, per second, and the
   share of the time each held it. Under both, two rows of bands: how long after the wake-up before it each one came,
@@ -181,10 +181,10 @@ bring-up builds only) and passes each on as it came. Print it once before a
   - runs of 1 or 2: an event that failed (interference, Wi-Fi's turn at the radio, a late wake-up) and was tried
     again at the next one, or a packet from the computer and its answer;
   - runs of 2–3 about every 30 s: the computer's LE Ping;
-  - a run of a hundred or more: the controller listens to every event from the moment the computer announces a
-    change until it takes effect. For a new channel map that is 6 × (latency + 1) events by the specification's
-    advice: 138 on a Mac's link, two seconds of every event. The channel map line under it says whether the map
-    changed between two `radio`s.
+  - a longer run: the controller listens to every event from the moment the computer announces a change until it
+    takes effect. Measured on a Mac's link (PR #31): a new channel map makes a run of about 30 (the `16-63` band,
+    0.45 s of every event), 2 to 14 times a minute, and those runs are nearly all of the excess. The channel map
+    line under it says whether the map changed between two `radio`s.
 - **The Bluetooth link:** interval, peripheral latency and supervision timeout as the stack has them now, and what
   they come to in events a second with every skip taken and with none.
 - **The Bluetooth controller:** `HELD AWAKE for keys` if `ble_kbd_keying(true)` was the last word (it must not be,
@@ -193,14 +193,15 @@ bring-up builds only) and passes each on as it came. Print it once before a
   itself sends for the channel map. And what the controller handed the host: data packets are the computer's own
   traffic (a read of an attribute, the Caps Lock LED).
 - **Wi-Fi's power saving:** as the driver has it, whether coexistence power management is on, who asked (upload,
-  quiet, somebody at the settings page), the listen interval the access point was told and the one the quiet uses. Printed after a window it is the
-  awake state again: `MIN_MODEM`, off. The driver logs each change itself (`wifi:Set ps type: 2, coexist: 1`), and
-  the access point's beacon interval and DTIM period at each connect.
+  quiet, somebody at the settings page), the listen interval the access point was told and the one the quiet uses.
+  Printed after a window it is the awake state again: `MIN_MODEM`, off. The driver logs each change itself
+  (`wifi:Set ps type: 2, coexist: 1`), and the access point's beacon interval and DTIM period at each connect.
 - **TCP connections:** active, in TIME_WAIT, listening. An active one or one in TIME_WAIT keeps lwIP's 250 ms timer
-  running, four wake-ups a second: a dictation's connection is in TIME_WAIT for two minutes after it if the device
-  closed first [from the code].
-- **I²C transfers a second:** 7.5 while quiet: 5 for PWR, at every point of the quiet's grid, and 2.5 for the
-  cable's power, at every other.
+  running: a dictation's connection is in TIME_WAIT for two minutes after it, because the device closes first.
+  Measured (PR #31): one in TIME_WAIT in the minute after an upload and about two naps a second more, none three
+  minutes after it.
+- **I²C transfers a second:** between 9 and 10 while quiet (5 for PWR, 2 for the cable's power, the battery's five
+  registers every two seconds), 12.8 awake.
 
 `radio ps 0` leaves Wi-Fi at every beacon while quiet, as when not quiet, and `radio ps 1` goes back to one in
 `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`: an A/B in one boot, with no reflash between the legs. Until the next restart.
