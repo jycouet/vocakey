@@ -776,6 +776,11 @@ while that option is off, and would have to move too. They read nothing in
 PSRAM. Wi-Fi's own power saving, which is most of that 14 %, was not changed
 then; while quiet it is now (above: one beacon in three).
 
+What else was tried or proposed for the dark screen and is not in the
+firmware, each with its number and why it was set aside, is listed in one
+place: [PERF_REPORT.md, "Power: what was tried, measured, and set
+aside"](../PERF_REPORT.md#power-what-was-tried-measured-and-set-aside).
+
 ## Internal RAM
 
 Internal RAM is the pool this board runs out of first. The display's DMA
