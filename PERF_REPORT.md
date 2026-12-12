@@ -1131,6 +1131,70 @@ The image is 2.08 MB in a 4 MB slot, 51% free, so these are tidying, not needs.
 - **A flat `BLE_KEY_MS 4`** (Gemini F5): **replaced** by T2's measured, interval-based pacing.
 - **`halo_frames` stack 6 → 4 KB** (Gemini SC-3): **superseded** by S2.
 
+### Power: what was tried, measured, and set aside
+
+`main` rests the dark screen as the Status section says: Bluetooth's modem sleep, the audio path asleep and the touch
+chip's low-power scan (#18); automatic light sleep while it is quiet, that is dark, with no computer on USB and Battery
+saver on (#19); and Wi-Fi at one beacon in three while quiet (#31). At the owner's USB meter (5 V from a charger, the
+screen dark, Battery saver on) it draws 0.092 W. These are the other ideas from the two investigations behind #18 and
+#19, and from #31's survey of what still wakes the chip, that are not in it.
+
+- [measured] is on this board, [datasheet] a vendor's figure, [estimate] worked out, with its basis.
+- A datasheet's mA is at the 3.3 V rail: 1 mA there is 3.3 mW before the converter's losses, against the 92 mW the
+  meter reads at the cable.
+- "Model" is the survey's simulation of the sleep. It gave the shared grid (the first row under the timers) 2.4–2.7
+  points more time asleep; the board measured none.
+
+**The radios.**
+
+| Idea | Number | Why it was set aside |
+|---|---|---|
+| `WIFI_PS_MAX_MODEM` alone | No change: Wi-Fi woke 11.7 times a second before and after, also after re-associating [measured] | With Bluetooth up the driver follows the coexistence scheme's one-beacon period, not the type. #31 added the switch that makes it count (`CONFIG_ESP_COEX_POWER_MANAGEMENT`; L4's "Not this", `docs/hardware.md`) |
+| More than three beacons (one investigation proposed ten) | Not measured | A count above three must be told to the access point when the device joins. Ten is a full second: the station's 6 s beacon timeout then has six chances, and an access point's key exchange may give up first. `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS` allows up to 10; the default is 3 |
+| Fewer Bluetooth wake-ups | 5.1 a second over an hour, where the Mac's link (15 ms, latency 22) needs 2.9. The excess, 2.2 a second, is the Mac's channel map updates [measured] | Not fixable in firmware: the link layer is a library, and the interval, the latency and the map are the Mac's (Status, "Fewer wake-ups while it sleeps") |
+| Bluetooth's early wake | The `bt` lock held 6.9–7.8 points of the time more than Bluetooth had the radio, in every leg [measured]. Its power was not measured | ESP-IDF wakes the chip 7 % of each Bluetooth sleep early when the slow clock is the internal RC: a constant, with no option. Changing it means patching ESP-IDF, or another slow clock (next row) |
+| A 32 kHz crystal as Bluetooth's sleep clock | Light sleep 3.3 mA with the main crystal kept on, 230 µA with a 32 kHz crystal, in Espressif's NimBLE power-save example on the S3 [datasheet; its intervals not stated] | Hardware: the board has none, and its pins (GPIO15 and 16) are in use |
+| `CONFIG_ESP_PHY_MAC_BB_PD`: the radios' MAC and baseband powered down in the sleep | Not tried. About 5.3 KB of internal RAM for 1–2 mA [estimate, one investigation's; not built] | Internal RAM, the pool this board runs out of first |
+| TCP's TIME_WAIT after a dictation | 15.5 and 15.0 naps a second in the minute after an upload, 13.1 and 13.0 three minutes after [measured]. A few milliwatts at most, for two minutes [estimate] | Each fix reaches beyond the quiet: a shorter `CONFIG_LWIP_TCP_MSL` changes every connection's close, an abortive close sends the server a reset. Neither tried (Status, "Fewer wake-ups while it sleeps") |
+| lwIP's 1 s timers (ARP, DHCP, IPv6's neighbours) | Not measured. Under half a point of time asleep [estimate, model] | `CONFIG_LWIP_DHCP_COARSE_TIMER_SECS` 1 → 10 removes only DHCP's; IPv6 off removes the neighbours' but is the owner's call (F6). Measure first |
+
+**The ESP32 itself.**
+
+| Idea | Number | Why it was set aside |
+|---|---|---|
+| The CPU powered down in light sleep (`CONFIG_PM_POWER_DOWN_CPU_IN_LIGHT_SLEEP`, ESP-IDF's default) | 16 KB of internal heap, 137 KB free at Ready instead of 153 [measured], for 0.65 mA of sleep current [datasheet, ESP-IDF's figure] | 16 KB of the scarce pool for about 2 mW (`docs/hardware.md`, "What it costs") |
+| A shorter wait before a sleep (`CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP` 3 instead of 8 ticks) | One investigation's prototype slept 76 % with 3; #19 slept 71 % with 8 [measured, in builds that differ in more than this] | Not tried alone. 8 is ESP-IDF's default while its sleep code runs from flash. Moving that code to RAM (`CONFIG_PM_SLP_IRAM_OPT`) costs IRAM, which has 261 bytes left under its ceiling, and the sleep's callback would have to move too (`docs/hardware.md`, end of "The chip asleep while the screen is dark") |
+| ESP-IDF's own clock scaling instead of Halo's fixed clock | Built, one dark leg: asleep 73 % either way; awake 13.6 % of the time at 240 MHz, against 11.5 % at 80 [measured] | It bought no sleep, ran the awake time at three times the clock, switched hundreds of times a second, and would change the dimmed screen (`docs/hardware.md`, "The clock stays Halo's") |
+
+**The firmware's timers and polls**, while quiet.
+
+| Idea | Number | Why it was set aside |
+|---|---|---|
+| One shared 200 ms grid for the quiet's waits, with the battery and the worker's look at the network left unread | Built: 1.7 naps a second fewer, asleep 72.7 % against 73.1 %, 0.1016 W against 0.1001: 0 ± 2 mW [measured]. As shipping builds, 0.122 W against 0.119 | It bought nothing and was the most invasive part of #31 (a Halo patch, six call sites, the state machine's tick): removed before the merge (Status, "Fewer wake-ups while it sleeps") |
+| The grid riding on the radios' wake-ups (`CONFIG_VOCAKEY_QUIET_RIDE`) | 4.8–5.5 points more asleep with the grid, about 1–1.4 mA [estimate, the model's upper limit]. Never measured | Dropped in review: a look at the power chip taken off the grid has its next one off the grid too, so it made more wake-ups than the grid alone unless the radios woke the chip three times a second or more |
+| Event-only dark frames and UI worker | About 0 beyond the grid [estimate, model] | It would break `diag`'s watchdog on the UI and the freshness check BOOT makes in a menu, and freeze Halo's frame clock |
+| A slower PWR poll while quiet, 500 ms instead of 200 | 1.5 points more asleep beyond the grid [estimate, model] | A PWR tap is Undo, and would be noticed up to half a second late; the power-off countdown's timings (`ui_off.h`) assume about 130 ms of error at most. Not taken up |
+| VBUS from the PWR read: the power chip's plug bits in the register Halo already reads | 2 I²C reads a second fewer, about 0.1 point more asleep beyond the grid [estimate, model]; a plug noticed within 200 ms instead of 500 | A Halo change, and a rework of the cable logic, which was reviewed with care. A computer on the cable already keeps the chip awake by its own reset or request (#19, review finding 2). The bits are from memory of a library's map, not checked |
+| Fewer polls outside the quiet (lit, dimmed, a computer on USB) | About 0.2 mA of CPU [estimate] | The chip does not sleep there anyway |
+
+**The chips around the ESP32.**
+
+| Idea | Number | Why it was set aside |
+|---|---|---|
+| The amplifier off in the dark, while quiet | 14 mW at the cable: 0.0847 → 0.0704 W, medians of four interleaved 240 s windows each [measured] | Pending, a draft (#33): a press out of the quiet gets its tone, and its clip, about 160 ms later, which is the owner's call. Where the 160 ms come from and the options are there |
+| The amplifier switched off between tones, lit and dimmed too | 3–4 mA [datasheet] | The NS4150B takes about 160 ms from its enable to its first sound [measured]: every tone would come that much later. Whether it pops at each enable was not tested |
+| ALDO1 off in the dark (the codec's analog rail and the microphone's supply) | Next to nothing: the codec's standby is already microamps [datasheet] | The microphone came back 700 counts off its level 100 ms after the wake and 370 at 120 ms, against 130 and 45 with the rail left on [measured] (`docs/hardware.md`, "What stays on, and why") |
+| The touch chip's deep sleep, so that only a button wakes the screen | 5–9 µA over its low-power scan [datasheet, the CST816 family; the CST820's is not public] | Touch would no longer wake the black screen, and the chip needs its 170 ms reset after every wake |
+| The panel's deep standby, or its power cut | At most 0.1 mA over Sleep In [datasheet] | A full reset and set-up at every wake, about 300 ms [estimate] |
+| The accelerometer off in the dark (Automatic rotation only) | About 0.12 mA: 133 µA running, 15 µA off [datasheet] | A turn in the dark would be followed only once the screen lights, 0.65 s later. Not taken up; while quiet it is read once a second |
+
+**Bigger changes to what the device does.**
+
+| Idea | Number | Why it was set aside |
+|---|---|---|
+| Wi-Fi off the network while dark | One investigation's prototype: asleep 86.4 % instead of 76.1 % [measured], the whole board about 13 mA instead of 22 [estimate]. Rejoining took 2.6 and 2.7 s [measured] | A behaviour change: the settings page is unreachable while dark, and a dictation shorter than the rejoin waits for it |
+| Standby after N minutes dark: both radios off, Halo's own sleep | The whole board 1–2 mA [estimate: 0.24 mA light sleep, 0.14 mA PSRAM and the chips' sleep currents, by their datasheets]. Not prototyped | A behaviour change: Bluetooth reconnects and Wi-Fi rejoins (2.6–2.7 s [measured]) at every wake, and PWR cannot wake it. Deep sleep instead would take 4–5 s to reconnect [estimate] |
+
 ## 5. Correctness issues found along the way
 
 | # | Issue | Where | Fix | Found by | Checked |
