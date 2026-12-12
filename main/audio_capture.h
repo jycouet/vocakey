@@ -73,7 +73,9 @@ esp_err_t audio_capture_apply_gain(void);
  * the press instead of 108, by when the microphone is within 60 counts of
  * its level. With the tones muted there is no tone to wait for, and the clip
  * starts once the ADC has come up, AUDIO_WAKE_SETTLE_MS after it was powered:
- * 33 ms after the press instead of at it. */
+ * 33 ms after the press instead of at it. That is out of the quiet; in it the
+ * speaker's amplifier has slept too (audio_capture_quiet()), and the tone,
+ * and the clip behind it, wait for it to start. */
 void audio_capture_dark(bool dark);
 
 /* The board is quiet (sleep_gate.h: Battery saver on, the screen dark, no
