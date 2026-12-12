@@ -9,7 +9,6 @@
 #include "diagnostics.h"
 #include "hid_kbd.h"
 #include "core/hid_codes.h"
-#include "core/quietgrid.h"
 #include "core/undo.h"
 #include "stt_client.h"
 #include "config_store.h"
@@ -30,19 +29,12 @@ static const char *TAG = "sm";
 
 #define EVENT_QUEUE_DEPTH 16
 #define TICK_MS 500
-/* While it is quiet (sleep_gate.h) the tick comes on the quiet's grid, at
- * every other of its points: it then wakes the chip together with the look
- * at the power chip, never by itself, and the cable's power is read every
- * 0.4 s, sooner than the 0.5 s of the rest of the time, never later. */
-#define QUIET_TICK_MS (2 * QUIET_GRID_MS)
-_Static_assert(QUIET_TICK_MS <= TICK_MS, "the cable is looked at no later while quiet than otherwise");
 /* What this task times goes by the clock (esp_timer, which a sleeping chip
- * keeps exactly), not by counting ticks: the two kinds of tick are not the
- * same length, a tick count runs 2 % fast in the sleep, and ticks counted
- * only when the queue stayed empty for one let a run of events put the
- * error screen's end, or the next attempt to rejoin, off for as long as it
- * lasted. Each is looked at on every pass of the loop, at the tick's
- * fineness: up to one tick late, as it always was. */
+ * keeps exactly), not by counting ticks: a tick count runs 2 % fast in the
+ * sleep, and ticks counted only when the queue stayed empty for one let a
+ * run of events put the error screen's end, or the next attempt to rejoin,
+ * off for as long as it lasted. Each is looked at on every pass of the
+ * loop, at the tick's fineness: up to one tick late, as it always was. */
 #define ERROR_AUTO_CLEAR_MS 4000
 /* Idle without Wi-Fi, the next attempt to rejoin comes this long after the
  * last, doubling each time up to the cap: a router that restarts is back in
@@ -503,10 +495,7 @@ static void sm_task(void *arg)
             reconnect_at_us = top_us + reconnect_wait * 1000LL;
         }
 
-        const TickType_t tick = sleep_gate_is_quiet()
-                                    ? quietgrid_wait(xTaskGetTickCount(), pdMS_TO_TICKS(QUIET_TICK_MS))
-                                    : pdMS_TO_TICKS(TICK_MS);
-        const bool idle = xQueueReceive(s_queue, &ev, tick) != pdTRUE;
+        const bool idle = xQueueReceive(s_queue, &ev, pdMS_TO_TICKS(TICK_MS)) != pdTRUE;
         if (idle) {
             /* Idle tick.
              *
