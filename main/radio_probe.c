@@ -14,6 +14,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "hid_kbd.h"
 #include "lwip/priv/tcp_priv.h"
 #include "lwip/tcp.h"
 #include "net_wifi.h"
@@ -231,6 +232,31 @@ void radio_probe_command(const char *a)
         return;
     }
 
+    /* What Settings -> Bluetooth does, without the setting: on the UI
+     * worker's task, where console commands run and the switch's own job
+     * does (a start reads flash). */
+    if (!strncmp(a, "ble", 3)) {
+        const char *v = a + 3;
+        while (*v == ' ') {
+            v++;
+        }
+        if (*v != '0' && *v != '1') {
+            printf("radio: ble 0|1\n");
+            return;
+        }
+        const bool on = *v == '1';
+        if (!on) {
+            hid_kbd_set_bluetooth(false);
+        }
+        ble_kbd_set_enabled(on);
+        if (on) {
+            hid_kbd_set_bluetooth(true);
+        }
+        printf("radio: Bluetooth switched %s, until the next restart or the switch in the settings; nothing stored\n",
+               on ? "on" : "off");
+        return;
+    }
+
     radio_t r[R_N];
     portENTER_CRITICAL(&s_mux);
     const int64_t now = esp_timer_get_time();
@@ -280,7 +306,11 @@ void radio_probe_command(const char *a)
     printf("radio: Bluetooth controller: %s; held awake for keys %" PRIu32 " times, let go %" PRIu32
            " times; the host handed it %" PRIu32 " commands and %" PRIu32 " data packets, and got %" PRIu32
            " events and %" PRIu32 " data packets from it\n",
-           b.held ? "HELD AWAKE for keys" : b.asleep ? "asleep now" : "awake now, free to sleep", b.holds, b.releases,
+           !b.up    ? "SHUT DOWN (Bluetooth is switched off, or did not start)"
+           : b.held ? "HELD AWAKE for keys"
+           : b.asleep ? "asleep now"
+                      : "awake now, free to sleep",
+           b.holds, b.releases,
            cmd - cmd0, acl - acl0, evt - evt0, in - in0);
 
     net_wifi_probe_t w;

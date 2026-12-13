@@ -160,7 +160,7 @@ takes any cable with power for its console's computer, so by itself a board on t
 
 Every build's `diag` line ends with `asleep P% in N naps, S s in all`: the last 5 s, and the sum since the start.
 
-### `radio`, `radio ps 0|1` (bring-up builds)
+### `radio`, `radio ps 0|1`, `radio ble 0|1` (bring-up builds)
 
 What the radios and the network stack do to the chip's sleep, counted since the last `radio` (`main/radio_probe.h`).
 It stands in front of seven calls (`esp_phy_enable()` and `esp_phy_disable()`, `esp_vhci_host_send_packet()`,
@@ -187,11 +187,12 @@ once after:
     line under it says whether the map changed between two `radio`s.
 - **The Bluetooth link:** interval, peripheral latency and supervision timeout as the stack has them now, and what
   they come to in events a second with every skip taken and with none.
-- **The Bluetooth controller:** `HELD AWAKE for keys` if `ble_kbd_keying(true)` was the last word (it must not be,
-  between typings), how often it was held and let go, whether it is asleep at this moment, and how many commands and
-  data packets the host handed it. Each of those wakes it: at rest there should be none but the one command `radio`
-  itself sends for the channel map. And what the controller handed the host: data packets are the computer's own
-  traffic (a read of an attribute, the Caps Lock LED).
+- **The Bluetooth controller:** `SHUT DOWN` while Bluetooth is switched off (the stack is not running, and the main
+  crystal stops in a light sleep). Otherwise `HELD AWAKE for keys` if `ble_kbd_keying(true)` was the last word (it
+  must not be, between typings), how often it was held and let go, whether it is asleep at this moment, and how many
+  commands and data packets the host handed it. Each of those wakes it: at rest there should be none but the one
+  command `radio` itself sends for the channel map. And what the controller handed the host: data packets are the
+  computer's own traffic (a read of an attribute, the Caps Lock LED).
 - **Wi-Fi's power saving:** as the driver has it, whether coexistence power management is on, who asked (upload,
   quiet, somebody at the settings page), the listen interval the access point was told and the one the quiet uses.
   Printed after a window it is the awake state again: `MIN_MODEM`, off. The driver logs each change itself
@@ -205,6 +206,12 @@ once after:
 
 `radio ps 0` leaves Wi-Fi at every beacon while quiet, as when not quiet, and `radio ps 1` goes back to one in
 `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`: an A/B in one boot, with no reflash between the legs. Until the next restart.
+
+`radio ble 0` switches Bluetooth off as the switch in the settings does, the stack shut down and the paired computer
+let go, and `radio ble 1` switches it on again: the computer reconnects by itself. Nothing is stored and the
+settings' own switch stays where it was, so the next restart starts as the settings say. The log says what each
+took: `ble: switched off: the stack gave back N KB internal; ...` and `ble: switched on: the stack took N KB
+internal; ...`.
 
 ### USB typing (T1): shipping builds, in the acceptance session
 
