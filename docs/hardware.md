@@ -417,9 +417,13 @@ no task is due for 8 ms and nobody holds a power-management lock:
     Bluetooth off shuts the whole stack down, the NimBLE host and then the
     controller (`main/ble_kbd.c`; `core/btstack.c` has the rule), as a board
     that starts with Bluetooth off never starts it; switching it on brings
-    both up again, and the paired computer reconnects from the pairing in
-    flash. The stack's 34 KB of internal RAM comes back with it. Not yet
-    measured on the board with the stack shut down.
+    both up again, by the start that power-on runs. A task of its own does
+    either, so that a stack that does not answer costs Bluetooth and not the
+    screens' worker.
+  - **Not yet run on the board.** Expected, and to be measured there: about
+    41 mW at rest with the stack shut down; the stack's 34 KB of internal RAM
+    back while it is; the paired computer reconnecting by itself from the
+    pairing in flash after an off and on.
   - **It wakes more often than the link's latency says: the computer's
     channel map updates.** A Mac's link (15 ms, latency 22) needs 2.9 events
     a second at rest; measured, 3 to 9.5 wake-ups a second by the leg and
