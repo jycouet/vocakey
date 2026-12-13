@@ -1064,6 +1064,40 @@ withProfiles('hotspot: transcription profiles', () => {
     });
   }
 
+  test('a profile added on the page has no key, whatever another page stored in its slot meanwhile', async () => {
+    await saveDirect(`ssid=Net&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&key=sk-0&layout=us&ph0=&orient=0`);
+    await load();
+    // Another page, meanwhile: profile 2, with a key
+    await saveDirect(TWO(0));
+    await page.click('#pt1');
+    await page.click('#padd1');
+    await set('#url1', 'http://whisper.lan:8000/v1/audio/transcriptions');
+    await page.click('#sb');
+    expect(await posted('/save')).toContain('&lang1=&clearkey1=1&key1=&');
+    await untilText('h1', 'Saved');
+    const c = await stored(AP);
+    expect(c.profiles[1].url).toBe('http://whisper.lan:8000/v1/audio/transcriptions');
+    expect(c.profiles[1].key).toBe('');
+  });
+
+  test('a profile in use that the page cannot show: the first is, and a save makes it so on the device', async () => {
+    await saveDirect(TWO(1));
+    // As the device answers when profile 2's endpoint is too long for it (a later firmware's): sent empty, in use
+    const c = await stored(AP);
+    c.profiles[1] = { ...c.profiles[1], url: '', key: '', has_key: 0 };
+    await page.setRequestInterception(true);
+    page.on('request', (r) => {
+      if (r.isInterceptResolutionHandled()) return;
+      if (r.url().endsWith('/config')) r.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(c) });
+      else r.continue();
+    });
+    await load();
+    expect(await tabs()).toEqual(['1 Profile 1: OpenAI', '2 Profile 2: Add', '3 Profile 3: Add', '4 Profile 4: Add']);
+    expect(await selected()).toBe(0);
+    await page.click('#sb');
+    expect(await posted('/save')).toContain('&url3=&prof=0&');
+  });
+
   test('a page from before profiles finds profile 1 under the names it had', async () => {
     // It reads url, model, lang, key, has_key and insecure from /config and /unlock, and saves them back as profile
     // 1's: without them it would save its defaults over the endpoint, with the stored key

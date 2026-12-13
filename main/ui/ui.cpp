@@ -521,16 +521,21 @@ static void profiles_refresh() {
   for (int k = 0; k < CONFIG_PROFILES; k++) {
     bool used = false;
     if (config_load_profile(k, &p, &used) != ESP_OK || !used) continue;
-    // Profile 0's empty endpoint is the default one; another's is one this firmware could not read
-    const char *url = k == 0 ? config_stt_url(&p) : p.url;
+    // Profile 0's empty endpoint is the default one. One this firmware could not read (empty too) is no endpoint:
+    // never the default's host, which it is not (core/cfgread.h)
+    const bool unread = p.unreadable & CFGREAD_URL;
+    const char *url = unread ? "" : k == 0 ? config_stt_url(&p) : p.url;
     char host[sizeof(n.sub[0])];
     sttprof_title(k, p.name, url, n.title[k], sizeof(n.title[k]));
     sttprof_host(url, host, sizeof(host));
     // The host, or the model when the host is the title already; and the language, if one is set: two profiles of one
     // service that differ only in it are then told apart
-    const char *what = strcmp(host, n.title[k]) ? host : config_stt_model(&p);
+    const char *what = unread ? "Endpoint unreadable" : strcmp(host, n.title[k]) ? host : config_stt_model(&p);
     strlcpy(n.sub[k], what, sizeof(n.sub[k]));  // cut to fit, as the card cuts it again to its width
-    if (p.language[0]) strlcat(n.sub[k], ", ", sizeof(n.sub[k])), strlcat(n.sub[k], p.language, sizeof(n.sub[k]));
+    if (p.language[0]) {
+      if (n.sub[k][0]) strlcat(n.sub[k], ", ", sizeof(n.sub[k]));
+      strlcat(n.sub[k], p.language, sizeof(n.sub[k]));
+    }
     n.used |= 1u << k;
   }
   memset(&p, 0, sizeof(p));
@@ -620,12 +625,15 @@ static void store_setting(int layout, int send_key, int orient, int unasked, int
 
 // A profile chosen on the device (Settings, Transcription): put in use, then the state machine reloads the settings
 // when it is quiet, as after any change made here. One that has gone since the list was read (deleted on the settings
-// page) is refused by the store, and the screens follow what is stored at the next read
+// page) is refused by the store. The picker showed it in use at the tap, ahead of the store (I.profile): the screens
+// take info again, which still has the one in use, or they would go on showing the refused one, since a read of the
+// store that finds info unchanged does not hand it over
 static void use_profile(int k, uint32_t erase_seen) {
   const esp_err_t err = config_use_profile(k, erase_seen);
-  if (err == ESP_ERR_INVALID_STATE) return;  // erased meanwhile: the erase wins, and the worker reads the store again
   if (err != ESP_OK) {
-    ESP_LOGW(TAG, "profile %d not put in use (%s)", k + 1, esp_err_to_name(err));
+    // ESP_ERR_INVALID_STATE: erased meanwhile, and the erase wins
+    if (err != ESP_ERR_INVALID_STATE) ESP_LOGW(TAG, "profile %d not put in use (%s)", k + 1, esp_err_to_name(err));
+    info_changed();
     return;
   }
   portENTER_CRITICAL(&info_mux);

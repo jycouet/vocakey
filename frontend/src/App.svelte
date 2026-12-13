@@ -115,6 +115,9 @@
     profiles = fromStored(c.profiles, DEVICE.profiles, DEVICE);
     hasKey = profiles.map((_, k) => !!c.profiles![k]?.has_key);
     prof = inUse(c.prof, profiles);
+    // The device has one in use that the page shows as no profile (an endpoint too long for this firmware, written
+    // by a later one): the page shows the first in use, and a save puts it in use, so that what the page says holds
+    profChanged = typeof c.prof == 'number' && c.prof != prof;
     tab = prof;
     profilesLoaded = true;
     if (c.layout) layout = c.layout;
@@ -144,6 +147,12 @@
       busy = false;
       checking = false;
       gate.clear();
+      // The PIN was right, but an answer that is not the settings, whole, would open a form of defaults: the PIN step
+      // stays, and says so
+      if (s == 200 && !stored && !whole(j)) {
+        gate.say('The device’s answer was incomplete. Try again.');
+        return;
+      }
       if (s == 200) {
         pin = v;
         keepPin(v);
@@ -293,9 +302,10 @@
         const km = /^key(\d?)$/.exec(x.id);
         if (km) {
           v = v.replace(/^\s+|\s+$/g, '');
-          // From a file, an empty key is the file's: deleted, whatever the page last heard was stored
+          // From a file, an empty key is the file's: deleted, whatever the page last heard was stored. Likewise a
+          // profile added here: it starts with no key, and another page may have stored one in its slot meanwhile
           const k = Number(km[1] || 0);
-          if (!v && (hasKey[k] || fromFile[k])) body.push('clearkey' + km[1] + '=1');
+          if (!v && (hasKey[k] || fromFile[k] || tr.isNew(k))) body.push('clearkey' + km[1] + '=1');
         }
         if (x.id == 'pass' && !v && (importedPrefs || (stored?.has_pass && ssid == stored.ssid))) body.push('clearpass=1');
         if (x.id == 'una' && unaskedChanged) body.push('unasked=' + (x.checked ? '1' : '0'));

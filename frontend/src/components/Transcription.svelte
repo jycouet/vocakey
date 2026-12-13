@@ -40,7 +40,8 @@
   const many = $derived(profiles.filter((p) => p.used).length > 1);
 
   let showKey = $state(Array.from({ length: DEVICE.profiles }, () => false));
-  // Added again here after a Remove: its stored key goes with the save (clearkey), so the field has none to delete
+  // Added here (Add profile), after a Remove or into an empty slot: any key stored for it goes with the save
+  // (clearkey), so the field has none to delete
   let fresh = $state(Array.from({ length: DEVICE.profiles }, () => false));
   let tabs: HTMLButtonElement[] = $state([]);
   let firsts: HTMLInputElement[] = $state([]);
@@ -54,6 +55,11 @@
   export function synced() {
     certHosts = profiles.map((p) => tlsHost(p.url));
     fresh = fresh.map(() => false);
+  }
+
+  /** Profile k was added on this page (Add profile) since the form was filled: it has no key yet. */
+  export function isNew(k: number) {
+    return fresh[k];
   }
 
   function endpointEdited(k: number) {

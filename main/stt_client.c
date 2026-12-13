@@ -44,7 +44,7 @@ static char *s_transcript; /* that text after textnorm_clean() */
 static char s_error[64];
 static volatile bool s_abort;
 /* A request's task is alive, from stt_start() until it has let go of the
- * buffers above, the clip and the settings it was given. */
+ * buffers above, the clip and its copy of the settings (s_prof). */
 static volatile bool s_busy;
 /* Given by stt_body_ready() once the clip is final: the request connects
  * while its caller levels the clip, and reads the audio only after this.
@@ -52,6 +52,13 @@ static volatile bool s_busy;
 static StaticSemaphore_t s_body_ready_buf;
 static SemaphoreHandle_t s_body_ready;
 
+/* The request's own copy of the profile it was started with (PSRAM, next to
+ * the buffers above), and these point into it. Not into the caller's: the
+ * state machine reloads its settings once it is quiet, and it can be quiet
+ * while a request it gave up on still connects (Wi-Fi went, say). Read from
+ * there, the key could go out with another profile's endpoint. Wiped when
+ * the request ends: it holds the key. */
+static stt_profile_t *s_prof;
 static const char *s_key;
 static const char *s_url;
 static const char *s_model;
@@ -201,6 +208,7 @@ static void radio_stay_awake(void) { net_wifi_ps_upload(true); }
  * sleep again. */
 static void finish(void)
 {
+    memset(s_prof, 0, sizeof(*s_prof));
     net_wifi_ps_upload(false);
     s_busy = false;
     vTaskDelete(NULL);
@@ -462,12 +470,15 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
     }
 
     if (s_transcript == NULL) {
-        char *buf = heap_caps_malloc(STT_TRANSCRIPT_CAP + RAW_CAP + CONFIG_STT_URL_CAP, MALLOC_CAP_SPIRAM);
+        /* The profile first: an allocation is aligned for it */
+        char *buf = heap_caps_calloc(1, sizeof(stt_profile_t) + STT_TRANSCRIPT_CAP + RAW_CAP + CONFIG_STT_URL_CAP,
+                                     MALLOC_CAP_SPIRAM);
         if (buf == NULL) {
             snprintf(s_error, sizeof(s_error), "Out of memory");
             return ESP_ERR_NO_MEM;
         }
-        buf[0]       = '\0';
+        s_prof       = (stt_profile_t *)buf;
+        buf         += sizeof(stt_profile_t);
         s_transcript = buf;
         s_raw        = buf + STT_TRANSCRIPT_CAP;
         s_tls_url    = s_raw + RAW_CAP;
@@ -491,11 +502,12 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
     (void)xSemaphoreTake(s_body_ready, 0);
 
     s_abort   = false;
-    s_key     = config->stt.key;
-    s_url     = config_stt_url(&config->stt);
-    s_model   = config_stt_model(&config->stt);
-    s_language = config->stt.language;
-    s_insecure = config->stt.insecure;
+    memcpy(s_prof, &config->stt, sizeof(*s_prof));
+    s_key     = s_prof->key;
+    s_url     = config_stt_url(s_prof);
+    s_model   = config_stt_model(s_prof);
+    s_language = s_prof->language;
+    s_insecure = s_prof->insecure;
     s_wav     = wav;
     s_wav_len = wav_len;
 #if PERF_HARNESS

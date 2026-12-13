@@ -101,6 +101,20 @@ describe('home network', () => {
     expect(posts).toEqual([{ path: '/unlock', body: `pin=${PIN}` }]);
   });
 
+  test('an incomplete answer to the right PIN keeps the PIN step', async () => {
+    await page.setRequestInterception(true);
+    page.on('request', (r) => {
+      if (r.isInterceptResolutionHandled()) return;
+      if (r.url().endsWith('/unlock')) r.respond({ status: 200, contentType: 'application/json', body: '{"ssid":"Home' });
+      else r.continue();
+    });
+    await open(LAN);
+    await page.type('#pi', PIN);
+    await untilText('#gm', 'The device’s answer was incomplete. Try again.');
+    expect(await visible('#gate')).toBe(true);
+    expect(await visible('#sf')).toBe(false);
+  });
+
   test('a remembered PIN says it is being checked', async () => {
     await unlock();
     await page.setRequestInterception(true);
