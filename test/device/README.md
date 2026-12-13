@@ -195,8 +195,9 @@ once after:
   traffic (a read of an attribute, the Caps Lock LED).
 - **Wi-Fi's power saving:** as the driver has it, whether coexistence power management is on, who asked (upload,
   quiet, somebody at the settings page), the listen interval the access point was told and the one the quiet uses.
-  A second line: the interval wanted, and what is held against it on this network (associations refused, links lost
-  while quiet), or `GIVEN UP` (`components/core/include/core/listen.h`).
+  A second line: the interval wanted, whether Battery saver is on (off: 3 is said), and what is held against the
+  interval on this network (attempts failed in a row, losses while quiet), `trying 3 at the next attempt`, or
+  `GIVEN UP` (`components/core/include/core/listen.h`).
   Printed after a window it is the awake state again: `MIN_MODEM`, off. The driver logs each change itself
   (`wifi:Set ps type: 2, coexist: 1`), and the access point's beacon interval and DTIM period at each connect.
 - **TCP connections:** active, in TIME_WAIT, listening. An active one or one in TIME_WAIT keeps lwIP's 250 ms timer
@@ -215,15 +216,15 @@ log is lost: this is for what the quiet's Wi-Fi does to a request from the netwo
 "who has this address?") and to an upload (`stt bench` straight after it). Not for power: the chip does not sleep.
 
 `radio listen N` (0 to 10) is another listen interval than the build's `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`, until the
-next restart: 3 against 10 in one boot. The access point is told the number at an association, so the device leaves
-the network and the state machine rejoins it, a few seconds later: wait for `got ip`, and check the number in
-`radio`'s line and in the driver's (`wifi:dp: 1, bi: 102400, li: 10, scale listen interval from ... us to ... us`,
-whose second figure is what it sleeps by, after rounding to the DTIM period `dp`).
+next restart: 3 against 10 in one boot. It is said only while Battery saver is on (`sleep saver 1` first), as in a
+shipping build; with it off the access point is told 3 whatever N is. The access point is told the number at an
+association, so the device leaves the network and the state machine rejoins it, a few seconds later: wait for
+`got ip`, and check the number in `radio`'s line and in the driver's (`wifi:dp: 1, bi: 102400, li: 10, scale listen
+interval from ... us to ... us`, whose `li` is what it sleeps by, after rounding to the DTIM period `dp`).
 
 `radio drop` makes the device leave the network and counts that as a link lost while it listened that far apart,
-which nothing else on a healthy network does. The third one within three hours gives the long interval up: the log
-says so, the device rejoins telling the access point 3, and `radio` shows `GIVEN UP`. Leave 30 s or more between two,
-or the second is taken for the first seen again. `radio listen N` takes the long interval up again.
+which nothing else on a healthy network does. The third gives the long interval up: the log says so, the device
+rejoins telling the access point 3, and `radio` shows `GIVEN UP`. `radio listen N` takes the long interval up again.
 
 ### USB typing (T1): shipping builds, in the acceptance session
 

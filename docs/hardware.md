@@ -461,20 +461,28 @@ no task is due for 8 ms and nobody holds a power-management lock:
     has the radio awake throughout (`WIFI_PS_NONE`), whichever of the two
     asked first. Nothing re-associates. The calls wait for the Wi-Fi task, so
     the UI worker makes them, not whoever starts or ends the quiet (Halo's
-    frame task, for one); the driver takes the new schedule at the next
-    beacon it listens to, 1 s at most.
+    frame task, for one). With Bluetooth up the driver only marks a change
+    of the type, and takes it at the next beacon the station receives: up
+    to one listen interval later (`pm_set_sleep_type()` skips its immediate
+    wake while the coexistence scheme runs, `coex_status_get() == 1`).
+    Without Bluetooth a change to `WIFI_PS_NONE` wakes the station at once
+    (`pm_go_to_wake()`). Read from the driver's library, not measured.
   - **What it costs, only while quiet.** What the access point holds for the
     device reaches it up to ten beacons late: the settings page's first
     packet waits 1 s at most, 0.5 s on average (at three beacons 0.3 and
-    0.15 s), where it waited 0.1 s at most. Only the first: a request to the settings server puts the
+    0.15 s; 1.2 s at most where the driver sleeps twelve, below), where it
+    waited 0.1 s at most. Only the first: a request to the settings server puts the
     station back to every beacon for half a minute from the last one
     (`net_wifi_ps_page()`, from every handler), or every pause of 50 ms in
     the page's loading would wait for a listened beacon again. Every
     request that reaches a handler counts, the PIN's page too: something on
     the network that asks the server every half minute keeps the station at
     every beacon, as it was before. A connection that sends nothing (a port
-    scan) does not, nor a request the server turns away before any handler. The device's own traffic is
-    not held up: a dictation ends the quiet before it uploads.
+    scan) does not, nor a request the server turns away before any handler. The device's own traffic: a
+    dictation ends the quiet at its press, and the station is back at every
+    beacon by the next one it listens to, up to a second later (above). An
+    upload that starts sooner, after a dictation of under a second, can
+    have its first answers held until then.
   - **Broadcast is heard at one beacon in ten**, and that is the larger
     cost. A computer with no ARP entry for the device (it never talked to
     it, or was asleep or off the network for a while) asks "who has this
@@ -484,11 +492,25 @@ no task is due for 8 ms and nobody holds a power-management lock:
     times. At three beacons (0.307 s) those tries fall at different points
     between two listened beacons, and one is heard within a second or two.
     Ten beacons are 1.024 s, nearly the second between two tries, so they
-    all fall at almost the same point: one attempt in five to seven is
-    heard, and the others fail ("host is down") until the device is woken,
-    which ends the quiet, or the attempt is repeated. At 6 beacons it
-    would be one in two, to three in four, for about 2 mW less saved. All
-    of this is worked out, not measured (#38 has the test).
+    all fall at almost the same point. An attempt of three to five tries
+    is heard, by the access point's DTIM period (simulated, not measured;
+    #38 has the test):
+
+    | DTIM period | 1 | 2 | 3 to 6 |
+    |---|---|---|---|
+    | Heard | 15–19 % | 25–29 % | 50–100 % |
+
+    The others fail ("host is down"). At 6 beacons and a DTIM period of 1
+    it would be 50–73 %, for about 2 mW less saved. The owner chose 10
+    knowing this.
+  - **Waking the device brings the page back.** A touch or a button ends
+    the quiet, and as its listening goes back to every beacon the device
+    announces its address (a gratuitous ARP, `announce_address()` in
+    `net_wifi.c`). A computer takes the address from that at once. Without
+    it a Mac would not even ask again for 20 s: after five unanswered
+    tries macOS marks the address unreachable for that long (`arp_maxtries`
+    and `arpt_down` in xnu's `in_arp.c`), and any ARP packet from the
+    device ends that.
   - **Measured** (PR #31): a USB power meter on the board's cable, the
     battery full, the screen dark, Battery saver on, a Mac on Bluetooth, an
     access point with a DTIM period of 1. Bring-up builds, 240 s windows in
@@ -529,24 +551,49 @@ no task is due for 8 ms and nobody holds a power-management lock:
     - **`WIFI_PS_MAX_MODEM` sleeps by the same field**, rounded to the
       nearest multiple of the access point's DTIM period, upwards when two
       are as near: 10 stays 10 at a DTIM period of 1, 2 or 5 and is 9 at 3.
-      At 4 and 6 it is 12, two beacons more than was said (as 3 was 4 at a
-      period of 2). The firmware cannot see the DTIM period; the driver
-      logs it (`wifi:dp: 1, bi: 102400, li: 10, scale listen interval
-      from ... us to ... us`). `WIFI_PS_MIN_MODEM` sleeps by the DTIM
-      period and does not look at the field, so nothing changes outside
-      the quiet.
+      `WIFI_PS_MIN_MODEM` sleeps by the DTIM period and does not look at
+      the field, so the wake-ups outside the quiet do not change.
+    - **A known limit: at a DTIM period of 4 or 6 the station sleeps 12
+      beacons, having said 10** (as 3 was 4 at a period of 2), and the
+      access point need only hold its traffic for the 10: there "1 s at
+      most" is 1.2 s, and a packet may be dropped that waited longer than
+      a second. The same where beacons come faster than every 102.4 ms:
+      the driver reckons the interval in time (10 × 102.4 ms), so it
+      sleeps more beacons than it said. The firmware cannot correct
+      either: ESP-IDF tells an application neither the DTIM period nor the
+      beacon interval (`wifi_ap_record_t` has neither), and has one field
+      for what it says and what it sleeps by. The driver logs both
+      (`wifi:dp: 1, bi: 102400, li: 10, scale listen interval from ... us
+      to ... us`).
+    - **Only with Battery saver on.** With it off there is no quiet, and
+      the station says 3 as it always did, so an access point that minds a
+      long number never sees one. Switched on with a link that said 3, the
+      station leaves the network at the next quiet's start and joins again
+      saying 10: a few seconds without Wi-Fi, once, when the screen is
+      dark, nothing uploads and nobody is at the settings page. Not at the
+      switch itself, where somebody is at the device or at the page, whose
+      answer would be lost. Switched off, the link keeps its number, which
+      nothing sleeps by then.
     - **A network that cannot take it gets three again**, until the next
-      restart or other credentials (`core/listen.h`, tested on the host).
-      An access point may refuse a listen interval it finds too large
-      (status 51), which ESP-IDF reports as any refused association
-      (`WIFI_REASON_ASSOC_FAIL`): the second refusal with no address in
-      between does it. So does the third link lost while the station
-      listened that far apart, within three hours: a beacon timeout, also
-      one the link survives (if that is the third, the device leaves and
-      rejoins), or the access point sending the device away, as after a
-      key exchange it gave up on. A drop while it listens to every beacon
-      does not count. Not seen on a board yet; a bring-up console can make
-      it happen (`radio drop`, `test/device/README.md`).
+      restart or other credentials (`core/listen.h`, tested on the host;
+      opening setup and leaving it keeps what was learned).
+      - It does not get in: three attempts in a row without an address
+        while saying 10, then one saying 3. If that one gets an address,
+        10 is given up; if not, it was not the number. Any reason counts
+        (ESP-IDF reports a refusal for the listen interval, status 51, as
+        any other refusal, `WIFI_REASON_ASSOC_FAIL`; an access point may
+        also not answer, or take the station and send it away), except
+        "no access point found", and a failed key exchange on credentials
+        that have not had an address yet, which is a wrong password.
+      - It does not hold: three losses while the station listened that
+        far apart, each within six hours of the one before. A loss is a
+        link that ended or a beacon timeout, also one the link survives
+        (the device then leaves and rejoins, saying 3). A key renewal
+        that fails every hour or two is caught; one loss a night (an
+        access point restarted) never adds up, and a loss while it
+        listens to every beacon does not count.
+      - Neither has run against an access point. A bring-up console can
+        make the second happen (`radio drop`, `test/device/README.md`).
 - **The loops that polled.** While it is quiet (dark, no computer on USB):
 
   | What | Lit, dimmed, or a computer on USB | Quiet |

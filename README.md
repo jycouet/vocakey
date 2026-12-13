@@ -235,8 +235,9 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   and BOOT, a touch or PWR wake the device as before (PWR within a fifth of a
   second). Wi-Fi then listens to the network less often, so the settings page
   can take a second longer to open while the screen is off, and a computer
-  that has not talked to the device for a while may not find it: wake the
-  device (touch the screen) and load the page again. If something
+  that has not talked to the device for a while may not find it at all:
+  wake the device (touch the screen), which announces itself to the
+  network, and load the page again. If something
   doesn't work as expected, turn it off: the device then works as it did
   before.
 - **Orientation:** upright by default, with both buttons under your right
