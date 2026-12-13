@@ -483,8 +483,16 @@ no task is due for 8 ms and nobody holds a power-management lock:
     upload that starts sooner, after a dictation of a second or less, can
     have its first answers held until then.
   - **Broadcast is heard at one beacon in twelve**, and that is the larger
-    cost. A computer with no ARP entry for the device (it never talked to
-    it, or was asleep or off the network for a while) asks "who has this
+    cost, for a computer or phone that has no ARP entry for the device:
+    one that has not reached it since it came onto the network (or was
+    away or asleep for longer than its entry lasts, 20 minutes on a Mac;
+    not tested). One that has reached it keeps its entry: the device
+    announces its address every 60 s (ESP-IDF's periodic gratuitous ARP,
+    `CONFIG_LWIP_ESP_GRATUITOUS_ARP`, on by default), and on the board a
+    Mac's entry did not age out in 40 minutes without traffic, and the
+    page opened from it (#38's validation). Those announcements are one
+    frame a minute beside the 49 beacons listened to in it: about 0.1 mW
+    at most [estimate]. A computer without the entry asks "who has this
     address?" by broadcast, which the access point sends after its next
     DTIM beacon: the device hears it only if that is a beacon it listens
     to. A computer repeats the question a second apart, three (Linux,
@@ -542,9 +550,12 @@ no task is due for 8 ms and nobody holds a power-management lock:
   - **Twelve beacons** (#38). The power-floor survey (#35) measured 3, 5
     and 10: the floor firmware drew 23.0, 18.0 and 16.1 mW, and the full
     firmware 4 mW less at 5 and 7 mW less at 10 than at 3, with no
-    disconnection and no beacon timeout in any leg. Twelve is not
-    measured: about 7.5 mW less than 3 [estimate: those three fitted with
-    a cost per wake-up, 15.6 mW on the floor firmware]. The owner chose it
+    disconnection and no beacon timeout in any leg. Twelve was estimated
+    from those three at about 7.5 mW less than 3, and then measured on the
+    board (#38's validation, in one boot: three readings of 210 s at 3
+    and at 12, two at 10): 6 to 8 mW less than 3 at the same Bluetooth
+    wake rate (67 to 68 mW against 78 to 88, as read), and about 1 mW
+    less than 10; 50 minutes of it without a loss. The owner chose it
     over ten for what follows: it is the number the driver does not round
     up on ordinary access points, and broadcast fares better with it.
     - **The number is 802.11's listen interval**, a field of the

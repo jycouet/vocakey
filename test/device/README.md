@@ -171,8 +171,11 @@ once after:
 - **Each radio's wake-ups:** how often Wi-Fi and Bluetooth each switched the radio's front end on, per second, and the
   share of the time each held it. Under both, two rows of bands: how long after the wake-up before it each one came,
   and how long the radio then stayed on.
-  - Wi-Fi, a beacon every 102 ms: every beacon is the `<150 ms` band, one in three the `<400 ms` band, one in
-    twelve (1.23 s) the `longer` band, one in ten the `<1100 ms` band.
+  - Wi-Fi, a beacon every 102 ms: every beacon is the `<150 ms` band, one in three the `<400 ms` band. One in
+    ten and one in twelve both fall in `<1100 ms` on the board, not in `longer` as twelve's 1.23 s would: other
+    wake-ups come between two listened beacons (about 280 gaps in 250 s, where twelve-beacon cycles alone are 203).
+    What shows the interval in force is the driver's `li:` line, `radio`'s "was told", and Wi-Fi's share of the time
+    with the radio (1.60 % at 12 against 1.97 % at 10, PR #38).
   - Bluetooth at 15 ms with latency 22: a wake-up at every 23rd event is the `<400 ms` band (345 ms). One in the
     `<20 ms` band came one connection interval after the last. A radio left on across two events shows in the "on
     for" row instead (`<25 ms` or longer, where one event is `<6 ms` or `<12 ms`).
