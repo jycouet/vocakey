@@ -5,9 +5,10 @@ VocaKey runs on one board today:
 **Waveshare [ESP32-S3-Touch-AMOLED-1.8](https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm?&aff_id=202794)**
 (affiliate link), about $30.
 
-Waveshare has made two versions of this board under the same name. VocaKey
-works on the second one, **V2**. To check before you buy: V2's display chip is
-the CO5300, and V1's is the SH8601.
+Waveshare sells only the second version of this board now, **V2**, and that
+is the one VocaKey runs on. The first version, V1, had the same name. If you
+buy a second-hand board, check which one it is: V2's display chip is the
+CO5300, and V1's is the SH8601.
 
 The board has everything VocaKey needs: a touch screen, a microphone, Wi-Fi
 and Bluetooth. The only other thing to get is a USB-C cable.

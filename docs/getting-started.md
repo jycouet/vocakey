@@ -9,9 +9,9 @@ This guide takes you from a new board to your first dictation.
 
 - **The board.** Waveshare's
   [ESP32-S3-Touch-AMOLED-1.8](https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm?&aff_id=202794)
-  (affiliate link), about $30. Buy the **V2**: there are two versions with the
-  same name, and VocaKey works on V2 only. [Hardware](boards.md) says how to
-  check.
+  (affiliate link), about $30. Waveshare sells only the **V2** now, and that
+  is the one VocaKey runs on. An older V1 had the same name: if you buy
+  second-hand, [Hardware](boards.md) says how to tell them apart.
 - **A USB-C cable that carries data.** Some cables only charge.
 - **A computer with the Chrome or Edge browser.** You install VocaKey from
   it.

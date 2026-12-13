@@ -2,8 +2,9 @@
 
 ## Which board
 
-Waveshare ships **two different boards under one product name**. They share
-every pin and differ in the panel and the touch controller:
+Two boards have been sold under this product name: V1 first, then V2, the only
+one Waveshare sells now. They share every pin and differ in the panel and the
+touch controller:
 
 | Revision | Display | Touch (I²C) | This firmware |
 |---|---|---|---|
@@ -775,6 +776,11 @@ flash (`on_wake()` in `sleep_gate.c`, `ui_touch_woke()`), which is right only
 while that option is off, and would have to move too. They read nothing in
 PSRAM. Wi-Fi's own power saving, which is most of that 14 %, was not changed
 then; while quiet it is now (above: one beacon in three).
+
+What else was tried or proposed for the dark screen and is not in the
+firmware, each with its number and why it was set aside, is listed in one
+place: [PERF_REPORT.md, "Power: what was tried, measured, and set
+aside"](../PERF_REPORT.md#power-what-was-tried-measured-and-set-aside).
 
 ## Internal RAM
 
