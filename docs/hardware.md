@@ -406,6 +406,20 @@ no task is due for 8 ms and nobody holds a power-management lock:
   clock, the main crystal, stays powered through the chip's sleep
   (`CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP`), or the controller would
   hold the chip awake itself.
+  - **The crystal is held for as long as the controller is initialised**, not
+    for as long as a computer is connected: ESP-IDF asks for it in
+    `esp_bt_controller_init()` and lets go of it in
+    `esp_bt_controller_deinit()`. Kept running through the sleep it costs
+    18.4 mW at the cable (measured with a firmware that holds it by hand,
+    draft #35), and a board whose Bluetooth switch was thrown off while it
+    ran kept paying it: 59.5 mW at rest with Wi-Fi, where the same board
+    without the crystal would be at about 41. So switching
+    Bluetooth off shuts the whole stack down, the NimBLE host and then the
+    controller (`main/ble_kbd.c`; `core/btstack.c` has the rule), as a board
+    that starts with Bluetooth off never starts it; switching it on brings
+    both up again, and the paired computer reconnects from the pairing in
+    flash. The stack's 34 KB of internal RAM comes back with it. Not yet
+    measured on the board with the stack shut down.
   - **It wakes more often than the link's latency says: the computer's
     channel map updates.** A Mac's link (15 ms, latency 22) needs 2.9 events
     a second at rest; measured, 3 to 9.5 wake-ups a second by the leg and
