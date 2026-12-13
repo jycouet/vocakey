@@ -468,11 +468,23 @@ static esp_err_t send_config(httpd_req_t *req)
     send_cfg_field(req, "ssid", s_stored.wifi_ssid);
     send_cfg_field(req, "layout", s_stored.kbd_layout);
     send_cfg_field(req, "pass", s_stored.wifi_pass);
-    char flags[128];
+    /* Profile 0 once more, under the names the single service had before
+     * profiles: a page loaded from older firmware and unlocked after the
+     * update reads only these, and saves them back as profile 0's (url, key,
+     * ...). Without them it would save its defaults over the stored endpoint,
+     * and the stored key would go with them to the default service. */
+    const stt_profile_t *p0 = &sc->prof[0];
+    send_cfg_field(req, "url", p0->url);
+    send_cfg_field(req, "model", p0->model);
+    send_cfg_field(req, "lang", p0->language);
+    send_cfg_field(req, "key", p0->key);
+    char flags[160];
     snprintf(flags, sizeof(flags),
-             "\"sendkey\":%d,\"orient\":%d,\"unasked\":%d,\"saver\":%d,\"has_pass\":%d,\"lan\":%d,\"prof\":%d",
+             "\"sendkey\":%d,\"orient\":%d,\"unasked\":%d,\"saver\":%d,\"has_pass\":%d,\"lan\":%d,\"prof\":%d,"
+             "\"insecure\":%d,\"has_key\":%d",
              (int)s_stored.send_key, (int)s_stored.orientation, s_stored.update_unasked ? 1 : 0,
-             s_stored.battery_saver ? 1 : 0, s_stored.wifi_pass[0] ? 1 : 0, s_lan ? 1 : 0, s_stored.stt_profile);
+             s_stored.battery_saver ? 1 : 0, s_stored.wifi_pass[0] ? 1 : 0, s_lan ? 1 : 0, s_stored.stt_profile,
+             p0->insecure ? 1 : 0, p0->key[0] ? 1 : 0);
     memset(&s_stored, 0, sizeof(s_stored));
     httpd_resp_sendstr_chunk(req, flags);
     /* "profiles":[{...} x4]: profile 0's endpoint and model empty when it was
@@ -1240,14 +1252,17 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
      * more). The one in use being deleted puts the first in use by itself
      * (config_save_profile). */
     esp_err_t saved = ESP_OK;
+    bool wrote = false; /* a profile was written to, or deleted: stored now, whatever follows */
     for (int k = CONFIG_PROFILES - 1; k > 0 && saved == ESP_OK; k--) {
         if (prof_removed(k, &sc->sent[k])) {
             saved = config_save_profile(k, &sc->prof[k]);
+            wrote = true;
         }
     }
     for (int k = 0; k < CONFIG_PROFILES && saved == ESP_OK; k++) {
         if (prof_kept(k, &sc->sent[k])) {
             saved = config_save_profile(k, &sc->prof[k]);
+            wrote = true;
         }
     }
     if (saved == ESP_OK) {
@@ -1267,6 +1282,14 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
                             saved == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? FULL
                                                                   : "The device could not store the settings. Try again.");
+        /* Each profile is stored on its own, so the ones before the failure
+         * are stored (a deleted one in use among them, which put profile 0 in
+         * use): the state machine reads back what is, rather than go on with
+         * a profile the store no longer has. The hotspot's are read back when
+         * it closes, however it closes (ACT_PROV_STOP). */
+        if (wrote && s_lan) {
+            app_sm_post(EV_SETTINGS_CHANGED);
+        }
         return ESP_OK;
     }
     memset(&cfg, 0, sizeof(cfg));

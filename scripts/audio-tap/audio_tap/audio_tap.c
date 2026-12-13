@@ -464,8 +464,8 @@ static tap_clip_t *tap_begin(const app_config_t *config)
     clip->parts    = 2;
     clip->level_ms = -1;
     clip->beep     = beeper_audible();
-    snprintf(clip->model, sizeof(clip->model), "%s", config_stt_model(config));
-    snprintf(clip->language, sizeof(clip->language), "%s", config->stt_language);
+    snprintf(clip->model, sizeof(clip->model), "%s", config_stt_model(&config->stt));
+    snprintf(clip->language, sizeof(clip->language), "%s", config->stt.language);
     clip->started_us = esp_timer_get_time();
 
     /* Still one pending: its transcription has not reported back yet. That

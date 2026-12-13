@@ -1033,26 +1033,44 @@ withProfiles('hotspot: transcription profiles', () => {
     expect((await stored(AP)).profiles[1].name).toBe('å'.repeat(12));
   });
 
-  test('until the device’s settings have arrived, nothing is saved over them', async () => {
-    await saveDirect(TWO(1));
-    await page.setRequestInterception(true);
-    page.on('request', (r) => {
-      if (r.isInterceptResolutionHandled()) return;
-      if (r.url().endsWith('/config')) r.respond({ status: 500, contentType: 'text/html', body: 'busy' });
-      else r.continue();
+  // /config failed, or answered 200 with something that is not the settings: a cut-off answer, or one without every
+  // profile
+  for (const [what, status, answer] of [
+    ['fails', 500, 'busy'],
+    ['comes cut off', 200, '{"id":"VocaKey-A1B2","fw":"preview","ssid":"Ne'],
+    ['comes without the profiles', 200, '{"ssid":"Net","prof":0,"profiles":[]}'],
+  ] as const) {
+    test(`until the device’s settings have arrived, nothing is saved over them (/config ${what})`, async () => {
+      await saveDirect(TWO(1));
+      await page.setRequestInterception(true);
+      page.on('request', (r) => {
+        if (r.isInterceptResolutionHandled()) return;
+        if (r.url().endsWith('/config'))
+          r.respond({ status, contentType: status == 200 ? 'application/json' : 'text/html', body: answer });
+        else r.continue();
+      });
+      await open(AP);
+      await untilVisible('#nb');
+      expect(await prop<boolean>('#padd1', 'disabled')).toBe(true);
+      // The form holds the defaults: saved, they would replace profile 1 (its stored key kept, for another server)
+      if (!(await value('#ssid'))) await page.type('#ssid', 'Net');
+      await page.click('#sb');
+      await untilText('#se', 'The device’s settings have not loaded, so saving now could undo them. Reload the page, then save.');
+      await Bun.sleep(300);
+      expect(posts.filter((p) => p.path == '/save')).toEqual([]);
+      const c = await stored(AP);
+      expect(c.prof).toBe(1);
+      expect(c.profiles[1].key).toBe('gsk-1');
     });
-    await open(AP);
-    await untilVisible('#nb');
-    expect(await prop<boolean>('#padd1', 'disabled')).toBe(true);
-    // The form holds the defaults: saved, they would replace profile 1 (its stored key kept, for another server)
-    await page.type('#ssid', 'Net');
-    await page.click('#sb');
-    await untilText('#se', 'The device’s settings have not loaded, so saving now could undo them. Reload the page, then save.');
-    await Bun.sleep(300);
-    expect(posts.filter((p) => p.path == '/save')).toEqual([]);
+  }
+
+  test('a page from before profiles finds profile 1 under the names it had', async () => {
+    // It reads url, model, lang, key, has_key and insecure from /config and /unlock, and saves them back as profile
+    // 1's: without them it would save its defaults over the endpoint, with the stored key
+    await saveDirect(TWO(1) + '&lang=pt');
     const c = await stored(AP);
-    expect(c.prof).toBe(1);
-    expect(c.profiles[1].key).toBe('gsk-1');
+    expect([c.url, c.model, c.lang, c.key, c.has_key, c.insecure]).toEqual([URL0, 'gpt-transcribe', 'pt', 'sk-0', 1, 0]);
+    expect(c.profiles[0]).toMatchObject({ url: c.url, model: c.model, lang: c.lang, key: c.key });
   });
 
   test('a refusal about another profile names it', async () => {

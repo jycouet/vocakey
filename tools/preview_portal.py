@@ -328,6 +328,10 @@ class Device:
                            "layout": c["layout"], "pass": c["pass"], "sendkey": c["sendkey"],
                            "orient": c["orient"], "unasked": c["unasked"], "saver": c["saver"],
                            "has_pass": int(bool(c["pass"])), "lan": int(self.mode == "lan"), "prof": c["prof"],
+                           # profile 0 under its names from before profiles, for a page loaded from older
+                           # firmware (send_config())
+                           **{f: c["profiles"][0][f] for f in ("url", "model", "lang", "key")},
+                           "insecure": c["profiles"][0]["insecure"], "has_key": int(bool(c["profiles"][0]["key"])),
                            "profiles": [dict(p, has_key=int(bool(p["key"]))) for p in c["profiles"]],
                            "phrases": c["phrases"], "prefs": dict(self.prefs, ble=int(self.bt_on)), "bt": self.bt()},
                           separators=(",", ":")).encode()

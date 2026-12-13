@@ -99,20 +99,24 @@
     else if (same && !pass) pass = stored.pass || '';
   }
 
+  // Whether an answer is the device's settings, whole. A cut-off or garbled one reads as {} (json()), and one without
+  // every profile would leave the form's defaults where the stored profiles should be: taken as settings, either would
+  // let a save put those defaults over what is stored.
+  const whole = (c: Stored) => c.ssid != null && Array.isArray(c.profiles) && c.profiles.length == DEVICE.profiles;
+
   // Prefills from the stored configuration, so changing one field does not mean retyping -- or silently resetting
   // -- the others. Both selects too, or saving from a reopened form silently resets them: the layout to US, the
-  // send chord to Enter.
+  // send chord to Enter. An answer that is not whole fills nothing, and Save stays refused (save()).
   function fill(c: Stored) {
+    if (!whole(c)) return;
     stored = c;
     if (c.fw) firmware = c.fw;
     if (c.ssid) ssid = c.ssid;
-    if (Array.isArray(c.profiles)) {
-      profiles = fromStored(c.profiles, DEVICE.profiles, DEVICE);
-      hasKey = profiles.map((_, k) => !!c.profiles![k]?.has_key);
-      prof = inUse(c.prof, profiles);
-      tab = prof;
-      profilesLoaded = true;
-    }
+    profiles = fromStored(c.profiles, DEVICE.profiles, DEVICE);
+    hasKey = profiles.map((_, k) => !!c.profiles![k]?.has_key);
+    prof = inUse(c.prof, profiles);
+    tab = prof;
+    profilesLoaded = true;
     if (c.layout) layout = c.layout;
     if (c.sendkey) sendkey = String(c.sendkey);
     if (c.orient) orient = String(c.orient);
@@ -178,7 +182,7 @@
   function load(done: (c: Stored | null, message: string) => void) {
     const answer = (s: number, r: string) => {
       const j = json<Stored & { error?: string }>(r);
-      if (s == 200 && j.ssid != null) return done(j, '');
+      if (s == 200 && whole(j)) return done(j, '');
       if (s == 403 && lan) {
         back(j.error == 'locked' ? LOCK : WRONG);
         return done(null, '');
@@ -336,8 +340,9 @@
   }
 
   function save(e: SubmitEvent) {
-    // The settings the form starts from have not come (the hotspot's /config failed, or has not answered yet): the
-    // form holds the defaults, and a save would put them over what is stored, the endpoints included. Not sent.
+    // The settings the form starts from have not come (the hotspot's /config failed, came garbled, or has not
+    // answered yet): the form holds the defaults, and a save would put them over what is stored, the endpoints
+    // included. Not sent.
     if (!stored) {
       e.preventDefault();
       saveError = 'The device’s settings have not loaded, so saving now could undo them. Reload the page, then save.';
