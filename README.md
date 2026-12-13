@@ -37,8 +37,8 @@ Firmware for the **Waveshare [ESP32-S3-Touch-AMOLED-1.8](https://www.waveshare.c
 (affiliate link) — a 1.8" round-cornered
 AMOLED with touch, a microphone, and USB wired straight to the ESP32-S3.
 
-Waveshare ships **two different boards under this one name**. This firmware
-runs on **V2** only.
+Waveshare first sold this board as **V1**. It sells only **V2** now, and this
+firmware runs on V2 only.
 
 | | Display | Touch | This firmware |
 |---|---|---|---|
@@ -247,8 +247,10 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   processor sleeps while the screen is off and no computer is on the USB
   cable (on the battery or a charger). Wi-Fi and Bluetooth stay connected,
   and BOOT, a touch or PWR wake the device as before (PWR within a fifth of a
-  second). If something doesn't work as expected, turn it off: the device
-  then works as it did before.
+  second). Wi-Fi then listens to the network less often, so the settings page
+  can take a moment longer to open while the screen is off. If something
+  doesn't work as expected, turn it off: the device then works as it did
+  before.
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.
@@ -493,10 +495,13 @@ drawn it, is rendered the same way, from `/placeholder/` by
 `web/scripts/placeholder.mjs`: render it again whenever the device's model, its
 materials, its first pose or the screen's Ready picture changes.
 
-The site's docs pages (`/docs/`) are `docs/getting-started.md`, `hardware.md`,
-`security.md` and `custom-endpoints.md`, rendered at build time: the Markdown in
-`docs/` stays the one source. A link that does not resolve fails the build, and
-`npm run check:links` checks every link in the built site.
+The site's docs pages (`/docs/`) are `docs/getting-started.md`, `boards.md`
+(the Hardware page), `what-is-saved.md` (the Security page) and
+`custom-endpoints.md`, rendered at build time: the Markdown in `docs/` stays the
+one source. They are written for people who use the device. `docs/hardware.md`
+and `docs/security.md` are the developer's references, on GitHub only. A link
+that does not resolve fails the build, and `npm run check:links` checks every
+link in the built site.
 
 The 3D device's screen plays real captures of the firmware:
 `tools/video/scenes/site-*.scene`, `dictation.scene` and `undo.scene`, captured
@@ -560,6 +565,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   sleep_gate.c     light sleep while the screen is dark (core/sleepgate.c says
                    when): the lock that keeps the chip awake otherwise, and
                    what goes quiet so that it can sleep
+  net_wifi.c       the station, its retries, and Wi-Fi's power saving: fewer
+                   beacons while the chip may sleep, awake for an upload
   orient.c         upright, upside down, or picked by the QMI8658 accelerometer
   config_store.c   settings and phrases in NVS, plaintext (see docs/security.md)
   provisioning.c   the settings page: SoftAP + captive portal, and on the LAN
@@ -577,6 +584,8 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   psram_task.h     a task with its stack in PSRAM, for tasks that never touch flash
   perf_bench.c     `stt bench` and `kbd type`, the measurement harness's
                    console commands (bring-up builds only)
+  radio_probe.c    `radio`: each radio's wake-ups, the Bluetooth link, Wi-Fi's power
+                   saving and lwIP's connections, counted (bring-up builds only)
 
 test/host/         Makefile + a C compiler; no cmake needed
 test/device/       the measurement harness: perf_run.py (boot, heap, uploads,
@@ -599,10 +608,15 @@ web/               the website and browser installer (SvelteKit), published to
 
 - [docs/getting-started.md](docs/getting-started.md) — from a new board to
   your first dictation: install, set up, connect, talk, update
-- [docs/hardware.md](docs/hardware.md) — the board, the pin map, which code
-  drives which chip, the boot order, internal RAM, and reflashing
-- [docs/security.md](docs/security.md) — where the key lives, who can read it,
-  and the threat model stated plainly
+- [docs/boards.md](docs/boards.md) — the board VocaKey runs on, in a few
+  lines (the site's Hardware page)
+- [docs/what-is-saved.md](docs/what-is-saved.md) — what the device saves, and
+  what to do if you lose it or give it away (the site's Security page)
+- [docs/hardware.md](docs/hardware.md) — for developers: the board, the pin
+  map, which code drives which chip, the boot order, internal RAM, and
+  reflashing
+- [docs/security.md](docs/security.md) — for developers: where the key lives,
+  who can read it, and the threat model stated plainly
 - [docs/custom-endpoints.md](docs/custom-endpoints.md) — the request the device
   sends, and when HTTP is acceptable
 - [docs/streaming-transcription.md](docs/streaming-transcription.md) — a design

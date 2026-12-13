@@ -197,6 +197,15 @@ root. A patch that stops applying fails the build and names itself.
 - "Quiet" is the state in which a sleep can happen. A task that wakes by the clock more often than every 8 ms stops
   the sleep altogether, and every other periodic wake-up costs one: periodic work waits for an event while quiet
   (`ui_quiet()`, `hw_button_quiet()`, `orient_quiet()` are told when), or its comment says what it costs.
+- Those waits each run "a period from now". Putting them all on one grid, so that they wake the chip together, was
+  built and measured on the board at 0 ± 2 mW, and removed (PR #31, `PERF_REPORT.md`): do not bring it back
+  unmeasured.
+- Wi-Fi's power saving has one owner, `net_wifi.c`: quiet, it listens to one beacon in
+  `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS` (`WIFI_PS_MAX_MODEM`, with `esp_wifi_coex_pwr_configure(true)`: with
+  Bluetooth up the listen interval counts for nothing without it); a request to the settings page puts it back to
+  every beacon for half a minute; an upload has the radio awake and wins (`sleepgate_wifi()` in core). Never call
+  `esp_wifi_set_ps()` anywhere else. The calls wait for the Wi-Fi task, so the UI worker makes them
+  (`net_wifi_ps_sync()`), never the task that starts or ends the quiet.
 - An enabled driver holds a lock of its own (I2S, the display's SPI bus, I2C during a transfer, the radios while
   on). `sleep locks` on a bring-up console says who holds what. USB does not run in the sleep, and nothing on USB
   can wake the chip: that is why a computer on the cable keeps it awake.
@@ -310,6 +319,13 @@ or anchor that does not resolve fails the build. Raw HTML shows as text, and a l
 or mailto. `npm run check:links` (in CI after the build) checks every link in the built site. To publish a doc: add it
 to `DOCS` in `web/src/lib/docs.ts` and its name and one-line description to `docs.pages` in `copy.ts`; an image it
 shows must be in `IMAGES` in `server/docs.ts`. `docs/streaming-transcription.md` is deliberately not published.
+
+The published docs are for people who use the device and are not technical: very simple language, nothing about how it
+works inside. The site's Hardware and Security pages are `docs/boards.md` and `docs/what-is-saved.md` (the slugs stay
+`hardware` and `security`). `docs/hardware.md` and `docs/security.md` are the developer's references: by the owner's
+decision they are not published, they keep their names because the code and this file cite them, and each short page
+ends with a link to its reference. The owner's line for the Security page: it says that the device saves the API key
+and the Wi-Fi password, to keep in mind if it is lost or given away, without drama and without a word on encryption.
 
 ## Working with the physical board
 

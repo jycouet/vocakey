@@ -2,13 +2,17 @@
 // /docs/<slug>/. This order is the sidebar's, the footer's and the previous/next links'. Their names and descriptions
 // are in #lib/copy.ts (docs.pages). A docs/*.md that is not listed here stays on GitHub only: links to it from a
 // listed one go there.
+//
+// The Hardware and Security pages are the short ones written for people who use the device (boards.md,
+// what-is-saved.md). The developer's references, docs/hardware.md and docs/security.md, are not published: the code
+// and the README cite them by those names, and each short page links to its reference on GitHub.
 
 import { resolve } from '$app/paths';
 
 export const DOCS = [
 	{ slug: 'getting-started', file: 'getting-started.md' },
-	{ slug: 'hardware', file: 'hardware.md' },
-	{ slug: 'security', file: 'security.md' },
+	{ slug: 'hardware', file: 'boards.md' },
+	{ slug: 'security', file: 'what-is-saved.md' },
 	{ slug: 'custom-endpoints', file: 'custom-endpoints.md' }
 ] as const;
 
