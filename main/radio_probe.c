@@ -232,28 +232,38 @@ void radio_probe_command(const char *a)
         return;
     }
 
-    /* What Settings -> Bluetooth does, without the setting: on the UI
-     * worker's task, where console commands run and the switch's own job
-     * does (a start reads flash). */
+    /* What Settings -> Bluetooth does, without the setting. The work is
+     * ble_kbd.c's own task's; this waits for it, 5 s at most, so that what
+     * the log says of it is there before the next command. More than one
+     * digit: one switch after the other 20 ms apart, the wait after the last
+     * ("10": on, and off again on its heels). */
     if (!strncmp(a, "ble", 3)) {
         const char *v = a + 3;
         while (*v == ' ') {
             v++;
         }
-        if (*v != '0' && *v != '1') {
-            printf("radio: ble 0|1\n");
+        int starts = 0, stops = 0;
+        if (sscanf(v, "fail %d %d", &starts, &stops) >= 1) {
+            ble_kbd_test_fail(starts, stops);
+            printf("radio: the next %d Bluetooth starts and %d stops are made to fail\n", starts, stops);
             return;
         }
-        const bool on = *v == '1';
-        if (!on) {
-            hid_kbd_set_bluetooth(false);
+        if (*v != '0' && *v != '1') {
+            printf("radio: ble 0|1|01|10|..., ble fail STARTS [STOPS]\n");
+            return;
         }
-        ble_kbd_set_enabled(on);
-        if (on) {
-            hid_kbd_set_bluetooth(true);
+        bool on = false;
+        for (; *v == '0' || *v == '1'; v++) {
+            on = *v == '1';
+            hid_kbd_set_bluetooth(on);
+            ble_kbd_set_enabled(on);
+            if (v[1] == '0' || v[1] == '1') {
+                vTaskDelay(pdMS_TO_TICKS(20));
+            }
         }
-        printf("radio: Bluetooth switched %s, until the next restart or the switch in the settings; nothing stored\n",
-               on ? "on" : "off");
+        const bool done = ble_kbd_settle(5000);
+        printf("radio: Bluetooth switched %s%s, until the next restart or the switch in the settings; nothing stored\n",
+               on ? "on" : "off", done ? "" : " (its stack is STILL AT IT after 5 s)");
         return;
     }
 

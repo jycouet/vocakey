@@ -208,10 +208,19 @@ once after:
 `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`: an A/B in one boot, with no reflash between the legs. Until the next restart.
 
 `radio ble 0` switches Bluetooth off as the switch in the settings does, the stack shut down and the paired computer
-let go, and `radio ble 1` switches it on again: the computer reconnects by itself. Nothing is stored and the
-settings' own switch stays where it was, so the next restart starts as the settings say. The log says what each
-took: `ble: switched off: the stack gave back N KB internal; ...` and `ble: switched on: the stack took N KB
-internal; ...`.
+let go, and `radio ble 1` switches it on again. Nothing is stored and the settings' own switch stays where it was, so
+the next restart starts as the settings say. Each waits for the work to be done, 5 s at most (`STILL AT IT` if it is
+not). The log says what each took: `ble: switched off: the stack gave back N KB internal; ...`, `ble: switched on:
+the stack took N KB internal; ...`, and after either `ble: the switch's task is done, N bytes of its stack never
+used`. Not yet run on the board: that the paired computer then reconnects by itself, and that what one gives back
+the other takes, are what the first session with it is to show.
+
+- Several digits are several switches 20 ms apart, with the wait after the last: `radio ble 10` is on, and off again
+  on its heels, before the host's task has begun; `radio ble 1010` twice that.
+- `radio ble fail STARTS [STOPS]` makes that many of the next starts and stops fail with nothing changed, as a start
+  that finds no room in the internal heap and a host that will not begin to stop do. What follows is the real thing:
+  the tries 1, 2, 4 ... s apart (`again in N s`), `diag`'s `ble did not start`, "Didn't start" on the device's
+  Bluetooth screen and "Bluetooth didn't start" on the settings page, and the link coming back when a try works.
 
 ### USB typing (T1): shipping builds, in the acceptance session
 

@@ -37,7 +37,11 @@
  * `radio ble 0|1`: Bluetooth switched off or on as the switch in the settings
  * does it (the stack shut down, or brought up again), with nothing stored and
  * the settings' own switch left where it was: for measuring the board with
- * and without it in one boot, and for switching it many times over. */
+ * and without it in one boot, and for switching it many times over. It
+ * waits for the work, 5 s at most. Several digits are several switches 20 ms
+ * apart (`radio ble 10`: on, and off again on its heels).
+ * `radio ble fail STARTS [STOPS]`: that many of the next starts and stops
+ * fail with nothing changed, to see the retries and what the screens say. */
 #pragma once
 
 #include "sdkconfig.h"
