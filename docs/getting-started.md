@@ -8,9 +8,9 @@ to your first dictation.
 
 - **The board:** Waveshare's
   [ESP32-S3-Touch-AMOLED-1.8](https://www.waveshare.com/esp32-s3-touch-amoled-1.8.htm?&aff_id=202794)
-  (affiliate link), about $30. Get the **V2**: Waveshare sells two boards under
-  that name, and VocaKey runs on V2 only
-  ([how to tell them apart](hardware.md#which-board)).
+  (affiliate link), about $30. Waveshare now sells only the **V2**, the one
+  VocaKey runs on. An older V1 was sold under the same name, so check a
+  second-hand board ([how to tell them apart](hardware.md#which-board)).
 - **A USB-C cable that carries data.** Some cables only charge.
 - **Chrome or Edge on a computer**, to install it.
 - **A speech service:** an OpenAI API key, another OpenAI-compatible service,

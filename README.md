@@ -37,8 +37,8 @@ Firmware for the **Waveshare [ESP32-S3-Touch-AMOLED-1.8](https://www.waveshare.c
 (affiliate link) — a 1.8" round-cornered
 AMOLED with touch, a microphone, and USB wired straight to the ESP32-S3.
 
-Waveshare ships **two different boards under this one name**. This firmware
-runs on **V2** only.
+Waveshare first sold this board as **V1**. It sells only **V2** now, and this
+firmware runs on V2 only.
 
 | | Display | Touch | This firmware |
 |---|---|---|---|
