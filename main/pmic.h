@@ -12,14 +12,16 @@
  *
  * Halo also owns the PWR key: it enables the key's interrupt flags (0x41),
  * reads and clears them (0x49) every 100 ms, and hands presses to the UI. This
- * file never touches those four bits of either register -- a second reader
- * would steal presses. What it does set is how long the key takes (0x27): see
+ * file never changes those four bits of either register -- a second reader
+ * would steal presses. Where it writes the two registers (below), the four
+ * enables go back as they were read, and the four flags are written 0, which
+ * leaves them. What it does set is how long the key takes (0x27): see
  * pmic_pwr_times().
  *
- * The chip's other interrupt sources nobody reads, and one flag of theirs is
+ * The chip's other interrupt sources nobody reads, and one flag of theirs was
  * enough to hold its interrupt line low, against a 10 kOhm pull-up, until the
- * chip loses all power. pmic_init() switches them off and clears their flags
- * at every start (core/pmicirq.h). */
+ * chip lost all power. pmic_init() switches them off and clears their flags
+ * at every start that finds the chip (core/pmicirq.h). */
 #pragma once
 
 #include <stdbool.h>
