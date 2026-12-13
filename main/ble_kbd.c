@@ -5,10 +5,13 @@
 #if CONFIG_VOCAKEY_ENABLE_BLE
 
 #include <string.h>
+#include <sys/lock.h>
 
+#include "core/btstack.h"
 #include "core/hid_codes.h"
 #include "esp_bt.h"
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 #include "esp_hidd.h"
 #include "esp_log.h"
 #include "nvs.h"
@@ -28,7 +31,7 @@ static const char *TAG = "ble";
 
 /* The keyboard's name in the computer's Bluetooth list: the device's name,
  * "VocaKey-A1B2", the same as its setup hotspot's (net_device_name()). Set in
- * ble_kbd_start(), before anything reads it. advertise_locked() sends it whole
+ * stack_start(), before anything reads it. advertise_locked() sends it whole
  * in the 31-byte advertisement, beside the flags, the appearance and the HID
  * UUID: that leaves room for 18 bytes. A computer that paired while the name
  * was another keeps the name it learned then until it pairs again; the bond
@@ -164,12 +167,38 @@ static esp_hid_device_config_t s_hid_cfg = {
     .report_maps_len   = 1,
 };
 
+/* The switch (Settings -> Bluetooth). Off, the stack below is down: the
+ * controller's hold on the main crystal goes with it (core/btstack.h). */
+static volatile bool s_enabled = true;
+
+/* The stack: ESP-IDF's controller, the NimBLE host and its task, and the HID
+ * service. It comes up in stack_start() and goes down in stack_stop(), any
+ * number of times, and everything in this block is made by the one and gone
+ * after the other.
+ *
+ * s_life: one start, stop or erase of the pairings at a time. Held for all
+ * of it, which can be seconds (a stop waits for the link to close). Nothing
+ * on the stack's own tasks takes it. s_rec is the record the rule in
+ * core/btstack.h keeps, under it.
+ *
+ * s_up, with s_lock (below): whether the stack may be called. Every call
+ * into it from a task that is not its own is made between stack_enter() and
+ * stack_leave(), so a stop, which clears s_up under s_lock, has nobody
+ * inside when it goes on and lets nobody in after. It lets go of s_lock
+ * before it stops the host, whose task may be waiting for that lock in a
+ * callback at that very moment. */
+static _lock_t s_life;
+static btstack_rec_t s_rec;
+static volatile bool s_up;
 static esp_hidd_dev_t *s_hid;
 static struct os_mempool *s_report_pool; /* where a report's mbufs come from (MIN_FREE_MBUFS) */
 static uint8_t s_own_addr_type;
-static volatile bool s_started;
-static volatile bool s_enabled = true; /* switched on: advertises and takes connections */
-static bool s_synced; /* the host has synced: advertising can start (under s_adv_lock) */
+static bool s_synced; /* the host has synced: advertising can start (under s_lock) */
+
+/* A start that failed is tried again by ble_kbd_poll() once the clock (ms
+ * since boot, 32 bits of it) passes this; armed and disarmed under s_life. */
+static volatile bool s_retry;
+static volatile uint32_t s_retry_at_ms;
 
 /* Connection state. Written from the NimBLE host task; read from others as
  * plain flags, which is all they need. */
@@ -185,7 +214,7 @@ static int64_t s_pair_until_us;
 static portMUX_TYPE s_window_mux = portMUX_INITIALIZER_UNLOCKED;
 static esp_timer_handle_t s_encrypt_timer, s_window_timer, s_params_timer;
 
-/* The advertising's rate (advertise_locked()), all under s_adv_lock. */
+/* The advertising's rate (advertise_locked()), all under s_lock. */
 static int64_t s_fast_until_us;  /* advertise fast until then, or through a pairing window */
 static int64_t s_adv_stopped_us; /* advertising was last stopped then (ADV_RESTART_GAP_US) */
 static bool s_adv_fast, s_adv_open; /* what the advertising that runs was started as */
@@ -197,16 +226,39 @@ static esp_timer_handle_t s_adv_timer; /* calls advertise() when the fast spell 
  * whichever task calls ble_kbd_open_pairing() or ble_kbd_forget_all(). Each
  * NimBLE call is thread-safe on its own; this keeps the sequences from
  * interleaving, and keeps a bond count read mid-erase from choosing the wrong
- * mode.
+ * mode. It is also what keeps the stack up under whoever calls it (s_up,
+ * above).
  *
  * NimBLE invokes gap_event() without its own host lock held, and nothing here
  * waits for the host task while holding this one, so the two cannot deadlock.
  * Recursive as a precaution: were a NimBLE call made under it ever to deliver
- * a GAP event on the calling task, that task takes it again instead of hanging. */
-static SemaphoreHandle_t s_adv_lock;
+ * a GAP event on the calling task, that task takes it again instead of hanging.
+ * A newlib lock, which needs no creating: it is there before the first start. */
+static _lock_t s_lock;
 
-static void adv_lock(void) { xSemaphoreTakeRecursive(s_adv_lock, portMAX_DELAY); }
-static void adv_unlock(void) { xSemaphoreGiveRecursive(s_adv_lock); }
+/* True, with s_lock held: the stack is up, and stays up until stack_leave().
+ * False: it is down or on its way down, and nothing of it may be called. */
+static bool stack_enter(void)
+{
+    if (!s_up) {
+        return false;
+    }
+    _lock_acquire_recursive(&s_lock);
+    if (s_up) {
+        return true;
+    }
+    _lock_release_recursive(&s_lock);
+    return false;
+}
+
+static void stack_leave(void) { _lock_release_recursive(&s_lock); }
+
+static void set_up(bool up)
+{
+    _lock_acquire_recursive(&s_lock);
+    s_up = up;
+    _lock_release_recursive(&s_lock);
+}
 
 static int64_t pair_until(void)
 {
@@ -262,7 +314,7 @@ static void adv_timer_in(int64_t us)
 /* Discoverable (shows up in the host's Bluetooth list) only while a new host
  * may pair. Otherwise still connectable, so a paired host can reconnect. Fast
  * or slow as ADV_FAST_US says. Leaves advertising that is already as it should
- * be alone. Under s_adv_lock. */
+ * be alone. Under s_lock, with the stack up. */
 static void advertise_locked(void)
 {
     if (!s_synced || !s_enabled || s_conn != BLE_HS_CONN_HANDLE_NONE) {
@@ -333,18 +385,22 @@ static void advertise_locked(void)
 
 static void advertise(void)
 {
-    adv_lock();
+    if (!stack_enter()) {
+        return;
+    }
     advertise_locked();
-    adv_unlock();
+    stack_leave();
 }
 
 /* Advertise fast for ADV_FAST_US from now (and now, if nobody is connected). */
 static void advertise_fast(void)
 {
-    adv_lock();
+    if (!stack_enter()) {
+        return;
+    }
     s_fast_until_us = esp_timer_get_time() + ADV_FAST_US;
     advertise_locked();
-    adv_unlock();
+    stack_leave();
 }
 
 static void window_closed(void *arg)
@@ -378,12 +434,17 @@ static void log_link(const char *what, uint16_t conn)
 static void ask_for_params(void *arg)
 {
     (void)arg;
+    if (!stack_enter()) {
+        return;
+    }
     const uint16_t conn = s_conn;
     struct ble_gap_conn_desc d;
     if (!link_secure(conn) || ble_gap_conn_find(conn, &d) != 0) {
+        stack_leave();
         return; /* gone; a new link asks for itself once it is encrypted */
     }
     if (d.conn_latency != 0) {
+        stack_leave();
         return; /* the host chose a latency itself (macOS does) */
     }
     const struct ble_gap_upd_params p = {
@@ -396,16 +457,21 @@ static void ask_for_params(void *arg)
     if (rc != 0) {
         ESP_LOGW(TAG, "link parameters not requested: %d", rc);
     }
+    stack_leave();
 }
 
 static void encrypt_deadline(void *arg)
 {
     (void)arg;
+    if (!stack_enter()) {
+        return;
+    }
     const uint16_t conn = s_conn;
     if (conn != BLE_HS_CONN_HANDLE_NONE && !link_secure(conn)) {
         ESP_LOGW(TAG, "host never encrypted; dropping it");
         ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     }
+    stack_leave();
 }
 
 static int gap_event(struct ble_gap_event *event, void *arg)
@@ -520,19 +586,27 @@ static void hidd_event(void *handler_args, esp_event_base_t base, int32_t id, vo
     (void)event_data;
     if ((esp_hidd_event_t)id == ESP_HIDD_START_EVENT) {
         /* The host has synced: the first moment advertising can start. */
-        adv_lock();
+        if (!stack_enter()) {
+            return;
+        }
         int rc = ble_hs_id_infer_auto(0, &s_own_addr_type);
         if (rc != 0) {
-            adv_unlock();
+            stack_leave();
             ESP_LOGE(TAG, "no usable address: %d", rc);
             return;
         }
         s_synced = true;
-        const int bonds = bond_count();
-        ESP_LOGI(TAG, "%d paired host(s); pairing %s", bonds,
-                 bonds == 0 ? "open until one pairs" : "open for 3 minutes");
+        /* The window is power-on's, or one opened on purpose: a stack started
+         * again finds it as it was left (stack_start()). */
+        const int bonds       = bond_count();
+        const int64_t left_us = pair_until() - esp_timer_get_time();
+        if (bonds == 0 || left_us <= 0) {
+            ESP_LOGI(TAG, "%d paired host(s); pairing %s", bonds, bonds == 0 ? "open until one pairs" : "shut");
+        } else {
+            ESP_LOGI(TAG, "%d paired host(s); pairing open for %d s", bonds, (int)(left_us / 1000000));
+        }
         advertise_locked();
-        adv_unlock();
+        stack_leave();
     }
 }
 
@@ -540,23 +614,67 @@ static void host_task(void *param)
 {
     (void)param;
     nimble_port_run(); /* returns only on nimble_port_stop() */
-    nimble_port_freertos_deinit();
+    /* stack_stop(), whose call that was, deletes this task. Were it to delete
+     * itself, its stack would go back to the heap only when the idle task
+     * next ran, and a start that followed at once would find a task still
+     * there. */
+    vTaskSuspend(NULL);
 }
 
-esp_err_t ble_kbd_start(void)
+static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+/* The four timers are made once and kept from one start to the next: a few
+ * bytes each, and their callbacks do nothing while the stack is down. */
+static esp_err_t timer_once(esp_timer_handle_t *t, esp_timer_cb_t cb, const char *name)
 {
-    if (s_started) {
+    if (*t != NULL) {
         return ESP_OK;
     }
-    s_adv_lock = xSemaphoreCreateRecursiveMutex();
-    ESP_RETURN_ON_FALSE(s_adv_lock != NULL, ESP_ERR_NO_MEM, TAG, "lock");
+    const esp_timer_create_args_t args = {.callback = cb, .name = name};
+    return esp_timer_create(&args, t);
+}
 
+static void timers_stop(void)
+{
+    /* ESP_ERR_INVALID_STATE from one that is not running */
+    (void)esp_timer_stop(s_encrypt_timer);
+    (void)esp_timer_stop(s_window_timer);
+    (void)esp_timer_stop(s_adv_timer);
+    (void)esp_timer_stop(s_params_timer);
+}
+
+/* The timer that re-advertises as hidden when the pairing window shuts: for
+ * what is left of the window, if anything is. */
+static void window_timer_arm(void)
+{
+    (void)esp_timer_stop(s_window_timer);
+    const int64_t left_us = pair_until() - esp_timer_get_time();
+    if (left_us > 0) {
+        esp_timer_start_once(s_window_timer, (uint64_t)left_us);
+    }
+}
+
+/* Brings up the controller, the NimBLE host and the HID service, and starts
+ * the host's task; advertising starts when that has synced (hidd_event()).
+ * After nvs_flash_init(): bonds live in NVS. From a task whose stack is in
+ * internal RAM: the controller reads the radio's calibration from flash.
+ * Under s_life, with the stack down. Whatever fails, what came up before it
+ * is taken down again, and the next start begins from nothing. */
+static esp_err_t stack_start(void)
+{
+    ESP_RETURN_ON_ERROR(timer_once(&s_encrypt_timer, encrypt_deadline, "ble_enc"), TAG, "timer");
+    ESP_RETURN_ON_ERROR(timer_once(&s_window_timer, window_closed, "ble_pair"), TAG, "timer");
+    ESP_RETURN_ON_ERROR(timer_once(&s_adv_timer, adv_timer_fired, "ble_adv"), TAG, "timer");
+    ESP_RETURN_ON_ERROR(timer_once(&s_params_timer, ask_for_params, "ble_params"), TAG, "timer");
+
+    /* The controller, initialised and enabled, and the host, not yet running. */
     ESP_RETURN_ON_ERROR(nimble_port_init(), TAG, "nimble init");
 
     /* The pool a report's mbufs come from: the one any small packet comes
      * from, so ask for one and see. */
+    esp_err_t ret      = ESP_OK;
     struct os_mbuf *om = os_msys_get_pkthdr(0, 0);
-    ESP_RETURN_ON_FALSE(om != NULL, ESP_ERR_NO_MEM, TAG, "mbuf");
+    ESP_GOTO_ON_FALSE(om != NULL, ESP_ERR_NO_MEM, fail_port, TAG, "mbuf");
     s_report_pool = om->om_omp->omp_pool;
     os_mbuf_free_chain(om);
 
@@ -583,25 +701,140 @@ esp_err_t ble_kbd_start(void)
 
     /* Registers the HID, battery and device-information services, and takes
      * over ble_hs_cfg.sync_cb to post ESP_HIDD_START_EVENT. */
-    ESP_RETURN_ON_ERROR(esp_hidd_dev_init(&s_hid_cfg, ESP_HID_TRANSPORT_BLE, hidd_event, &s_hid), TAG,
-                        "hid service");
+    ret = esp_hidd_dev_init(&s_hid_cfg, ESP_HID_TRANSPORT_BLE, hidd_event, &s_hid);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "hid service");
+        s_hid = NULL;
+        goto fail_port;
+    }
+    /* The bonds, read from NVS into the host's own memory: what a stop frees
+     * is that copy. */
     ble_store_config_init();
 
-    const esp_timer_create_args_t enc = {.callback = encrypt_deadline, .name = "ble_enc"};
-    ESP_RETURN_ON_ERROR(esp_timer_create(&enc, &s_encrypt_timer), TAG, "timer");
-    const esp_timer_create_args_t win = {.callback = window_closed, .name = "ble_pair"};
-    ESP_RETURN_ON_ERROR(esp_timer_create(&win, &s_window_timer), TAG, "timer");
-    const esp_timer_create_args_t adv = {.callback = adv_timer_fired, .name = "ble_adv"};
-    ESP_RETURN_ON_ERROR(esp_timer_create(&adv, &s_adv_timer), TAG, "timer");
-    const esp_timer_create_args_t prm = {.callback = ask_for_params, .name = "ble_params"};
-    ESP_RETURN_ON_ERROR(esp_timer_create(&prm, &s_params_timer), TAG, "timer");
+    /* The pairing window opens with the first start since power-on and is
+     * left as it was by every later one (core/btstack.h). */
+    const int64_t now = esp_timer_get_time();
+    set_pair_until(btstack_pair_until(&s_rec, now, pair_until(), (int64_t)BLE_PAIR_WINDOW_S * 1000000));
+    window_timer_arm();
 
-    set_pair_until(esp_timer_get_time() + (int64_t)BLE_PAIR_WINDOW_S * 1000000);
-    esp_timer_start_once(s_window_timer, (uint64_t)BLE_PAIR_WINDOW_S * 1000000);
+    /* A link and advertising are the last run's, if anybody's. Fast: a host
+     * is probably looking, after power-on as after the switch. */
+    s_synced         = false;
+    s_conn           = BLE_HS_CONN_HANDLE_NONE;
+    s_encrypted      = false;
+    s_conn_itvl      = 0;
+    s_adv_stopped_us = 0;
+    s_fast_until_us  = now + ADV_FAST_US;
+    set_up(true); /* before the host runs: its first callback asks */
 
-    nimble_port_freertos_init(host_task);
-    s_started = true;
+    /* Not nimble_port_freertos_init(), which aborts if the task cannot be
+     * made. */
+    ret = esp_nimble_enable(host_task);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "host task");
+        set_up(false);
+        timers_stop();
+        goto fail_hid;
+    }
     return ESP_OK;
+
+fail_hid:
+    (void)esp_hidd_dev_deinit(s_hid);
+    s_hid = NULL;
+fail_port:
+    s_report_pool = NULL;
+    (void)nimble_port_deinit();
+    return ret;
+}
+
+/* How long a stop waits for the computer to answer that the link is closed.
+ * Its answer comes within a connection interval or two; without one the link
+ * ends at its supervision timeout, which is the computer's choice: 2 s on
+ * macOS, 6 s where the computer took what ask_for_params() asked for. */
+#define LINK_CLOSE_MS 2500
+
+/* Takes the stack down: the link closed, the host stopped and freed, the
+ * controller disabled and deinitialised, which is when ESP-IDF lets go of the
+ * main crystal (core/btstack.h). Its memory goes back to the heap; nothing is
+ * released for good (esp_bt_controller_mem_release() could not be undone),
+ * and the pairings stay where they are, in NVS. Under s_life, with the stack
+ * up and the switch already off (s_enabled). True: it is down. */
+static bool stack_stop(void)
+{
+    /* The link first, while everything still runs, so that the computer is
+     * told: it lets go of a key it holds for us and does not wait out the
+     * link's timeout. Nothing advertises again meanwhile (s_enabled). A link
+     * still up after the wait is ended by the host's stop below, which waits
+     * CONFIG_BT_NIMBLE_HS_STOP_TIMEOUT_MS more, and then by the controller's. */
+    if (stack_enter()) {
+        if (ble_gap_adv_active()) {
+            ble_gap_adv_stop();
+            s_adv_stopped_us = esp_timer_get_time();
+        }
+        const uint16_t conn = s_conn;
+        if (conn != BLE_HS_CONN_HANDLE_NONE) {
+            ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+        }
+        stack_leave();
+    }
+    for (int ms = 0; ms < LINK_CLOSE_MS && s_conn != BLE_HS_CONN_HANDLE_NONE; ms += 10) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    /* From here only the stack's own tasks call it. */
+    set_up(false);
+    timers_stop();
+
+    const int rc = nimble_port_stop(); /* returns when the host's task has left nimble_port_run() */
+    if (rc != 0) {
+        /* The host still runs. It stays, silent: what "off" was before it
+         * shut anything down. The next "off" tries again. */
+        ESP_LOGE(TAG, "the Bluetooth host did not stop (%d); left running, silent", rc);
+        window_timer_arm();
+        set_up(true);
+        return false;
+    }
+    (void)esp_nimble_disable(); /* the host's task, which waits for exactly this (host_task()) */
+    /* The services, while the host they are registered with is still
+     * initialised; then the host, and with it the controller. */
+    const esp_err_t hid = esp_hidd_dev_deinit(s_hid);
+    s_hid = NULL;
+    const esp_err_t port = nimble_port_deinit();
+    if (hid != ESP_OK || port != ESP_OK) {
+        ESP_LOGE(TAG, "shut down with errors: the services %s, the host and the controller %s", esp_err_to_name(hid),
+                 esp_err_to_name(port));
+    }
+    timers_stop(); /* gap_event() may have started one on the host's way down */
+    s_report_pool = NULL;
+    s_synced      = false;
+    s_conn        = BLE_HS_CONN_HANDLE_NONE;
+    s_encrypted   = false;
+    s_conn_itvl   = 0;
+    return true;
+}
+
+/* A start, if there is room for it, and the record of how it went. Under
+ * s_life. */
+static void start_try(void)
+{
+    const size_t free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    const size_t blk0  = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+    const bool room    = btstack_room(free0, blk0);
+    const esp_err_t err = room ? stack_start() : ESP_ERR_NO_MEM;
+    const uint32_t wait_ms = btstack_started(&s_rec, err == ESP_OK);
+    if (err == ESP_OK) {
+        s_retry = false;
+        const size_t free1 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        ESP_LOGI(TAG, "switched on: the stack took %u KB internal; %u KB left (largest block %u KB)",
+                 (unsigned)((free0 > free1 ? free0 - free1 : 0) / 1024), (unsigned)(free1 / 1024),
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+        return;
+    }
+    s_retry_at_ms = now_ms() + wait_ms;
+    s_retry       = true;
+    ESP_LOGE(TAG, "Bluetooth keyboard failed to start (%s, with %u KB internal free, largest block %u KB); again in %u s",
+             room ? esp_err_to_name(err) : "no room to try", (unsigned)(free0 / 1024), (unsigned)(blk0 / 1024),
+             (unsigned)(wait_ms / 1000));
 }
 
 /* Not gated on the host having subscribed as well: a paired host's
@@ -618,64 +851,93 @@ uint16_t ble_kbd_conn_interval(void) { return s_conn_itvl; }
 
 void ble_kbd_set_enabled(bool on)
 {
-    if (on) {
-        s_enabled = true;
-        if (!s_started && ble_kbd_start() != ESP_OK) {
-            ESP_LOGE(TAG, "Bluetooth keyboard failed to start");
-            return;
+    _lock_acquire(&s_life);
+    s_enabled = on;
+    switch (btstack_switch(&s_rec, on)) {
+    case BTSTACK_START:
+        start_try(); /* advertises as soon as the host has synced */
+        break;
+    case BTSTACK_STOP: {
+        const size_t free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        const bool down    = stack_stop();
+        btstack_stopped(&s_rec, down);
+        s_retry = false;
+        if (down) {
+            const size_t free1 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+            ESP_LOGI(TAG, "switched off: the stack gave back %u KB internal; %u KB free (largest block %u KB)",
+                     (unsigned)((free1 > free0 ? free1 - free0 : 0) / 1024), (unsigned)(free1 / 1024),
+                     (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
         }
+        break;
+    }
+    case BTSTACK_ADVERTISE:
+        /* Up already: at power-on never, after a stop that failed. */
         ESP_LOGI(TAG, "switched on");
-        advertise_fast(); /* now, or as soon as the host stack has synced */
-        return;
+        advertise_fast();
+        break;
+    case BTSTACK_KEEP:
+    default:
+        /* Down, and to stay down: a start that failed is not tried again. */
+        btstack_stopped(&s_rec, true);
+        s_retry = false;
+        break;
     }
-    s_enabled = false;
-    if (!s_started) {
-        return;
-    }
-    ESP_LOGI(TAG, "switched off");
-    adv_lock();
-    if (ble_gap_adv_active()) {
-        ble_gap_adv_stop();
-        s_adv_stopped_us = esp_timer_get_time();
-    }
-    const uint16_t conn = s_conn;
-    if (conn != BLE_HS_CONN_HANDLE_NONE) {
-        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
-    }
-    adv_unlock();
+    _lock_release(&s_life);
 }
 
 bool ble_kbd_enabled(void) { return s_enabled; }
 
+void ble_kbd_poll(void)
+{
+    if (!s_retry || (int32_t)(now_ms() - s_retry_at_ms) < 0) {
+        return; /* nearly always: nothing failed */
+    }
+    _lock_acquire(&s_life);
+    if (s_retry && btstack_retry_due(&s_rec, s_enabled, (int32_t)(now_ms() - s_retry_at_ms) >= 0)) {
+        start_try();
+    }
+    _lock_release(&s_life);
+}
+
 ble_kbd_status_t ble_kbd_status(void)
 {
-    if (!s_started || !s_enabled) {
+    if (!s_enabled) {
         return BLE_KBD_OFF;
     }
     if (ble_kbd_ready()) {
         return BLE_KBD_CONNECTED;
     }
-    return pairable() ? BLE_KBD_PAIRABLE : BLE_KBD_OFF;
+    if (!stack_enter()) {
+        return BLE_KBD_OFF;
+    }
+    const bool open = pairable();
+    stack_leave();
+    return open ? BLE_KBD_PAIRABLE : BLE_KBD_OFF;
 }
 
 bool ble_kbd_send_report(uint8_t mod, uint8_t key)
 {
-    if (!s_started) {
-        return false;
-    }
     const int need = mod == 0 && key == 0 ? RELEASE_MIN_FREE : MIN_FREE_MBUFS;
-    for (int waited = 0; s_report_pool->mp_num_free < need; waited++) {
-        if (!ble_kbd_ready() || waited >= DRAIN_WAIT_MS) {
-            ESP_LOGW(TAG, "report not sent: %s", ble_kbd_ready() ? "link congested" : "host gone");
+    /* The stack is held only around each look at it, not across the waits: a
+     * switch thrown off while a link drains does not wait for the typing. */
+    for (int waited = 0;; waited++) {
+        if (!stack_enter()) {
+            return false; /* switched off */
+        }
+        const bool ready = ble_kbd_ready();
+        if (s_report_pool->mp_num_free >= need) {
+            uint8_t report[8] = {mod, 0, key, 0, 0, 0, 0, 0};
+            const bool sent   = ready && esp_hidd_dev_input_set(s_hid, 0, REPORT_ID_KBD, report, sizeof(report)) == ESP_OK;
+            stack_leave();
+            return sent;
+        }
+        stack_leave();
+        if (!ready || waited >= DRAIN_WAIT_MS) {
+            ESP_LOGW(TAG, "report not sent: %s", ready ? "link congested" : "host gone");
             return false;
         }
         vTaskDelay(pdMS_TO_TICKS(1));
     }
-    if (!ble_kbd_ready()) {
-        return false;
-    }
-    uint8_t report[8] = {mod, 0, key, 0, 0, 0, 0, 0};
-    return esp_hidd_dev_input_set(s_hid, 0, REPORT_ID_KBD, report, sizeof(report)) == ESP_OK;
 }
 
 #if !CONFIG_VOCAKEY_ENABLE_HID
@@ -686,8 +948,8 @@ static volatile uint32_t s_keying_holds, s_keying_releases;
 
 void ble_kbd_keying(bool on)
 {
-    if (!s_started) {
-        return;
+    if (!stack_enter()) {
+        return; /* no controller to hold; one started later sleeps as it likes */
     }
 #if !CONFIG_VOCAKEY_ENABLE_HID
     s_keying = on;
@@ -705,15 +967,19 @@ void ble_kbd_keying(bool on)
     } else {
         (void)esp_bt_sleep_enable();
     }
+    stack_leave();
 }
 
 #if !CONFIG_VOCAKEY_ENABLE_HID
 void ble_kbd_probe(ble_kbd_probe_t *out)
 {
-    *out = (ble_kbd_probe_t){.held = s_keying, .holds = s_keying_holds, .releases = s_keying_releases};
-    if (!s_started) {
+    *out = (ble_kbd_probe_t){.holds = s_keying_holds, .releases = s_keying_releases};
+    if (!stack_enter()) {
+        s_keying = false; /* the hold went down with the controller */
         return;
     }
+    out->up     = esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED;
+    out->held   = s_keying;
     out->asleep = esp_bt_controller_is_sleeping();
     struct ble_gap_conn_desc d;
     const uint16_t conn = s_conn;
@@ -724,43 +990,46 @@ void ble_kbd_probe(ble_kbd_probe_t *out)
         out->timeout   = d.supervision_timeout;
         out->map_ok    = ble_hs_hci_read_chan_map(conn, out->map) == 0;
     }
+    stack_leave();
 }
 #endif
 
 bool ble_kbd_bonded(void)
 {
-    return s_started && bond_count() > 0;
+    if (!stack_enter()) {
+        return false;
+    }
+    const int n = bond_count();
+    stack_leave();
+    return n > 0;
 }
 
 void ble_kbd_open_pairing(void)
 {
-    if (!s_started) {
+    if (!stack_enter()) {
         return;
     }
-    const int64_t window_us = (int64_t)BLE_PAIR_WINDOW_S * 1000000;
-    adv_lock();
-    set_pair_until(esp_timer_get_time() + window_us);
-    /* Restart the timer that re-advertises as hidden when the window shuts.
-     * Stopping one that already fired is a harmless ESP_ERR_INVALID_STATE. */
-    (void)esp_timer_stop(s_window_timer);
-    esp_timer_start_once(s_window_timer, (uint64_t)window_us);
+    set_pair_until(esp_timer_get_time() + (int64_t)BLE_PAIR_WINDOW_S * 1000000);
+    window_timer_arm(); /* from the start again */
     ESP_LOGI(TAG, "pairing window open for %d s%s", BLE_PAIR_WINDOW_S,
              s_conn != BLE_HS_CONN_HANDLE_NONE ? " (discoverable once the connected host leaves)"
                                                : "");
     advertise_locked(); /* discoverable now, if nobody is connected */
-    adv_unlock();
+    stack_leave();
 }
 
 /* Callable from any task. NimBLE's terminate and store calls each take the
- * host lock themselves; s_adv_lock, held throughout, keeps a disconnect or the
- * window timer from re-advertising halfway through the erase. */
+ * host lock themselves; s_lock, held throughout, keeps a disconnect or the
+ * window timer from re-advertising halfway through the erase, and s_life a
+ * start from reading the store while it is being wiped. */
 void ble_kbd_forget_all(void)
 {
-    if (!s_started) {
-        /* Bluetooth was switched off at power-on, so NimBLE never started --
-         * but its pairings are still in flash, and the next start with
-         * Bluetooth on would reconnect to them. With the stack down its store
-         * is just an NVS namespace (ble_store_nvs.c's): wipe it there. */
+    _lock_acquire(&s_life);
+    if (!stack_enter()) {
+        /* Bluetooth is switched off, so NimBLE is not running -- but its
+         * pairings are still in flash, and the next start would reconnect to
+         * them. With the stack down its store is just an NVS namespace
+         * (ble_store_nvs.c's): wipe it there. */
         nvs_handle_t h;
         if (nvs_open("nimble_bond", NVS_READWRITE, &h) == ESP_OK) {
             const esp_err_t err = nvs_erase_all(h);
@@ -770,9 +1039,9 @@ void ble_kbd_forget_all(void)
             nvs_close(h);
             ESP_LOGW(TAG, "stored Bluetooth pairings erased (%s)", esp_err_to_name(err));
         }
+        _lock_release(&s_life);
         return;
     }
-    adv_lock();
     const uint16_t conn = s_conn;
     if (conn != BLE_HS_CONN_HANDLE_NONE) {
         ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
@@ -788,14 +1057,15 @@ void ble_kbd_forget_all(void)
      * probably about to look. */
     s_fast_until_us = esp_timer_get_time() + ADV_FAST_US;
     advertise_locked();
-    adv_unlock();
+    stack_leave();
+    _lock_release(&s_life);
 }
 
 #else /* !CONFIG_VOCAKEY_ENABLE_BLE */
 
-esp_err_t ble_kbd_start(void) { return ESP_OK; }
 void ble_kbd_set_enabled(bool on) { (void)on; }
 bool ble_kbd_enabled(void) { return false; }
+void ble_kbd_poll(void) {}
 bool ble_kbd_ready(void) { return false; }
 uint32_t ble_kbd_connections(void) { return 0; }
 uint16_t ble_kbd_conn_interval(void) { return 0; }

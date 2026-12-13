@@ -5,8 +5,13 @@
  * 8-byte boot keyboard report), so typeplan's frames go out unchanged.
  *
  * It can be switched off (ble_kbd_set_enabled): the board then neither
- * advertises nor keeps a connection. Switched off at power-on, the Bluetooth
- * stack is not started at all, which leaves its ~35 KB of internal RAM free.
+ * advertises nor keeps a connection, and the Bluetooth stack does not run at
+ * all, controller included: not started at power-on, shut down when the
+ * switch is thrown later. That leaves its 34 KB of internal RAM free, and
+ * lets the chip's main crystal stop in a light sleep, which the controller
+ * keeps running for as long as it is initialised (core/btstack.h). Switched
+ * on again, the stack comes up as at power-on and the paired computer
+ * reconnects: the pairings are in flash and are never touched by the switch.
  *
  * Pairing is gated. A NEW host can pair only while the pairing window is open:
  * whenever nothing is paired yet, for BLE_PAIR_WINDOW_S after power-on, and for
@@ -44,16 +49,26 @@ typedef enum {
     BLE_KBD_CONNECTED, /* a paired host is connected and listening */
 } ble_kbd_status_t;
 
-/* Brings up the controller, the NimBLE host and the HID service, and starts
- * advertising. Call after nvs_flash_init(): bonds live in NVS. */
-esp_err_t ble_kbd_start(void);
-
-/* Switches the Bluetooth keyboard on or off. On: starts the stack if it is
- * not running yet (ble_kbd_start), then advertises to the paired host, and to
- * new ones while the pairing window is open. Off: drops the connection and
- * goes silent; pairings are kept. Safe from any task. */
+/* Switches the Bluetooth keyboard on or off. On: brings up the controller,
+ * the NimBLE host and the HID service, then advertises to the paired host,
+ * and to new ones while the pairing window is open (which a switch thrown
+ * off and on does not reopen). Off: drops the connection and shuts all of
+ * that down; pairings are kept. Either can take a moment: a start some
+ * hundred milliseconds, a stop as long as the computer takes to answer that
+ * the link is closed, a few seconds at most.
+ *
+ * After nvs_flash_init(): bonds live in NVS. From a task whose stack is in
+ * internal RAM, as every caller's is (app_main, the UI worker): a start reads
+ * flash. */
 void ble_kbd_set_enabled(bool on);
-bool ble_kbd_enabled(void);
+bool ble_kbd_enabled(void); /* the switch, whether or not the stack came up */
+
+/* A start can fail for lack of internal RAM (core/btstack.h says when it is
+ * not even tried). The switch then stays on with nothing running, and this
+ * tries again when it is due: call it now and then, once a second is enough,
+ * from a task whose stack is in internal RAM. It costs one look when nothing
+ * has failed. */
+void ble_kbd_poll(void);
 
 /* A paired host is connected over an encrypted link. */
 bool ble_kbd_ready(void);
@@ -71,7 +86,8 @@ uint16_t ble_kbd_conn_interval(void);
 
 ble_kbd_status_t ble_kbd_status(void);
 
-/* At least one host is paired (a bond is stored). */
+/* At least one host is paired (a bond is stored). False while Bluetooth is
+ * switched off, whatever is stored: nothing is read then. */
 bool ble_kbd_bonded(void);
 
 /* Sends one 8-byte keyboard report. Blocks briefly while the stack's buffers
@@ -94,6 +110,7 @@ void ble_kbd_keying(bool on);
  * controller may sleep: held awake for keys or not, how often it was held and
  * let go, and whether it is asleep at this moment. */
 typedef struct {
+    bool up; /* the controller is enabled: false while Bluetooth is switched off */
     bool connected;
     uint16_t itvl, latency, timeout;
     bool held, asleep;

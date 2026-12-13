@@ -634,6 +634,9 @@ static void worker_task(void *) {
     // Wi-Fi's power saving as the quiet's start or end asked for it (net_wifi.h): from here, because the call waits
     // for the Wi-Fi task and whoever starts or ends the quiet (the frame task, for one) must not
     net_wifi_ps_sync();
+    // A Bluetooth start that failed for lack of internal RAM, tried again when it is due (ble_kbd.h): from here, as
+    // the switch's own job below is, because a start reads flash
+    ble_kbd_poll();
 #if UI_DEBUG
     dbg_worker();
 #endif
@@ -755,10 +758,12 @@ static void worker_task(void *) {
       info_pin(pin);
     }
 #if CONFIG_VOCAKEY_ENABLE_BLE
-    if (todo & JOB_BLE_SWITCH) {  // on: this is also what starts the Bluetooth stack if it was off at power-on
+    if (todo & JOB_BLE_SWITCH) {  // on starts the Bluetooth stack, off shuts it down, controller and all (ble_kbd.h)
       const bool on = prefs.bluetooth;
+      // Off: typing is USB's from this moment, not from when the stack is down, which waits for the link to close
+      if (!on) hid_kbd_set_bluetooth(false);
       ble_kbd_set_enabled(on);
-      hid_kbd_set_bluetooth(on);
+      if (on) hid_kbd_set_bluetooth(true);
     }
     if (todo & JOB_BLE_FORGET) ble_kbd_forget_all();
     if (todo & JOB_BLE_PAIR) ble_kbd_open_pairing();
