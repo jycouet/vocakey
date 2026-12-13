@@ -150,8 +150,10 @@ Two more things live on this chip:
 
 - **The PWR key.** Halo enables its interrupt flags (`0x41`), and reads and
   clears them (`0x49`) every 100 ms, handing short and long presses and the
-  key's edges to `hw_button.c`. `pmic.c` never touches those four bits of
-  either register: a second reader would steal presses.
+  key's edges to `hw_button.c`. `pmic.c` never changes those four bits of
+  either register: a second reader would steal presses. Where it writes the
+  two registers (the interrupt line, below), the four enables go back as
+  read and the four flags are written 0, which leaves them.
 - **Powering off.** Holding PWR powers the board off, and that is the PMIC's
   own doing: no firmware takes part, and none can stop it. `pmic.c` only sets
   how long it takes, in register `0x27`: the hold is 4 s (`OFFLEVEL`; the chip
@@ -179,18 +181,32 @@ Two more things live on this chip:
   enumerated us" only while that bit is set.
 - **The interrupt line.** The chip's IRQ pin is open-drain and ends at the IO
   expander (P5), pulled up through 10 kΩ to the chip's RTC supply; nothing is
-  told when it goes low. It is low while a flag (`0x48`–`0x4A`, cleared by
-  writing 1) of an enabled source (`0x40`–`0x42`) is set, and the chip
-  switches the board on with 20 of its 24 sources enabled. Only the PWR key's
-  four are ever read, so any other flag stayed set, and one was enough: a
-  cable plugged in once held the line low until the chip lost all power,
-  0.18–0.33 mA through the resistor (0.8–1.5 mW at the cable; from the
-  schematic, not measured). So at every start `pmic_init()` switches the
-  unread sources off and then clears their flags. `core/pmicirq.c` has which
-  bits: the key's four and the power-on mark (`0x40` bit 0, `pmic.h`) stay
-  exactly as found. On a bring-up console `ui pmic` prints the six registers
-  and `power reg 20 00` the expander's inputs, where bit 5 set is the line
-  let go.
+  told when it goes low. The chip pulls it low when an event sets the flag
+  (`0x48`–`0x4A`, cleared by writing 1) of an enabled source
+  (`0x40`–`0x42`), and switches the board on with 20 of its 23 sources
+  enabled. Only the PWR key's four are ever read, so any other flag stayed
+  set, and one was enough: after its first cable the board had the line low
+  until the chip lost all power (read so on one board: flags `10 A0 30`, P5
+  low, and high once they were cleared), 0.18–0.33 mA through the resistor
+  (0.8–1.5 mW at the cable; from the schematic, not measured).
+
+  So at every start that finds the chip, `pmic_init()` switches the unread
+  sources off and then clears their flags, and reads each register back
+  (`core/pmicirq.c` has the steps). The key's four bits and the power-on
+  mark (`0x40` bit 0, `pmic.h`) are written back as read. The start's log
+  line has the six registers as found and as they read back. On a bring-up
+  console `ui pmic` prints them, and `power reg 20 00` the expander's inputs,
+  where bit 5 set is the line let go.
+
+  Not verified on a board: that a masked source no longer pulls the line
+  (the datasheet does not say what a set flag does once its source is off).
+  `0x4A` bit 5 is reserved and read-only in the datasheet and has no enable
+  bit that can be written; it read 1 on that board, and cleared when 1 was
+  written. On a chip where it stays set and holds the line by itself, none
+  of this lets the line go. And with the board switched off the line may be
+  low all the same: the pull-up's supply stays up, and the PWR key's sources
+  are still enabled when the hold that switches the board off ends, so the
+  flag of the key being let go may be left set until the next power-on.
 
 ## Audio
 
