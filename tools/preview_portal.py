@@ -33,6 +33,7 @@ browser tab can do it):
   /__device/new-pin  the screen's "New PIN" button (?pin=NNNNNN picks it)
   /__device/bt-paired  a computer pairs and connects, if pairing is open
   /__device/bt-away    the paired computer goes out of range
+  /__device/bt-failed  the Bluetooth stack did not start (until switched off)
   /__reset           both mock devices back to how they started
 
 Bluetooth: the hotspot's device starts with nothing paired ("Ready to pair"),
@@ -252,6 +253,8 @@ class Device:
         # whether the pairing window is open (always, while nothing is paired).
         self.bt_on, self.bt_bonded, self.bt_linked = True, self.mode == "lan", self.mode == "lan"
         self.bt_window = False
+        # ...and a fourth: switched on, its stack did not start (BLE_KBD_FAILED). The pairing is still known.
+        self.bt_failed = False
 
     def erase(self):
         """post_erase(): config_erase() takes the settings and the preferences (the defaults come back, Bluetooth on),
@@ -264,7 +267,7 @@ class Device:
     def bt(self, on=None) -> dict:
         """bt_json(): st is ble_kbd_status(), name the device's (net_device_name(): made up here)."""
         pairable = not self.bt_bonded or self.bt_window
-        st = 0 if not self.bt_on else 2 if self.bt_linked else 1 if pairable else 0
+        st = 0 if not self.bt_on else 3 if self.bt_failed else 2 if self.bt_linked else 1 if pairable else 0
         return {"on": int(self.bt_on if on is None else on), "bonded": int(self.bt_bonded), "st": st,
                 "name": DEVICE_ID[self.mode]}
 
@@ -272,7 +275,9 @@ class Device:
         """post_bt(): the answer, or None for an unknown `do`."""
         if what in ("on", "off"):
             self.bt_on = what == "on"
-            self.bt_linked = self.bt_on and self.bt_bonded  # the paired computer reconnects
+            if not self.bt_on:
+                self.bt_failed = False  # the next start is a new one
+            self.bt_linked = self.bt_on and self.bt_bonded and not self.bt_failed  # the paired computer reconnects
             self.bt_window = False
         elif what == "pair":
             self.bt_window = self.bt_window or self.bt_on
@@ -370,6 +375,10 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/__device/bt-away"):
             with d.lock:
                 d.bt_linked = False
+                msg = f"Bluetooth: {d.bt()}"
+        elif self.path.startswith("/__device/bt-failed"):
+            with d.lock:
+                d.bt_failed, d.bt_linked = d.bt_on, False
                 msg = f"Bluetooth: {d.bt()}"
         else:
             self.text(404, "no such hook")
