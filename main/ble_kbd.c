@@ -4,6 +4,7 @@
 
 #if CONFIG_VOCAKEY_ENABLE_BLE
 
+#include <stdio.h>
 #include <string.h>
 #include <sys/lock.h>
 
@@ -176,29 +177,65 @@ static volatile bool s_enabled = true;
  * number of times, and everything in this block is made by the one and gone
  * after the other.
  *
- * s_life: one start, stop or erase of the pairings at a time. Held for all
- * of it, which can be seconds (a stop waits for the link to close). Nothing
- * on the stack's own tasks takes it. s_rec is the record the rule in
- * core/btstack.h keeps, under it.
- *
  * s_up, with s_lock (below): whether the stack may be called. Every call
  * into it from a task that is not its own is made between stack_enter() and
  * stack_leave(), so a stop, which clears s_up under s_lock, has nobody
  * inside when it goes on and lets nobody in after. It lets go of s_lock
  * before it stops the host, whose task may be waiting for that lock in a
  * callback at that very moment. */
-static _lock_t s_life;
-static btstack_rec_t s_rec;
 static volatile bool s_up;
 static esp_hidd_dev_t *s_hid;
 static struct os_mempool *s_report_pool; /* where a report's mbufs come from (MIN_FREE_MBUFS) */
 static uint8_t s_own_addr_type;
 static bool s_synced; /* the host has synced: advertising can start (under s_lock) */
+static volatile TaskHandle_t s_host_task; /* the host's task, written by itself (host_task()) */
 
-/* A start that failed is tried again by ble_kbd_poll() once the clock (ms
- * since boot, 32 bits of it) passes this; armed and disarmed under s_life. */
+/* Starting it, stopping it and erasing the pairings are one task's work at a
+ * time: a task made for each change and gone after it (life_kick()), or
+ * app_main at power-on (ble_kbd_begin()). Nobody else waits for the stack.
+ * ESP-IDF's stop waits for the host's task without a limit, and its
+ * controller's disable for the controller; were the UI worker or the
+ * settings page to make those calls, a Bluetooth stack that never answered
+ * would take them with it, and with them the settings, the update and USB
+ * typing's own switch. This way such a stack costs Bluetooth, and the task
+ * that waits for it.
+ *
+ * s_life_mux guards who has the work, and the flags others leave for it.
+ * s_rec is whoever has the work's alone; the volatile ones below it are what
+ * that one tells the rest. */
+static portMUX_TYPE s_life_mux = portMUX_INITIALIZER_UNLOCKED;
+static bool s_life_running;         /* somebody has the work */
+static bool s_life_again;           /* ...and is to look again before leaving it */
+static volatile bool s_switch_seen; /* the switch has been set once: nothing is started before */
+static volatile bool s_switched;    /* the switch was thrown since the last look, which therefore does not wait */
+static volatile bool s_forget;      /* the pairings are to be erased */
+static btstack_rec_t s_rec;         /* the rule's record (core/btstack.h) */
+/* A try that changed nothing is due again once the clock (ms since boot, 32
+ * bits of it) passes this; ble_kbd_poll() then gives the work out. */
 static volatile bool s_retry;
 static volatile uint32_t s_retry_at_ms;
+static volatile bool s_failed;         /* btstack_failed(), for ble_kbd_status() */
+static volatile uint32_t s_busy_since; /* a start or a stop has run since this ms | 1; 0: none runs */
+
+/* Whether a computer is paired, for while the stack is down and its store
+ * cannot be asked: what the store held when it was last up, or what flash
+ * holds if it has not been up since power-on (bonds_seed()). Never "nobody"
+ * merely because the stack is down: with the switch on and a start that
+ * failed, that answer sent a dictation to whatever computer was on the
+ * cable (core/btstack.h, btstack_typing()). */
+static volatile bool s_bonded;
+static bool s_bonded_known;
+
+#if !CONFIG_VOCAKEY_ENABLE_HID
+/* For ble_kbd_probe(): the hold as it was last asked for, and how often. */
+static volatile bool s_keying;
+static volatile uint32_t s_keying_holds, s_keying_releases;
+/* ble_kbd_test_fail(): how many of the next starts and stops are made to
+ * fail, with nothing changed, as a start with no room and a host that would
+ * not begin to stop do. */
+static volatile int s_fail_starts, s_fail_stops;
+#endif
+
 
 /* Connection state. Written from the NimBLE host task; read from others as
  * plain flags, which is all they need. */
@@ -613,11 +650,12 @@ static void hidd_event(void *handler_args, esp_event_base_t base, int32_t id, vo
 static void host_task(void *param)
 {
     (void)param;
+    s_host_task = xTaskGetCurrentTaskHandle();
     nimble_port_run(); /* returns only on nimble_port_stop() */
-    /* stack_stop(), whose call that was, deletes this task. Were it to delete
-     * itself, its stack would go back to the heap only when the idle task
-     * next ran, and a start that followed at once would find a task still
-     * there. */
+    /* stack_stop(), whose call that was, deletes this task once it sees it
+     * suspended: a task that is not running is freed there and then. One that
+     * deletes itself is freed when its core's idle task next runs, and a
+     * start that followed at once would find it still there. */
     vTaskSuspend(NULL);
 }
 
@@ -654,27 +692,113 @@ static void window_timer_arm(void)
     }
 }
 
+/* The link's state as no link, and no key held: what a stack that is not
+ * running has, and what one finds that starts. */
+static void link_forget(void)
+{
+    s_synced    = false;
+    s_conn      = BLE_HS_CONN_HANDLE_NONE;
+    s_encrypted = false;
+    s_conn_itvl = 0;
+#if !CONFIG_VOCAKEY_ENABLE_HID
+    s_keying = false; /* the hold went with the controller; a new one sleeps as it likes */
+#endif
+}
+
+/* The controller down, from whatever state it is in. True if it ends idle,
+ * which is when ESP-IDF has let go of the main crystal
+ * (btdm_low_power_mode_deinit()). */
+static bool controller_down(void)
+{
+    if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED) {
+        (void)esp_bt_controller_disable();
+    }
+    if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_INITED) {
+        (void)esp_bt_controller_deinit();
+    }
+    return esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE;
+}
+
+/* Takes down a stack whose host does not run (stopped, or never started):
+ * the services while the host they are registered with is still
+ * initialised, then the host, then the controller. True: every step said
+ * yes and the controller is idle, so a start may follow. False: ESP-IDF left
+ * something standing that it has no call to take down, and the stack is
+ * stuck (core/btstack.h). The controller is brought down either way, if it
+ * lets itself: the crystal is what all this is for. */
+static bool stack_down(void)
+{
+    esp_err_t hid = ESP_OK;
+    if (s_hid != NULL) {
+        hid = esp_hidd_dev_deinit(s_hid);
+        if (hid == ESP_OK) {
+            s_hid = NULL; /* else kept: it is still esp_hid's device */
+        }
+    }
+    const esp_err_t host = esp_nimble_deinit();
+    const bool idle      = controller_down();
+    s_report_pool        = NULL;
+    if (hid == ESP_OK && host == ESP_OK && idle) {
+        return true;
+    }
+    ESP_LOGE(TAG, "the stack did not come down whole (services: %s, host: %s, controller: %s)", esp_err_to_name(hid),
+             esp_err_to_name(host), idle ? "down, the crystal let go" : "STILL UP, holding the crystal");
+    return false;
+}
+
 /* Brings up the controller, the NimBLE host and the HID service, and starts
  * the host's task; advertising starts when that has synced (hidd_event()).
  * After nvs_flash_init(): bonds live in NVS. From a task whose stack is in
  * internal RAM: the controller reads the radio's calibration from flash.
- * Under s_life, with the stack down. Whatever fails, what came up before it
- * is taken down again, and the next start begins from nothing. */
-static esp_err_t stack_start(void)
+ * With the stack down, by whoever has the life's work.
+ *
+ * BTSTACK_FAILED: nothing is left of the try, and the next begins from
+ * nothing. BTSTACK_STUCK: something is, that ESP-IDF cannot take down.
+ *
+ * The controller and the host come up one by one, as nimble_port_init()
+ * brings them up, but not by it: it does not say which of the three failed.
+ * A controller that would not initialise or enable leaves nothing behind,
+ * and that is where a start fails for lack of internal RAM, which is taken
+ * there. esp_nimble_init() can fail with its pools half made, and
+ * esp_hidd_dev_init() with its services half registered; neither has an
+ * undo for that. */
+static btstack_result_t stack_start(esp_err_t *why)
 {
-    ESP_RETURN_ON_ERROR(timer_once(&s_encrypt_timer, encrypt_deadline, "ble_enc"), TAG, "timer");
-    ESP_RETURN_ON_ERROR(timer_once(&s_window_timer, window_closed, "ble_pair"), TAG, "timer");
-    ESP_RETURN_ON_ERROR(timer_once(&s_adv_timer, adv_timer_fired, "ble_adv"), TAG, "timer");
-    ESP_RETURN_ON_ERROR(timer_once(&s_params_timer, ask_for_params, "ble_params"), TAG, "timer");
+    esp_err_t ret;
+    if ((ret = timer_once(&s_encrypt_timer, encrypt_deadline, "ble_enc")) != ESP_OK ||
+        (ret = timer_once(&s_window_timer, window_closed, "ble_pair")) != ESP_OK ||
+        (ret = timer_once(&s_adv_timer, adv_timer_fired, "ble_adv")) != ESP_OK ||
+        (ret = timer_once(&s_params_timer, ask_for_params, "ble_params")) != ESP_OK) {
+        *why = ret;
+        return BTSTACK_FAILED;
+    }
 
-    /* The controller, initialised and enabled, and the host, not yet running. */
-    ESP_RETURN_ON_ERROR(nimble_port_init(), TAG, "nimble init");
+    esp_bt_controller_config_t cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+    ret = esp_bt_controller_init(&cfg);
+    if (ret == ESP_OK) {
+        ret = esp_bt_controller_enable(ESP_BT_MODE_BLE);
+    }
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "controller: %s", esp_err_to_name(ret));
+        *why = ret;
+        return controller_down() ? BTSTACK_FAILED : BTSTACK_STUCK;
+    }
+    ret = esp_nimble_init();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "host: %s", esp_err_to_name(ret));
+        *why = ret;
+        (void)controller_down();
+        return BTSTACK_STUCK;
+    }
 
     /* The pool a report's mbufs come from: the one any small packet comes
      * from, so ask for one and see. */
-    esp_err_t ret      = ESP_OK;
     struct os_mbuf *om = os_msys_get_pkthdr(0, 0);
-    ESP_GOTO_ON_FALSE(om != NULL, ESP_ERR_NO_MEM, fail_port, TAG, "mbuf");
+    if (om == NULL) {
+        ESP_LOGE(TAG, "mbuf");
+        *why = ESP_ERR_NO_MEM;
+        return stack_down() ? BTSTACK_FAILED : BTSTACK_STUCK;
+    }
     s_report_pool = om->om_omp->omp_pool;
     os_mbuf_free_chain(om);
 
@@ -703,13 +827,17 @@ static esp_err_t stack_start(void)
      * over ble_hs_cfg.sync_cb to post ESP_HIDD_START_EVENT. */
     ret = esp_hidd_dev_init(&s_hid_cfg, ESP_HID_TRANSPORT_BLE, hidd_event, &s_hid);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "hid service");
+        ESP_LOGE(TAG, "hid service: %s", esp_err_to_name(ret));
+        *why  = ret;
         s_hid = NULL;
-        goto fail_port;
+        (void)stack_down();
+        return BTSTACK_STUCK;
     }
     /* The bonds, read from NVS into the host's own memory: what a stop frees
-     * is that copy. */
+     * is that copy. And whether there are any, for while it cannot be asked. */
     ble_store_config_init();
+    s_bonded       = bond_count() > 0;
+    s_bonded_known = true;
 
     /* The pairing window opens with the first start since power-on and is
      * left as it was by every later one (core/btstack.h). */
@@ -719,54 +847,57 @@ static esp_err_t stack_start(void)
 
     /* A link and advertising are the last run's, if anybody's. Fast: a host
      * is probably looking, after power-on as after the switch. */
-    s_synced         = false;
-    s_conn           = BLE_HS_CONN_HANDLE_NONE;
-    s_encrypted      = false;
-    s_conn_itvl      = 0;
+    link_forget();
     s_adv_stopped_us = 0;
     s_fast_until_us  = now + ADV_FAST_US;
+    s_host_task      = NULL;
     set_up(true); /* before the host runs: its first callback asks */
 
     /* Not nimble_port_freertos_init(), which aborts if the task cannot be
      * made. */
     ret = esp_nimble_enable(host_task);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "host task");
+        ESP_LOGE(TAG, "host task: %s", esp_err_to_name(ret));
+        *why = ret;
         set_up(false);
         timers_stop();
-        goto fail_hid;
+        return stack_down() ? BTSTACK_FAILED : BTSTACK_STUCK;
     }
-    return ESP_OK;
-
-fail_hid:
-    (void)esp_hidd_dev_deinit(s_hid);
-    s_hid = NULL;
-fail_port:
-    s_report_pool = NULL;
-    (void)nimble_port_deinit();
-    return ret;
+    return BTSTACK_OK;
 }
 
-/* How long a stop waits for the computer to answer that the link is closed.
- * Its answer comes within a connection interval or two; without one the link
- * ends at its supervision timeout, which is the computer's choice: 2 s on
- * macOS, 6 s where the computer took what ask_for_params() asked for. */
-#define LINK_CLOSE_MS 2500
+/* A stop that follows a start at once waits this long for the host's task to
+ * have begun the host, and for that task to have parked itself after the
+ * stop. */
+#define HOST_BEGUN_MS  2000
+#define HOST_PARKED_MS 100
 
 /* Takes the stack down: the link closed, the host stopped and freed, the
  * controller disabled and deinitialised, which is when ESP-IDF lets go of the
  * main crystal (core/btstack.h). Its memory goes back to the heap; nothing is
  * released for good (esp_bt_controller_mem_release() could not be undone),
- * and the pairings stay where they are, in NVS. Under s_life, with the stack
- * up and the switch already off (s_enabled). True: it is down. */
-static bool stack_stop(void)
+ * and the pairings stay where they are, in NVS. With the stack up and the
+ * switch off (s_enabled), by whoever has the life's work.
+ *
+ * BTSTACK_FAILED: the host would not begin to stop, and everything still
+ * runs, off the air. BTSTACK_STUCK: it stopped, and something below it would
+ * not come down.
+ *
+ * It waits as long as ESP-IDF does. nimble_port_stop() closes the link and
+ * gives the computer CONFIG_BT_NIMBLE_HS_STOP_TIMEOUT_MS to answer, then
+ * waits for the host's task with no limit, as the controller's disable does
+ * for the controller: a stack that never answers keeps this task, and only
+ * this task (the life's work, above). */
+static btstack_result_t stack_stop(void)
 {
-    /* The link first, while everything still runs, so that the computer is
-     * told: it lets go of a key it holds for us and does not wait out the
-     * link's timeout. Nothing advertises again meanwhile (s_enabled). A link
-     * still up after the wait is ended by the host's stop below, which waits
-     * CONFIG_BT_NIMBLE_HS_STOP_TIMEOUT_MS more, and then by the controller's. */
+    /* Off the air first, and by hand, so that a stop that fails below leaves
+     * the stack silent, which is what "off" was before it shut anything down;
+     * nothing advertises again meanwhile (s_enabled). The link is told to
+     * close here and waited for by the host's own stop. And the store's last
+     * word on whether a computer is paired, for while it cannot be asked. */
     if (stack_enter()) {
+        s_bonded       = bond_count() > 0;
+        s_bonded_known = true;
         if (ble_gap_adv_active()) {
             ble_gap_adv_stop();
             s_adv_stopped_us = esp_timer_get_time();
@@ -777,64 +908,295 @@ static bool stack_stop(void)
         }
         stack_leave();
     }
-    for (int ms = 0; ms < LINK_CLOSE_MS && s_conn != BLE_HS_CONN_HANDLE_NONE; ms += 10) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
 
     /* From here only the stack's own tasks call it. */
     set_up(false);
     timers_stop();
 
-    const int rc = nimble_port_stop(); /* returns when the host's task has left nimble_port_run() */
+    /* A host its task has not begun yet (a stop on the heels of a start) is
+     * "already stopped" to nimble_port_stop(), which then returns at once;
+     * the task would be deleted in the middle of beginning it, holding the
+     * host's lock. So until it has begun. */
+    for (int ms = 0; ms < HOST_BEGUN_MS && !ble_hs_is_enabled(); ms += 10) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    int rc = -1;
+#if !CONFIG_VOCAKEY_ENABLE_HID
+    if (s_fail_stops > 0) {
+        s_fail_stops = s_fail_stops - 1; /* made to fail (ble_kbd_test_fail()) */
+    } else
+#endif
+    {
+        rc = nimble_port_stop(); /* returns when the host's task has left nimble_port_run() */
+    }
     if (rc != 0) {
-        /* The host still runs. It stays, silent: what "off" was before it
-         * shut anything down. The next "off" tries again. */
         ESP_LOGE(TAG, "the Bluetooth host did not stop (%d); left running, silent", rc);
         window_timer_arm();
         set_up(true);
-        return false;
+        return BTSTACK_FAILED;
     }
-    (void)esp_nimble_disable(); /* the host's task, which waits for exactly this (host_task()) */
-    /* The services, while the host they are registered with is still
-     * initialised; then the host, and with it the controller. */
-    const esp_err_t hid = esp_hidd_dev_deinit(s_hid);
-    s_hid = NULL;
-    const esp_err_t port = nimble_port_deinit();
-    if (hid != ESP_OK || port != ESP_OK) {
-        ESP_LOGE(TAG, "shut down with errors: the services %s, the host and the controller %s", esp_err_to_name(hid),
-                 esp_err_to_name(port));
+    /* That task parks itself (host_task()). Deleted while it still runs, its
+     * stack is freed only when core 0's idle task next runs, and what the
+     * log says came back is 4 KB short until then. */
+    const TaskHandle_t host = s_host_task;
+    for (int ms = 0; host != NULL && ms < HOST_PARKED_MS && eTaskGetState(host) != eSuspended; ms++) {
+        vTaskDelay(pdMS_TO_TICKS(1));
     }
+    (void)esp_nimble_disable();
+    s_host_task = NULL;
+
+    const bool whole = stack_down();
     timers_stop(); /* gap_event() may have started one on the host's way down */
-    s_report_pool = NULL;
-    s_synced      = false;
-    s_conn        = BLE_HS_CONN_HANDLE_NONE;
-    s_encrypted   = false;
-    s_conn_itvl   = 0;
-    return true;
+    link_forget();
+    return whole ? BTSTACK_OK : BTSTACK_STUCK;
 }
 
-/* A start, if there is room for it, and the record of how it went. Under
- * s_life. */
+/* The next try of what failed: in wait_ms, or never (0). */
+static void retry_in(uint32_t wait_ms)
+{
+    if (wait_ms != 0) {
+        s_retry_at_ms = now_ms() + wait_ms;
+    }
+    s_retry = wait_ms != 0;
+}
+
+#define STUCK_WORDS "nothing more is tried until the device is switched off and on"
+
+/* A start, if there is room for it, and the record of how it went. */
 static void start_try(void)
 {
     const size_t free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     const size_t blk0  = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
-    const bool room    = btstack_room(free0, blk0);
-    const esp_err_t err = room ? stack_start() : ESP_ERR_NO_MEM;
-    const uint32_t wait_ms = btstack_started(&s_rec, err == ESP_OK);
-    if (err == ESP_OK) {
-        s_retry = false;
+    bool room          = btstack_room(free0, blk0);
+#if !CONFIG_VOCAKEY_ENABLE_HID
+    if (s_fail_starts > 0) {
+        s_fail_starts = s_fail_starts - 1; /* made to fail (ble_kbd_test_fail()) */
+        room          = false;
+    }
+#endif
+    esp_err_t why              = ESP_ERR_NO_MEM;
+    const btstack_result_t how = room ? stack_start(&why) : BTSTACK_FAILED;
+    const uint32_t wait_ms     = btstack_started(&s_rec, how);
+    retry_in(wait_ms);
+    if (how == BTSTACK_OK) {
         const size_t free1 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
         ESP_LOGI(TAG, "switched on: the stack took %u KB internal; %u KB left (largest block %u KB)",
                  (unsigned)((free0 > free1 ? free0 - free1 : 0) / 1024), (unsigned)(free1 / 1024),
                  (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+    } else if (how == BTSTACK_STUCK) {
+        ESP_LOGE(TAG, "Bluetooth keyboard failed to start (%s) and could not be taken down again: " STUCK_WORDS,
+                 esp_err_to_name(why));
+    } else {
+        ESP_LOGE(TAG, "Bluetooth keyboard failed to start (%s, with %u KB internal free, largest block %u KB); again in %u s",
+                 room ? esp_err_to_name(why) : "no room to try", (unsigned)(free0 / 1024), (unsigned)(blk0 / 1024),
+                 (unsigned)(wait_ms / 1000));
+    }
+}
+
+static void stop_try(void)
+{
+    const size_t free0         = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    const btstack_result_t how = stack_stop();
+    const uint32_t wait_ms     = btstack_stopped(&s_rec, how);
+    retry_in(wait_ms);
+    if (how == BTSTACK_OK) {
+        const size_t free1 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+        ESP_LOGI(TAG, "switched off: the stack gave back %u KB internal; %u KB free (largest block %u KB)",
+                 (unsigned)((free1 > free0 ? free1 - free0 : 0) / 1024), (unsigned)(free1 / 1024),
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+    } else if (how == BTSTACK_STUCK) {
+        ESP_LOGE(TAG, "Bluetooth was switched off and its stack did not come down whole: " STUCK_WORDS);
+    } else {
+        ESP_LOGE(TAG, "Bluetooth was switched off and its stack still runs, silent; again in %u s",
+                 (unsigned)(wait_ms / 1000));
+    }
+}
+
+/* What flash holds, read once if the stack has not said: NimBLE keeps each
+ * bond's own keys under "our_sec_N" in its namespace (ble_store_nvs.c). From
+ * a task whose stack is in internal RAM. */
+static void bonds_seed(void)
+{
+    if (s_bonded_known) {
         return;
     }
-    s_retry_at_ms = now_ms() + wait_ms;
-    s_retry       = true;
-    ESP_LOGE(TAG, "Bluetooth keyboard failed to start (%s, with %u KB internal free, largest block %u KB); again in %u s",
-             room ? esp_err_to_name(err) : "no room to try", (unsigned)(free0 / 1024), (unsigned)(blk0 / 1024),
-             (unsigned)(wait_ms / 1000));
+    bool any = false;
+    nvs_handle_t h;
+    if (nvs_open("nimble_bond", NVS_READONLY, &h) == ESP_OK) {
+        for (int i = 1; i <= CONFIG_BT_NIMBLE_MAX_BONDS && !any; i++) {
+            char key[16];
+            size_t len = 0;
+            snprintf(key, sizeof(key), "our_sec_%d", i);
+            any = nvs_get_blob(h, key, NULL, &len) == ESP_OK;
+        }
+        nvs_close(h);
+    }
+    s_bonded       = any;
+    s_bonded_known = true;
+}
+
+/* Deletes every bond, drops any connection, and reopens pairing (open until
+ * a host pairs, since none is paired). NimBLE's terminate and store calls
+ * each take the host lock themselves; s_lock, held throughout, keeps a
+ * disconnect or the window timer from re-advertising halfway through the
+ * erase. */
+static void forget_now(void)
+{
+    if (stack_enter()) {
+        const uint16_t conn = s_conn;
+        if (conn != BLE_HS_CONN_HANDLE_NONE) {
+            ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+        }
+        const int rc = ble_store_clear();
+        if (rc != 0) {
+            ESP_LOGE(TAG, "erasing Bluetooth pairings failed: %d", rc);
+        } else {
+            ESP_LOGW(TAG, "all Bluetooth pairings erased");
+        }
+        /* No bonds now, so pairable again -- now if nobody is connected, else
+         * on the disconnect that the terminate above brings. Fast: a new host
+         * is probably about to look. */
+        s_fast_until_us = esp_timer_get_time() + ADV_FAST_US;
+        advertise_locked();
+        stack_leave();
+    } else {
+        /* The stack does not run -- but its pairings are still in flash, and
+         * the next start would reconnect to them. With the stack down its
+         * store is just an NVS namespace (ble_store_nvs.c's): wipe it there. */
+        nvs_handle_t h;
+        if (nvs_open("nimble_bond", NVS_READWRITE, &h) == ESP_OK) {
+            const esp_err_t err = nvs_erase_all(h);
+            if (err == ESP_OK) {
+                (void)nvs_commit(h);
+            }
+            nvs_close(h);
+            ESP_LOGW(TAG, "stored Bluetooth pairings erased (%s)", esp_err_to_name(err));
+        }
+    }
+    s_bonded       = false;
+    s_bonded_known = true;
+}
+
+static void flag_set(volatile bool *flag)
+{
+    taskENTER_CRITICAL(&s_life_mux);
+    *flag = true;
+    taskEXIT_CRITICAL(&s_life_mux);
+}
+
+static bool flag_take(volatile bool *flag)
+{
+    taskENTER_CRITICAL(&s_life_mux);
+    const bool was = *flag;
+    *flag          = false;
+    taskEXIT_CRITICAL(&s_life_mux);
+    return was;
+}
+
+/* The life's work until there is none: an erase that was asked for, then
+ * whatever the rule says of the switch as it stands, again and again until
+ * it says nothing. */
+static void life_run(void)
+{
+    for (;;) {
+        if (flag_take(&s_forget)) {
+            forget_now();
+        }
+        if (!s_switch_seen) {
+            break; /* an erase before power-on's own word on the switch: nothing is started for it */
+        }
+        const bool by_switch = flag_take(&s_switched);
+        const bool waited    = by_switch || !s_retry || (int32_t)(now_ms() - s_retry_at_ms) >= 0;
+        const btstack_act_t act = btstack_next(&s_rec, s_enabled, waited);
+        if (act == BTSTACK_KEEP) {
+            break;
+        }
+        s_busy_since = now_ms() | 1;
+        if (act == BTSTACK_START) {
+            start_try(); /* advertises as soon as the host has synced */
+        } else if (act == BTSTACK_STOP) {
+            stop_try();
+        } else {
+            ESP_LOGI(TAG, "switched on"); /* up already, silent after a stop that failed */
+            advertise_fast();
+            btstack_spoke(&s_rec);
+            retry_in(0);
+        }
+        s_busy_since = 0;
+    }
+    if (!s_rec.up) {
+        bonds_seed();
+    }
+    s_failed = btstack_failed(&s_rec, s_enabled);
+}
+
+static bool life_busy(void)
+{
+    taskENTER_CRITICAL(&s_life_mux);
+    const bool busy = s_life_running;
+    taskEXIT_CRITICAL(&s_life_mux);
+    return busy;
+}
+
+static void life_loop(void)
+{
+    for (;;) {
+        life_run();
+        taskENTER_CRITICAL(&s_life_mux);
+        const bool again = s_life_again;
+        s_life_again     = false;
+        s_life_running   = again;
+        taskEXIT_CRITICAL(&s_life_mux);
+        if (!again) {
+            return;
+        }
+    }
+}
+
+static void life_task(void *arg)
+{
+    (void)arg;
+    life_loop();
+    ESP_LOGI(TAG, "the switch's task is done, %u bytes of its stack never used",
+             (unsigned)uxTaskGetStackHighWaterMark(NULL));
+    vTaskDelete(NULL);
+}
+
+/* What a start runs on at power-on is app_main's 6 KB; on the UI worker,
+ * where the switch ran it before, 8 KB. The log line above says what was
+ * left. Internal RAM, as it must be (a start reads flash), and only for as
+ * long as the work takes. */
+#define LIFE_STACK 6144
+
+/* There is work: whoever has it looks again, or a task is made for it.
+ * `here`: the caller does it itself, if nobody has it (power-on). */
+static void life_kick(bool here)
+{
+    taskENTER_CRITICAL(&s_life_mux);
+    const bool mine = !s_life_running;
+    if (mine) {
+        s_life_running = true;
+    } else {
+        s_life_again = true;
+    }
+    taskEXIT_CRITICAL(&s_life_mux);
+    if (!mine) {
+        return;
+    }
+    if (here) {
+        life_loop();
+        return;
+    }
+    /* The UI worker's priority and core, where this work ran before. */
+    if (xTaskCreatePinnedToCore(life_task, "ble_life", LIFE_STACK, NULL, 2, NULL, 1) != pdPASS) {
+        taskENTER_CRITICAL(&s_life_mux);
+        s_life_running = false;
+        taskEXIT_CRITICAL(&s_life_mux);
+        /* The work stays to be done: ble_kbd_poll() gives it out again. */
+        ESP_LOGE(TAG, "no memory for the task that starts and stops Bluetooth; again in 1 s");
+        retry_in(1000);
+    }
 }
 
 /* Not gated on the host having subscribed as well: a paired host's
@@ -849,41 +1211,17 @@ uint32_t ble_kbd_connections(void) { return s_connections; }
 
 uint16_t ble_kbd_conn_interval(void) { return s_conn_itvl; }
 
-void ble_kbd_set_enabled(bool on)
+static void switch_to(bool on, bool here)
 {
-    _lock_acquire(&s_life);
-    s_enabled = on;
-    switch (btstack_switch(&s_rec, on)) {
-    case BTSTACK_START:
-        start_try(); /* advertises as soon as the host has synced */
-        break;
-    case BTSTACK_STOP: {
-        const size_t free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-        const bool down    = stack_stop();
-        btstack_stopped(&s_rec, down);
-        s_retry = false;
-        if (down) {
-            const size_t free1 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-            ESP_LOGI(TAG, "switched off: the stack gave back %u KB internal; %u KB free (largest block %u KB)",
-                     (unsigned)((free1 > free0 ? free1 - free0 : 0) / 1024), (unsigned)(free1 / 1024),
-                     (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
-        }
-        break;
-    }
-    case BTSTACK_ADVERTISE:
-        /* Up already: at power-on never, after a stop that failed. */
-        ESP_LOGI(TAG, "switched on");
-        advertise_fast();
-        break;
-    case BTSTACK_KEEP:
-    default:
-        /* Down, and to stay down: a start that failed is not tried again. */
-        btstack_stopped(&s_rec, true);
-        s_retry = false;
-        break;
-    }
-    _lock_release(&s_life);
+    s_enabled     = on;
+    s_switch_seen = true;
+    flag_set(&s_switched);
+    life_kick(here);
 }
+
+void ble_kbd_begin(bool on) { switch_to(on, true); }
+
+void ble_kbd_set_enabled(bool on) { switch_to(on, false); }
 
 bool ble_kbd_enabled(void) { return s_enabled; }
 
@@ -892,12 +1230,25 @@ void ble_kbd_poll(void)
     if (!s_retry || (int32_t)(now_ms() - s_retry_at_ms) < 0) {
         return; /* nearly always: nothing failed */
     }
-    _lock_acquire(&s_life);
-    if (s_retry && btstack_retry_due(&s_rec, s_enabled, (int32_t)(now_ms() - s_retry_at_ms) >= 0)) {
-        start_try();
-    }
-    _lock_release(&s_life);
+    s_retry = false; /* due: whoever takes the work sees no wait left, and sets the next if it fails again */
+    life_kick(false);
 }
+
+bool ble_kbd_settle(uint32_t wait_ms)
+{
+    for (uint32_t ms = 0; life_busy() || s_forget; ms++) {
+        if (ms >= wait_ms) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    return true;
+}
+
+/* A start or a stop that has run this long is taken for one that will not
+ * end: the screens then say so. A start is some hundred milliseconds, a stop
+ * as long as the computer takes to answer, 2 s at most. */
+#define WEDGED_MS 10000
 
 ble_kbd_status_t ble_kbd_status(void)
 {
@@ -907,12 +1258,15 @@ ble_kbd_status_t ble_kbd_status(void)
     if (ble_kbd_ready()) {
         return BLE_KBD_CONNECTED;
     }
-    if (!stack_enter()) {
-        return BLE_KBD_OFF;
+    if (stack_enter()) {
+        const bool open = pairable();
+        stack_leave();
+        return open ? BLE_KBD_PAIRABLE : BLE_KBD_OFF;
     }
-    const bool open = pairable();
-    stack_leave();
-    return open ? BLE_KBD_PAIRABLE : BLE_KBD_OFF;
+    /* Switched on, and not running: on its way up, unless it failed or has
+     * been on its way for too long. */
+    const uint32_t since = s_busy_since;
+    return s_failed || (since != 0 && (int32_t)(now_ms() - since) > WEDGED_MS) ? BLE_KBD_FAILED : BLE_KBD_OFF;
 }
 
 bool ble_kbd_send_report(uint8_t mod, uint8_t key)
@@ -940,12 +1294,6 @@ bool ble_kbd_send_report(uint8_t mod, uint8_t key)
     }
 }
 
-#if !CONFIG_VOCAKEY_ENABLE_HID
-/* For ble_kbd_probe(): the hold as it was last asked for, and how often. */
-static volatile bool s_keying;
-static volatile uint32_t s_keying_holds, s_keying_releases;
-#endif
-
 void ble_kbd_keying(bool on)
 {
     if (!stack_enter()) {
@@ -971,14 +1319,22 @@ void ble_kbd_keying(bool on)
 }
 
 #if !CONFIG_VOCAKEY_ENABLE_HID
+void ble_kbd_test_fail(int starts, int stops)
+{
+    s_fail_starts = starts;
+    s_fail_stops  = stops;
+}
+
 void ble_kbd_probe(ble_kbd_probe_t *out)
 {
-    *out = (ble_kbd_probe_t){.holds = s_keying_holds, .releases = s_keying_releases};
+    /* The controller's own word, whatever this file believes of the stack: a
+     * teardown that stopped half way can leave it up. */
+    *out = (ble_kbd_probe_t){.holds    = s_keying_holds,
+                             .releases = s_keying_releases,
+                             .up       = esp_bt_controller_get_status() != ESP_BT_CONTROLLER_STATUS_IDLE};
     if (!stack_enter()) {
-        s_keying = false; /* the hold went down with the controller */
         return;
     }
-    out->up     = esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_ENABLED;
     out->held   = s_keying;
     out->asleep = esp_bt_controller_is_sleeping();
     struct ble_gap_conn_desc d;
@@ -997,7 +1353,7 @@ void ble_kbd_probe(ble_kbd_probe_t *out)
 bool ble_kbd_bonded(void)
 {
     if (!stack_enter()) {
-        return false;
+        return s_bonded; /* what the store last held, or flash at power-on */
     }
     const int n = bond_count();
     stack_leave();
@@ -1018,54 +1374,28 @@ void ble_kbd_open_pairing(void)
     stack_leave();
 }
 
-/* Callable from any task. NimBLE's terminate and store calls each take the
- * host lock themselves; s_lock, held throughout, keeps a disconnect or the
- * window timer from re-advertising halfway through the erase, and s_life a
- * start from reading the store while it is being wiped. */
+/* The erase is the life's work, like a start and a stop, so that it never
+ * meets either half way; this asks for it and waits until it is done. Not
+ * for ever: behind a stack that does not answer it would never come back,
+ * and the erase is then done as soon as that stack lets go, if it does. */
+#define FORGET_WAIT_MS 10000
+
 void ble_kbd_forget_all(void)
 {
-    _lock_acquire(&s_life);
-    if (!stack_enter()) {
-        /* Bluetooth is switched off, so NimBLE is not running -- but its
-         * pairings are still in flash, and the next start would reconnect to
-         * them. With the stack down its store is just an NVS namespace
-         * (ble_store_nvs.c's): wipe it there. */
-        nvs_handle_t h;
-        if (nvs_open("nimble_bond", NVS_READWRITE, &h) == ESP_OK) {
-            const esp_err_t err = nvs_erase_all(h);
-            if (err == ESP_OK) {
-                (void)nvs_commit(h);
-            }
-            nvs_close(h);
-            ESP_LOGW(TAG, "stored Bluetooth pairings erased (%s)", esp_err_to_name(err));
-        }
-        _lock_release(&s_life);
-        return;
+    flag_set(&s_forget);
+    life_kick(false);
+    if (!ble_kbd_settle(FORGET_WAIT_MS)) {
+        ESP_LOGE(TAG, "the pairings are NOT erased yet: the Bluetooth stack is busy; they go when it is done");
     }
-    const uint16_t conn = s_conn;
-    if (conn != BLE_HS_CONN_HANDLE_NONE) {
-        ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
-    }
-    const int rc = ble_store_clear();
-    if (rc != 0) {
-        ESP_LOGE(TAG, "erasing Bluetooth pairings failed: %d", rc);
-    } else {
-        ESP_LOGW(TAG, "all Bluetooth pairings erased");
-    }
-    /* No bonds now, so pairable again -- now if nobody is connected, else on
-     * the disconnect that the terminate above brings. Fast: a new host is
-     * probably about to look. */
-    s_fast_until_us = esp_timer_get_time() + ADV_FAST_US;
-    advertise_locked();
-    stack_leave();
-    _lock_release(&s_life);
 }
 
 #else /* !CONFIG_VOCAKEY_ENABLE_BLE */
 
+void ble_kbd_begin(bool on) { (void)on; }
 void ble_kbd_set_enabled(bool on) { (void)on; }
 bool ble_kbd_enabled(void) { return false; }
 void ble_kbd_poll(void) {}
+bool ble_kbd_settle(uint32_t wait_ms) { (void)wait_ms; return true; }
 bool ble_kbd_ready(void) { return false; }
 uint32_t ble_kbd_connections(void) { return 0; }
 uint16_t ble_kbd_conn_interval(void) { return 0; }
@@ -1074,6 +1404,7 @@ bool ble_kbd_bonded(void) { return false; }
 bool ble_kbd_send_report(uint8_t mod, uint8_t key) { (void)mod; (void)key; return false; }
 void ble_kbd_keying(bool on) { (void)on; }
 #if !CONFIG_VOCAKEY_ENABLE_HID
+void ble_kbd_test_fail(int starts, int stops) { (void)starts; (void)stops; }
 void ble_kbd_probe(ble_kbd_probe_t *out) { *out = (ble_kbd_probe_t){0}; }
 #endif
 void ble_kbd_open_pairing(void) {}
