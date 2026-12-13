@@ -436,15 +436,16 @@ no task is due for 8 ms and nobody holds a power-management lock:
     ESP-IDF, with no option. Measured as the source says: in every one of 14
     legs the `bt` lock was held for 6.9 to 7.8 points of the time more than
     Bluetooth had the radio (`sleep locks` against `radio`).
-- **Wi-Fi listens to one beacon in three** while it is quiet, and to every
-  one the rest of the time, as it always did. The access point sends a
+- **Wi-Fi listens to one beacon in ten** while it is quiet (one in three
+  until #38), and to every one the rest of the time, as it always did. The access point sends a
   beacon every 102 ms, and a station in ESP-IDF's default power saving
   (`WIFI_PS_MIN_MODEM`) wakes for each that delivers held traffic: every one,
   on an access point with a DTIM period of 1. That was most of what still
   woke the chip, 10.8 times a second.
-  - `WIFI_PS_MAX_MODEM` listens once per listen interval instead, three
-    beacons by ESP-IDF's default, which the access point is told when the
-    device joins. Alone it changed nothing on this board: with Bluetooth up
+  - `WIFI_PS_MAX_MODEM` listens once per listen interval instead
+    (`CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`; three beacons by ESP-IDF's
+    default), which the access point is told when the device joins. Alone
+    it changed nothing on this board: with Bluetooth up
     the driver takes its beacon schedule from the coexistence scheme, whose
     period for "Wi-Fi connected, Bluetooth on" is one beacon, and consults
     neither the type nor the interval (read from the driver's library; an
@@ -460,23 +461,34 @@ no task is due for 8 ms and nobody holds a power-management lock:
     has the radio awake throughout (`WIFI_PS_NONE`), whichever of the two
     asked first. Nothing re-associates. The calls wait for the Wi-Fi task, so
     the UI worker makes them, not whoever starts or ends the quiet (Halo's
-    frame task, for one); the driver takes the new schedule at its next
-    beacon, 0.3 s at most.
+    frame task, for one); the driver takes the new schedule at the next
+    beacon it listens to, 1 s at most.
   - **What it costs, only while quiet.** What the access point holds for the
-    device reaches it up to three beacons late: the settings page's first
-    packet waits 0.3 s at most, 0.15 s on average, where it waited 0.1 s at
-    most. Only the first: a request to the settings server puts the
+    device reaches it up to ten beacons late: the settings page's first
+    packet waits 1 s at most, 0.5 s on average (at three beacons 0.3 and
+    0.15 s), where it waited 0.1 s at most. Only the first: a request to the settings server puts the
     station back to every beacon for half a minute from the last one
     (`net_wifi_ps_page()`, from every handler), or every pause of 50 ms in
     the page's loading would wait for a listened beacon again. Every
     request that reaches a handler counts, the PIN's page too: something on
     the network that asks the server every half minute keeps the station at
     every beacon, as it was before. A connection that sends nothing (a port
-    scan) does not, nor a request the server turns away before any handler. Broadcast is heard at one
-    beacon in three, so a computer that has never talked to the device (no
-    ARP entry) can take a second or two longer to find it, until one of its
-    repeated questions is heard. The device's own traffic is not held up: a
-    dictation ends the quiet before it uploads.
+    scan) does not, nor a request the server turns away before any handler. The device's own traffic is
+    not held up: a dictation ends the quiet before it uploads.
+  - **Broadcast is heard at one beacon in ten**, and that is the larger
+    cost. A computer with no ARP entry for the device (it never talked to
+    it, or was asleep or off the network for a while) asks "who has this
+    address?" by broadcast, which the access point sends after its next
+    DTIM beacon: the device hears it only if that is a beacon it listens
+    to. A computer repeats the question a second apart, three to five
+    times. At three beacons (0.307 s) those tries fall at different points
+    between two listened beacons, and one is heard within a second or two.
+    Ten beacons are 1.024 s, nearly the second between two tries, so they
+    all fall at almost the same point: one attempt in five to seven is
+    heard, and the others fail ("host is down") until the device is woken,
+    which ends the quiet, or the attempt is repeated. At 6 beacons it
+    would be one in two, to three in four, for about 2 mW less saved. All
+    of this is worked out, not measured (#38 has the test).
   - **Measured** (PR #31): a USB power meter on the board's cable, the
     battery full, the screen dark, Battery saver on, a Mac on Bluetooth, an
     access point with a DTIM period of 1. Bring-up builds, 240 s windows in
@@ -503,11 +515,38 @@ no task is due for 8 ms and nobody holds a power-management lock:
     is ESP-IDF's (v5.4 on), off by default there and undocumented. `radio`
     on a bring-up console counts each radio's wake-ups, and `radio ps 0`
     switches this off for an A/B in one boot (`test/device/README.md`).
-  - More than three beacons (`CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`, up to
-    10) has to be told to the access point, so it applies from the next time
-    the device joins. Ten beacons are a full second: the station's own
-    beacon timeout (6 s) then has six chances, and an access point's key
-    exchange may give up first.
+  - **Ten beacons** (#38; the power-floor survey, #35, measured it). With
+    3, 5 and 10 beacons the floor firmware drew 23.0, 18.0 and 16.1 mW, and
+    the full firmware 4 mW less at 5 and 7 mW less at 10 than at 3, with no
+    disconnection and no beacon timeout in any leg.
+    - **The number is 802.11's listen interval**, a field of the
+      (re)association request: for how many beacon intervals the access
+      point must at least hold what it has for a dozing station. ESP-IDF
+      sends `wifi_sta_config_t.listen_interval` there and nowhere else
+      (read from the driver's library), so another number takes another
+      association, and `net_wifi.c` sets it only just before one. The
+      field is 16 bits wide, and ESP-IDF sets no limit of its own.
+    - **`WIFI_PS_MAX_MODEM` sleeps by the same field**, rounded to the
+      nearest multiple of the access point's DTIM period, upwards when two
+      are as near: 10 stays 10 at a DTIM period of 1, 2 or 5 and is 9 at 3.
+      At 4 and 6 it is 12, two beacons more than was said (as 3 was 4 at a
+      period of 2). The firmware cannot see the DTIM period; the driver
+      logs it (`wifi:dp: 1, bi: 102400, li: 10, scale listen interval
+      from ... us to ... us`). `WIFI_PS_MIN_MODEM` sleeps by the DTIM
+      period and does not look at the field, so nothing changes outside
+      the quiet.
+    - **A network that cannot take it gets three again**, until the next
+      restart or other credentials (`core/listen.h`, tested on the host).
+      An access point may refuse a listen interval it finds too large
+      (status 51), which ESP-IDF reports as any refused association
+      (`WIFI_REASON_ASSOC_FAIL`): the second refusal with no address in
+      between does it. So does the third link lost while the station
+      listened that far apart, within three hours: a beacon timeout, also
+      one the link survives (if that is the third, the device leaves and
+      rejoins), or the access point sending the device away, as after a
+      key exchange it gave up on. A drop while it listens to every beacon
+      does not count. Not seen on a board yet; a bring-up console can make
+      it happen (`radio drop`, `test/device/README.md`).
 - **The loops that polled.** While it is quiet (dark, no computer on USB):
 
   | What | Lit, dimmed, or a computer on USB | Quiet |
@@ -774,7 +813,7 @@ slept 76 % on this board. Whoever goes there by putting that code in RAM
 flash (`on_wake()` in `sleep_gate.c`, `ui_touch_woke()`), which is right only
 while that option is off, and would have to move too. They read nothing in
 PSRAM. Wi-Fi's own power saving, which is most of that 14 %, was not changed
-then; while quiet it is now (above: one beacon in three).
+then; while quiet it is now (above: one beacon in ten).
 
 What else was tried or proposed for the dark screen and is not in the
 firmware, each with its number and why it was set aside, is listed in one
