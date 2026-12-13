@@ -150,8 +150,8 @@ Two more things live on this chip:
 
 - **The PWR key.** Halo enables its interrupt flags (`0x41`), and reads and
   clears them (`0x49`) every 100 ms, handing short and long presses and the
-  key's edges to `hw_button.c`. `pmic.c` never touches those registers: a
-  second reader would steal presses.
+  key's edges to `hw_button.c`. `pmic.c` never touches those four bits of
+  either register: a second reader would steal presses.
 - **Powering off.** Holding PWR powers the board off, and that is the PMIC's
   own doing: no firmware takes part, and none can stop it. `pmic.c` only sets
   how long it takes, in register `0x27`: the hold is 4 s (`OFFLEVEL`; the chip
@@ -177,6 +177,20 @@ Two more things live on this chip:
   after the cable is pulled, so the USB icon follows the AXP2101's
   VBUS-good bit (`0x00` bit 5) instead, and `hid_kbd.c` believes "a host has
   enumerated us" only while that bit is set.
+- **The interrupt line.** The chip's IRQ pin is open-drain and ends at the IO
+  expander (P5), pulled up through 10 kΩ to the chip's RTC supply; nothing is
+  told when it goes low. It is low while a flag (`0x48`–`0x4A`, cleared by
+  writing 1) of an enabled source (`0x40`–`0x42`) is set, and the chip
+  switches the board on with 20 of its 24 sources enabled. Only the PWR key's
+  four are ever read, so any other flag stayed set, and one was enough: a
+  cable plugged in once held the line low until the chip lost all power,
+  0.18–0.33 mA through the resistor (0.8–1.5 mW at the cable; from the
+  schematic, not measured). So at every start `pmic_init()` switches the
+  unread sources off and then clears their flags. `core/pmicirq.c` has which
+  bits: the key's four and the power-on mark (`0x40` bit 0, `pmic.h`) stay
+  exactly as found. On a bring-up console `ui pmic` prints the six registers
+  and `power reg 20 00` the expander's inputs, where bit 5 set is the line
+  let go.
 
 ## Audio
 
