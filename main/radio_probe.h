@@ -36,7 +36,7 @@
  * awake and the console alive: for what the quiet's Wi-Fi does to a request
  * from the network or to an upload, which a `sleep window` cannot show.
  * `radio listen N`: another listen interval than the build's
- * (CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS), 0 to 10, until the next restart. It
+ * (CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS), 0 to 16, until the next restart. It
  * is told to the access point when the device joins, so the device leaves
  * the network and joins again: a few seconds without Wi-Fi. Said only while
  * Battery saver is on (`sleep saver 1`), as in a shipping build.

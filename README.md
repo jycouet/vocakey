@@ -234,7 +234,7 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   cable (on the battery or a charger). Wi-Fi and Bluetooth stay connected,
   and BOOT, a touch or PWR wake the device as before (PWR within a fifth of a
   second). Wi-Fi then listens to the network less often, so the settings page
-  can take a second longer to open while the screen is off, and a computer
+  can take a second or so longer to open while the screen is off, and a computer
   that has not talked to the device for a while may not find it at all:
   wake the device (touch the screen), which announces itself to the
   network, and load the page again. If something

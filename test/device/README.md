@@ -171,8 +171,8 @@ once after:
 - **Each radio's wake-ups:** how often Wi-Fi and Bluetooth each switched the radio's front end on, per second, and the
   share of the time each held it. Under both, two rows of bands: how long after the wake-up before it each one came,
   and how long the radio then stayed on.
-  - Wi-Fi, a beacon every 102 ms: every beacon is the `<150 ms` band, one in three the `<400 ms` band, one in ten
-    the `<1100 ms` band.
+  - Wi-Fi, a beacon every 102 ms: every beacon is the `<150 ms` band, one in three the `<400 ms` band, one in
+    twelve (1.23 s) the `longer` band, one in ten the `<1100 ms` band.
   - Bluetooth at 15 ms with latency 22: a wake-up at every 23rd event is the `<400 ms` band (345 ms). One in the
     `<20 ms` band came one connection interval after the last. A radio left on across two events shows in the "on
     for" row instead (`<25 ms` or longer, where one event is `<6 ms` or `<12 ms`).
@@ -215,11 +215,11 @@ as the access point was told: an A/B in one boot, with no reflash between the le
 log is lost: this is for what the quiet's Wi-Fi does to a request from the network (the settings page, a computer's
 "who has this address?") and to an upload (`stt bench` straight after it). Not for power: the chip does not sleep.
 
-`radio listen N` (0 to 10) is another listen interval than the build's `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`, until the
-next restart: 3 against 10 in one boot. It is said only while Battery saver is on (`sleep saver 1` first), as in a
+`radio listen N` (0 to 16) is another listen interval than the build's `CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS`, until the
+next restart: 3 against 12 in one boot. It is said only while Battery saver is on (`sleep saver 1` first), as in a
 shipping build; with it off the access point is told 3 whatever N is. The access point is told the number at an
 association, so the device leaves the network and the state machine rejoins it, a few seconds later: wait for
-`got ip`, and check the number in `radio`'s line and in the driver's (`wifi:dp: 1, bi: 102400, li: 10, scale listen
+`got ip`, and check the number in `radio`'s line and in the driver's (`wifi:dp: 1, bi: 102400, li: 12, scale listen
 interval from ... us to ... us`, whose `li` is what it sleeps by, after rounding to the DTIM period `dp`).
 
 `radio drop` makes the device leave the network and counts that as a link lost while it listened that far apart,

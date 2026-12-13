@@ -1,7 +1,7 @@
 #include "core/listen.h"
 #include "test_util.h"
 
-enum { LONG = 10, HOUR = 3600 };
+enum { LONG = 12, HOUR = 3600 };
 /* ESP-IDF's reasons, as listen_why() takes them */
 enum { TIMEOUT_4WAY = 15, GONE = 201, AUTH_FAIL = 202, ASSOC_FAIL = 203, HANDSHAKE = 204, INACTIVE = 4, TOOMANY = 5 };
 

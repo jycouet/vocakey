@@ -237,8 +237,8 @@ void radio_probe_command(const char *a)
     if (!strncmp(a, "listen", 6)) {
         char *end;
         const long n = strtol(a + 6, &end, 10);
-        if (end == a + 6 || n < 0 || n > 10) {
-            printf("radio: listen 0..10\n");
+        if (end == a + 6 || n < 0 || n > 16) {
+            printf("radio: listen 0..16\n");
             return;
         }
         const esp_err_t err = net_wifi_listen_set((unsigned)n);

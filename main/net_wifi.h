@@ -106,7 +106,7 @@ void net_wifi_listen_saver(bool on);
  *   - `radio quiet 0|1`: Wi-Fi's power saving as in the quiet, whatever the
  *     gate says: with the chip awake and the console alive, which a real
  *     quiet (`sleep window`) never is. `quiet` in the probe is then true.
- *   - `radio listen N`: another listen interval (0 to 10, as
+ *   - `radio listen N`: another listen interval (0 to 16, as
  *     CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS). The station leaves and the state
  *     machine rejoins it, which tells the access point; nothing is held
  *     against the new number. The error, if the station could not leave.
