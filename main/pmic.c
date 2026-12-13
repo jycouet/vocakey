@@ -1,6 +1,7 @@
 #include "pmic.h"
 
 #include "board.h"
+#include "core/pmicirq.h"
 #include "driver/i2c_master.h"
 #include "esp_check.h"
 #include "esp_log.h"
@@ -27,9 +28,11 @@ static const char *TAG = "pmic";
  * long it is pressed to power on: 0.128, 0.512, 1 or 2 s. */
 #define REG_PWRKEY_TIMES 0x27
 /* IRQ enable 0. Bit 0 is the mark pmic_power_sources() goes by (pmic.h): set
- * by the chip whenever it switches the board on, cleared here. */
+ * by the chip whenever it switches the board on, cleared here. The register's
+ * other bits, and the five registers after it, are irq_line_release()'s. */
 #define REG_IRQ_EN0 0x40
 #define IRQ_EN0_MARK 0x01
+_Static_assert(IRQ_EN0_MARK == PMICIRQ_MARK, "core/pmicirq.c leaves the mark's bit as it finds it");
 #define PWRKEY_IRQLEVEL_SHIFT 4
 #define PWRKEY_OFFLEVEL_SHIFT 2
 #define PWRKEY_LEVEL_MASK 0x03
@@ -157,11 +160,71 @@ static void dump_rails(const char *when)
     }
 }
 
+/* The six interrupt registers on one line (core/pmicirq.h has the bits).
+ * Reading 0x49 takes no press from Halo: a flag goes only when 1 is written
+ * to it. */
+static void dump_irq(void)
+{
+    uint8_t v[PMICIRQ_STEPS] = {0};
+    for (unsigned n = 0; n < PMICIRQ_STEPS; n++) {
+        if (reg_read(pmicirq_reg(n), &v[n]) != ESP_OK) {
+            ESP_LOGW(TAG, "  0x%02X = <read failed>", pmicirq_reg(n));
+            return;
+        }
+    }
+    ESP_LOGI(TAG, "  interrupts: enables 0x40-0x42 = %02X %02X %02X, flags 0x48-0x4A = %02X %02X %02X", v[0],
+             v[1], v[2], v[3], v[4], v[5]);
+}
+
 void pmic_log_registers(const char *when)
 {
     if (s_dev != NULL) {
         dump_rails(when);
+        dump_irq();
     }
+}
+
+/* The chip's interrupt line let go of: the sources nobody reads switched
+ * off, then their flags cleared, one register a step (core/pmicirq.h has
+ * which, in what order, and why). The PWR key's four sources and flags are
+ * Halo's and the power-on mark is pmic_init()'s own: no step changes those.
+ *
+ * Each register is read, and written only with bits it was read with; each
+ * transfer is tried twice. A register that does not read is not written,
+ * and a step that fails leaves its register as every start before this one
+ * left all six, and does not stop the steps behind it. Nothing here is gone
+ * by afterwards: a line still held low costs its current and nothing else.
+ *
+ * test/host/test_pmicirq.c runs this loop on a stand-in for the chip.
+ * Change the one with the other. */
+static void irq_line_release(void)
+{
+    /* For the log: each register as found, the enables as they are left, and
+     * what was written to the flags (which clears those). */
+    uint8_t found[PMICIRQ_STEPS] = {0}, left[PMICIRQ_STEPS] = {0};
+    for (unsigned n = 0; n < PMICIRQ_STEPS; n++) {
+        const uint8_t reg = pmicirq_reg(n);
+        if (reg_read_twice(reg, &found[n]) != ESP_OK) {
+            ESP_LOGW(TAG, "interrupts: 0x%02X did not read; left as it is", reg);
+            continue;
+        }
+        const bool flags = n >= PMICIRQ_STEPS / 2;
+        left[n]          = flags ? 0 : found[n];
+        uint8_t val;
+        if (!pmicirq_write(n, found[n], &val)) {
+            continue;
+        }
+        if (reg_write_twice(reg, val) != ESP_OK) {
+            ESP_LOGW(TAG, "interrupts: 0x%02X = 0x%02X, and 0x%02X was not written", reg, found[n], val);
+            continue;
+        }
+        left[n] = val;
+    }
+    ESP_LOGI(TAG,
+             "interrupts: enables 0x40-0x42 were %02X %02X %02X, are %02X %02X %02X; "
+             "flags 0x48-0x4A were %02X %02X %02X, cleared %02X %02X %02X",
+             found[0], found[1], found[2], left[0], left[1], left[2], found[3], found[4], found[5], left[3],
+             left[4], left[5]);
 }
 
 bool pmic_power_sources(uint8_t *on, uint8_t *off, bool *switched_on)
@@ -278,9 +341,10 @@ esp_err_t pmic_init(pmic_status_t *out)
 
     dump_rails("before");
 
-    /* Two of the three writes made here to what the chip does (the others
-     * are to what it only keeps: the power-on mark above, and pmic_note()'s
-     * spare byte). ALDO1 = 3.3 V, then enable it. Voltage
+    /* Two of the writes made here to what the chip does: the PWR key's times
+     * and the interrupt line follow. (The others are to what it only keeps:
+     * the power-on mark above, and pmic_note()'s spare byte.) ALDO1 = 3.3 V,
+     * then enable it. Voltage
      * first, so the rail never comes up at the wrong level. Halo has just
      * switched ALDO1 off (see pmic.h), so "before" shows it off and the enable
      * is a real write on every boot, not a formality. */
@@ -288,7 +352,7 @@ esp_err_t pmic_init(pmic_status_t *out)
     ESP_RETURN_ON_ERROR(reg_update(REG_ALDO1_VOL, ALDO_VOL_MASK, code), TAG, "set ALDO1 voltage");
     ESP_RETURN_ON_ERROR(reg_update(REG_LDO_ONOFF0, 0x00, ALDO1_EN_BIT), TAG, "enable ALDO1");
 
-    /* The third and last: how long the PWR key takes. Holding it powers
+    /* The third: how long the PWR key takes. Holding it powers
      * the board off, in the chip itself: after 4 s now, not the chip's own 6.
      * And a press stops being a tap (Undo) after 1 s instead of 1.5, which is
      * when the screen starts its countdown to that power-off (ui_off.h): three
@@ -308,6 +372,11 @@ esp_err_t pmic_init(pmic_status_t *out)
         ESP_LOGW(TAG, "PWR key times not set; the chip keeps its own");
     }
     pwr_times_read();
+
+    /* The last: the interrupt sources nobody reads, off, and their flags
+     * cleared, so that the chip lets its interrupt line go. After the mark
+     * has been read and cleared above, and never touching it. */
+    irq_line_release();
 
     dump_rails("after");
 
