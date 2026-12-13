@@ -481,10 +481,13 @@ drawn it, is rendered the same way, from `/placeholder/` by
 `web/scripts/placeholder.mjs`: render it again whenever the device's model, its
 materials, its first pose or the screen's Ready picture changes.
 
-The site's docs pages (`/docs/`) are `docs/getting-started.md`, `hardware.md`,
-`security.md` and `custom-endpoints.md`, rendered at build time: the Markdown in
-`docs/` stays the one source. A link that does not resolve fails the build, and
-`npm run check:links` checks every link in the built site.
+The site's docs pages (`/docs/`) are `docs/getting-started.md`, `boards.md`
+(the Hardware page), `what-is-saved.md` (the Security page) and
+`custom-endpoints.md`, rendered at build time: the Markdown in `docs/` stays the
+one source. They are written for people who use the device. `docs/hardware.md`
+and `docs/security.md` are the developer's references, on GitHub only. A link
+that does not resolve fails the build, and `npm run check:links` checks every
+link in the built site.
 
 The 3D device's screen plays real captures of the firmware:
 `tools/video/scenes/site-*.scene`, `dictation.scene` and `undo.scene`, captured
@@ -591,10 +594,15 @@ web/               the website and browser installer (SvelteKit), published to
 
 - [docs/getting-started.md](docs/getting-started.md) — from a new board to
   your first dictation: install, set up, connect, talk, update
-- [docs/hardware.md](docs/hardware.md) — the board, the pin map, which code
-  drives which chip, the boot order, internal RAM, and reflashing
-- [docs/security.md](docs/security.md) — where the key lives, who can read it,
-  and the threat model stated plainly
+- [docs/boards.md](docs/boards.md) — the board VocaKey runs on, in a few
+  lines (the site's Hardware page)
+- [docs/what-is-saved.md](docs/what-is-saved.md) — what the device saves, and
+  what to do if you lose it or give it away (the site's Security page)
+- [docs/hardware.md](docs/hardware.md) — for developers: the board, the pin
+  map, which code drives which chip, the boot order, internal RAM, and
+  reflashing
+- [docs/security.md](docs/security.md) — for developers: where the key lives,
+  who can read it, and the threat model stated plainly
 - [docs/custom-endpoints.md](docs/custom-endpoints.md) — the request the device
   sends, and when HTTP is acceptable
 - [docs/streaming-transcription.md](docs/streaming-transcription.md) — a design

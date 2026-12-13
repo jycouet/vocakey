@@ -302,7 +302,7 @@ const text: SiteCopy = {
 	},
 	docs: {
 		title: 'Docs',
-		intro: 'How to set it up and use it, and how it works inside.',
+		intro: 'How to set it up and use it.',
 		titleSuffix: 'VocaKey docs',
 		onThisPage: 'On this page',
 		previous: 'Previous',
@@ -314,11 +314,11 @@ const text: SiteCopy = {
 			},
 			hardware: {
 				label: 'Hardware',
-				description: 'The board, its pin map, which code drives which chip, the boot order, and reflashing.'
+				description: 'The board VocaKey runs on today, and the boards to come.'
 			},
 			security: {
 				label: 'Security',
-				description: 'Where your API key is kept, who can read it, and the threat model, stated plainly.'
+				description: 'What VocaKey saves on the device, and what to do if you lose it or give it away.'
 			},
 			'custom-endpoints': {
 				label: 'Custom endpoints',

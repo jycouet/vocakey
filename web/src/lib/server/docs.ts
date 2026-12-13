@@ -2,7 +2,7 @@
 // GitHub as they are, and this turns them into the pages under /docs/. Server-only, so neither the Markdown nor
 // marked ever reaches the browser: a page gets the finished HTML.
 //
-// Headings get GitHub's ids (headings.js), so an anchor written for GitHub (security.md#bluetooth) works on the site
+// Headings get GitHub's ids (headings.js), so an anchor written for GitHub (getting-started.md#6-update) works on the site
 // too. Links are rewritten for where the page is served:
 // - to a doc listed in #lib/docs.ts: its page here, anchor and all;
 // - to anything else in the repository (source, README, a folder, a doc not published here): GitHub;
