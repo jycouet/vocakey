@@ -19,9 +19,6 @@
 #include "net_wifi.h"
 #include "os/os_mbuf.h"
 
-#define STR_(x) #x
-#define STR(x) STR_(x)
-
 /* The linker hands these calls here first (-Wl,--wrap, main/CMakeLists.txt),
  * and __real_ is the function itself. */
 void __real_esp_phy_enable(esp_phy_modem_t modem);
@@ -216,18 +213,43 @@ void radio_probe_command(const char *a)
     while (*a == ' ') {
         a++;
     }
-    if (!strncmp(a, "ps", 2)) {
-        const char *v = a + 2;
+    const bool quiet = !strncmp(a, "quiet", 5);
+    if (quiet || !strncmp(a, "ps", 2)) {
+        const char *v = a + (quiet ? 5 : 2);
         while (*v == ' ') {
             v++;
         }
         if (*v != '0' && *v != '1') {
-            printf("radio: ps 0|1\n");
+            printf("radio: %s 0|1\n", quiet ? "quiet" : "ps");
+            return;
+        }
+        if (quiet) {
+            net_wifi_ps_as_quiet(*v == '1');
+            printf("radio: Wi-Fi's power saving %s, until the next restart\n",
+                   *v == '1' ? "as in the quiet from now on, with the chip awake" : "follows the quiet again");
             return;
         }
         net_wifi_ps_listen(*v == '1');
         printf("radio: while quiet Wi-Fi listens to %s, until the next restart\n",
-               *v == '1' ? "one beacon in " STR(CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS) : "every beacon, as when not quiet");
+               *v == '1' ? "one beacon in as many as the access point was told" : "every beacon, as when not quiet");
+        return;
+    }
+    if (!strncmp(a, "listen", 6)) {
+        char *end;
+        const long n = strtol(a + 6, &end, 10);
+        if (end == a + 6 || n < 0 || n > 10) {
+            printf("radio: listen 0..10\n");
+            return;
+        }
+        net_wifi_listen_set((unsigned)n);
+        printf("radio: a listen interval of %ld beacons, until the next restart: leaving the network to rejoin with"
+               " it\n",
+               n);
+        return;
+    }
+    if (!strncmp(a, "drop", 4)) {
+        printf("radio: %s\n",
+               net_wifi_listen_drop() ? "leaving the network, counted as a link lost while quiet" : "no link to drop");
         return;
     }
 
@@ -288,10 +310,13 @@ void radio_probe_command(const char *a)
     static const char *const ps_name[] = {"none, awake (NONE)", "every DTIM beacon (MIN_MODEM)",
                                           "the listen interval (MAX_MODEM)"};
     printf("radio: Wi-Fi power saving now: %s, coexistence power management %s; asked for: upload %d, quiet %d,"
-           " somebody at the settings page %d; the access point was told %u beacons (0: ESP-IDF's 3), the quiet"
-           " listens to one in %u (0: every one)\n",
+           " somebody at the settings page %d; the access point was told %u beacons, the quiet listens to one in"
+           " %u (0: every one)\n",
            w.ps >= 0 && w.ps < 3 ? ps_name[w.ps] : "not read", w.coex ? "on" : "off", w.upload, w.quiet, w.page,
-           w.listen_assoc, w.listen_quiet);
+           w.listen_assoc, w.every || w.listen_want < 2 ? 0 : w.listen_assoc);
+    printf("radio: listen interval wanted: %u beacons; on this network %s (associations refused %u, links lost"
+           " while quiet %u)\n",
+           w.listen_want, w.gave_up ? "GIVEN UP, 3 from the next association" : "not given up", w.refusals, w.drops);
 
     tcp_count_t t = {0};
     if (esp_netif_tcpip_exec(tcp_count, &t) == ESP_OK) {

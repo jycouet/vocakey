@@ -55,10 +55,11 @@ void net_wifi_stay(void);
  *     upload's task; applied before this returns.
  *   - the quiet (sleep_gate.c): the station listens to one beacon in
  *     CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS instead of every one, which is what
- *     it does the rest of the time. From any task, Halo's frame task
- *     included: it only notes what was asked. net_wifi_ps_sync() applies it,
- *     from a task that may wait for the Wi-Fi task (the UI worker, at every
- *     pass of its loop; ui_quiet() wakes it).
+ *     it does the rest of the time (one in 3 on a network that showed it
+ *     cannot take a longer number: core/listen.h). From any task, Halo's
+ *     frame task included: it only notes what was asked. net_wifi_ps_sync()
+ *     applies it, from a task that may wait for the Wi-Fi task (the UI
+ *     worker, at every pass of its loop; ui_quiet() wakes it).
  *   - the settings page (provisioning.c): a request has just come in. For
  *     NET_WIFI_PAGE_S from the last one the station listens to every beacon,
  *     quiet or not: the access point held that first packet for up to the
@@ -82,16 +83,33 @@ void net_wifi_ps_sync(void);
 #if !CONFIG_VOCAKEY_ENABLE_HID
 /* A bring-up build's `radio` (radio_probe.h): the power saving as the driver
  * has it (wifi_ps_type_t, -1 if it did not say) and as this file last set
- * it, the listen interval the access point was told at the association, and
- * the one the quiet uses (0: the quiet changes nothing). And `radio ps 0|1`:
- * the quiet's part switched off or on again, until the next restart. */
+ * it; the listen interval the access point was told at the association,
+ * which is the one the quiet listens at, and the one wanted; whether `radio
+ * ps 0` has the quiet at every beacon; and what core/listen.h holds against
+ * the wanted one on this network. Then, each until the next restart:
+ *   - `radio ps 0|1`: the quiet's part switched off or on again. Nothing
+ *     rejoins.
+ *   - `radio quiet 0|1`: Wi-Fi's power saving as in the quiet, whatever the
+ *     gate says: with the chip awake and the console alive, which a real
+ *     quiet (`sleep window`) never is. `quiet` in the probe is then true.
+ *   - `radio listen N`: another listen interval (0 to 10, as
+ *     CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS). The station leaves and the state
+ *     machine rejoins it, which tells the access point; nothing is held
+ *     against the new number.
+ *   - `radio drop`: the station leaves, and core/listen.h counts it as a
+ *     link lost while listening that far apart, whatever the driver was
+ *     doing: the way to see the fallback without an access point that
+ *     misbehaves. False if there was no link. */
 typedef struct {
     int ps;
-    bool upload, quiet, page, coex;
-    unsigned listen_assoc, listen_quiet;
+    bool upload, quiet, page, coex, every, gave_up;
+    unsigned listen_assoc, listen_want, refusals, drops;
 } net_wifi_probe_t;
 void net_wifi_probe(net_wifi_probe_t *out);
 void net_wifi_ps_listen(bool on);
+void net_wifi_ps_as_quiet(bool on);
+void net_wifi_listen_set(unsigned beacons);
+bool net_wifi_listen_drop(void);
 #endif
 
 /* The network we are on and our address on it, for the Wi-Fi screen. False
