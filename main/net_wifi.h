@@ -59,7 +59,9 @@ void net_wifi_stay(void);
  *     cannot take a longer number: core/listen.h). From any task, Halo's
  *     frame task included: it only notes what was asked. net_wifi_ps_sync()
  *     applies it, from a task that may wait for the Wi-Fi task (the UI
- *     worker, at every pass of its loop; ui_quiet() wakes it).
+ *     worker, at every pass of its loop; ui_quiet() wakes it). When it
+ *     ends, the station announces its address (a gratuitous ARP): a
+ *     computer that asked for it in vain meanwhile has it at once.
  *   - the settings page (provisioning.c): a request has just come in. For
  *     NET_WIFI_PAGE_S from the last one the station listens to every beacon,
  *     quiet or not: the access point held that first packet for up to the
@@ -80,6 +82,18 @@ void net_wifi_ps_quiet(bool on);
 void net_wifi_ps_page(void);
 void net_wifi_ps_sync(void);
 
+/* The listen interval (core/listen.h): the number the access point is told
+ * when the station joins, which is the number the quiet sleeps by.
+ * CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS while Battery saver is on, and
+ * ESP-IDF's own 3 while it is off, since there is then no quiet to listen
+ * that far apart in: sleep_gate.c says which, from any task. Switched on
+ * with a link that said 3, the station leaves the network at the next
+ * quiet's start (net_wifi_ps_sync()) and the state machine joins it again,
+ * which says the long number: a few seconds without Wi-Fi, when the screen
+ * is dark and nothing uploads. Switched off, the link keeps its number,
+ * which nothing sleeps by then. */
+void net_wifi_listen_saver(bool on);
+
 #if !CONFIG_VOCAKEY_ENABLE_HID
 /* A bring-up build's `radio` (radio_probe.h): the power saving as the driver
  * has it (wifi_ps_type_t, -1 if it did not say) and as this file last set
@@ -95,21 +109,21 @@ void net_wifi_ps_sync(void);
  *   - `radio listen N`: another listen interval (0 to 10, as
  *     CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS). The station leaves and the state
  *     machine rejoins it, which tells the access point; nothing is held
- *     against the new number.
+ *     against the new number. The error, if the station could not leave.
  *   - `radio drop`: the station leaves, and core/listen.h counts it as a
  *     link lost while listening that far apart, whatever the driver was
  *     doing: the way to see the fallback without an access point that
- *     misbehaves. False if there was no link. */
+ *     misbehaves. ESP_ERR_INVALID_STATE if there was no link. */
 typedef struct {
     int ps;
-    bool upload, quiet, page, coex, every, gave_up;
-    unsigned listen_assoc, listen_want, refusals, drops;
+    bool upload, quiet, page, coex, every, gave_up, trying, saver;
+    unsigned listen_assoc, listen_want, fails, drops;
 } net_wifi_probe_t;
 void net_wifi_probe(net_wifi_probe_t *out);
 void net_wifi_ps_listen(bool on);
 void net_wifi_ps_as_quiet(bool on);
-void net_wifi_listen_set(unsigned beacons);
-bool net_wifi_listen_drop(void);
+esp_err_t net_wifi_listen_set(unsigned beacons);
+esp_err_t net_wifi_listen_drop(void);
 #endif
 
 /* The network we are on and our address on it, for the Wi-Fi screen. False

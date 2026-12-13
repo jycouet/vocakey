@@ -241,15 +241,17 @@ void radio_probe_command(const char *a)
             printf("radio: listen 0..10\n");
             return;
         }
-        net_wifi_listen_set((unsigned)n);
-        printf("radio: a listen interval of %ld beacons, until the next restart: leaving the network to rejoin with"
-               " it\n",
-               n);
+        const esp_err_t err = net_wifi_listen_set((unsigned)n);
+        printf("radio: a listen interval of %ld beacons, until the next restart, said while Battery saver is on (`sleep"
+               " saver 1`): %s\n",
+               n, err == ESP_OK ? "leaving the network to rejoin with it" : esp_err_to_name(err));
         return;
     }
     if (!strncmp(a, "drop", 4)) {
-        printf("radio: %s\n",
-               net_wifi_listen_drop() ? "leaving the network, counted as a link lost while quiet" : "no link to drop");
+        const esp_err_t err = net_wifi_listen_drop();
+        printf("radio: %s\n", err == ESP_OK                  ? "leaving the network, counted as a link lost while quiet"
+                              : err == ESP_ERR_INVALID_STATE ? "no link to drop"
+                                                             : esp_err_to_name(err));
         return;
     }
 
@@ -314,9 +316,11 @@ void radio_probe_command(const char *a)
            " %u (0: every one)\n",
            w.ps >= 0 && w.ps < 3 ? ps_name[w.ps] : "not read", w.coex ? "on" : "off", w.upload, w.quiet, w.page,
            w.listen_assoc, w.every || w.listen_want < 2 ? 0 : w.listen_assoc);
-    printf("radio: listen interval wanted: %u beacons; on this network %s (associations refused %u, links lost"
-           " while quiet %u)\n",
-           w.listen_want, w.gave_up ? "GIVEN UP, 3 from the next association" : "not given up", w.refusals, w.drops);
+    printf("radio: listen interval wanted: %u beacons, Battery saver %s; on this network %s (attempts failed in a row"
+           " %u, losses while quiet %u)\n",
+           w.listen_want, w.saver ? "on" : "off: 3 is said",
+           w.gave_up ? "GIVEN UP, 3 from here on" : w.trying ? "trying 3 at the next attempt" : "not given up", w.fails,
+           w.drops);
 
     tcp_count_t t = {0};
     if (esp_netif_tcpip_exec(tcp_count, &t) == ESP_OK) {

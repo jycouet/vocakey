@@ -91,24 +91,33 @@ menu "VocaKey"
 
             The number is 802.11's listen interval: the station tells it to
             the access point when it joins, and the access point holds
-            traffic for it that long. ESP-IDF rounds it to a multiple of the
-            access point's DTIM period (10 stays 10 at a period of 1, 2 or
-            5, and is 9 at 3). 3 is what ESP-IDF says by itself.
+            traffic for it that long. Only while Battery saver is on: with
+            it off there is no such state, and the station says 3, which is
+            what ESP-IDF says by itself.
+
+            ESP-IDF sleeps by the same number, rounded to a multiple of the
+            access point's DTIM period: 10 stays 10 at a period of 1, 2 or
+            5, and is 9 at 3. At 4 and 6 it is 12, two beacons more than
+            the access point was told, which the firmware can neither see
+            nor correct (docs/hardware.md).
 
             What it costs, only in that state: the settings page on the
             network answers its first packet up to this many beacons late
-            (10: 1 s at most, 0.5 s on average; a request to the page then
-            has every beacon listened to for half a minute). And a computer
-            that has no address entry for the device (it never talked to
-            it, or was asleep for a while) finds it less easily, because the
-            broadcast question "who has this address?" is heard at one
-            beacon in this many: at 3 within a second or two, at 10 often
-            not until the device is woken (docs/hardware.md).
+            (10: 1 s at most, 0.5 s on average, 1.2 s where the driver
+            sleeps 12; a request to the page then has every beacon listened
+            to for half a minute). And a computer that has no address entry
+            for the device (it never talked to it, or was asleep for a
+            while) finds it less easily, because the broadcast question
+            "who has this address?" is heard at one beacon in this many: at
+            3 within a second or two, at 10 often not until the device is
+            woken, which announces its address (docs/hardware.md).
 
             An access point may refuse a number it finds too large, or
-            handle a long one badly. After two associations refused, or
-            three links lost while listening that far apart within three
-            hours, the device says 3 on that network until the next restart
+            handle a long one badly. After three attempts in a row that do
+            not get an address, the device tries 3, and keeps it if that
+            gets in; after three losses of the link while listening that
+            far apart, each within six hours of the last, it keeps 3 too:
+            on that network, until the next restart
             (components/core/include/core/listen.h). 0 or 1: every beacon.
 
     config VOCAKEY_AUDIO_LEVEL
