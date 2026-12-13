@@ -38,11 +38,11 @@
  * `radio listen N`: another listen interval than the build's
  * (CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS), 0 to 10, until the next restart. It
  * is told to the access point when the device joins, so the device leaves
- * the network and joins again: a few seconds without Wi-Fi.
+ * the network and joins again: a few seconds without Wi-Fi. Said only while
+ * Battery saver is on (`sleep saver 1`), as in a shipping build.
  * `radio drop`: the device leaves the network, counted as a link lost while
- * it listened that far apart; the third within three hours, each 30 s or
- * more after the last, gives the long interval up (core/listen.h), and
- * `radio listen N` takes it up again. */
+ * it listened that far apart; the third gives the long interval up
+ * (core/listen.h), and `radio listen N` takes it up again. */
 #pragma once
 
 #include "sdkconfig.h"
