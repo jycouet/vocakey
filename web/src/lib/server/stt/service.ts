@@ -12,7 +12,8 @@
 // 3. The queue is full, `queueMax` recordings waiting and every slot at work: 503, at once, with the upload left
 //    unparsed.
 // 4. The form: multipart with `file`, a PCM WAV (wav.ts), and optionally `language` and `response_format`. `model`,
-//    `prompt`, `temperature` and anything else are accepted and ignored. Not a WAV, a bad field, or more parts than
+//    `prompt`, `temperature` and anything else are accepted and ignored (the firmware's `model` is `vocakey`: this
+//    server's own model, whatever it is). Not a WAV, a bad field, or more parts than
 //    any client sends: 400. Over `maxAudioSeconds` of audio, or an upload over `maxBodyBytes`, counted as it comes:
 //    413. Of the recording only the header is read here; the engine converts it, on its own threads.
 // 5. Is there still a place? The queue may have filled while the upload came: 503 then. If not, the job is counted
@@ -78,9 +79,6 @@ const FORMATS = ['json', 'text', 'verbose_json'] as const;
 const MAX_FORM_PARTS = 32;
 type Format = (typeof FORMATS)[number];
 
-/** How often the log gets its line of counts, when there is anything to count. */
-const SUMMARY_MS = 5 * 60 * 1000;
-
 type Outcome = { text: string } | ApiError;
 
 interface Job {
@@ -104,19 +102,6 @@ interface Job {
 /** The request's client went away: there is nobody to answer. */
 const GONE = Symbol('gone');
 
-const emptyCounts = () => ({
-	noKey: 0,
-	done: 0,
-	failed: 0,
-	busy: 0,
-	limited: 0,
-	refused: 0,
-	gone: 0,
-	audioSeconds: 0,
-	waitSeconds: 0,
-	workSeconds: 0
-});
-
 export interface SttServiceOptions {
 	/** Where the lines for the log go. */
 	log?: (message: string) => void;
@@ -132,8 +117,6 @@ export class SttService {
 	readonly #held = new Map<string, number>();
 	#queue: JobQueue | undefined;
 	#engine: Engine | undefined;
-	#counts = emptyCounts();
-	#summary: ReturnType<typeof setInterval> | undefined;
 	/** stop() was called: what still runs is answered 503, not 500. */
 	#stopping = false;
 	/** start() and stop() under way: each is one thing, however often it is asked for. */
@@ -168,8 +151,6 @@ export class SttService {
 		// would hold the process up for good
 		if (this.#stopping) return queue.stop();
 		this.#queue = queue;
-		this.#summary = setInterval(() => this.summarise(), SUMMARY_MS);
-		this.#summary.unref?.();
 	}
 
 	/** The engine is loaded: from now on requests are taken. */
@@ -190,7 +171,6 @@ export class SttService {
 
 	async #stop(): Promise<void> {
 		this.#stopping = true;
-		clearInterval(this.#summary);
 		for (const job of [...this.#jobs.values()]) {
 			if (job.state !== 'waiting') continue;
 			this.#end(job);
@@ -237,19 +217,10 @@ export class SttService {
 	async #respond(request: Request, address: string): Promise<Response> {
 		const arrived = performance.now();
 		// First, and from the header alone. The header is never logged
-		if (!this.#keys.accepts(request.headers.get('authorization'))) {
-			this.#counts.noKey++;
-			return noKey().response();
-		}
-		if (!this.#engine || !this.#queue) {
-			this.#counts.busy++;
-			return notReady().response();
-		}
+		if (!this.#keys.accepts(request.headers.get('authorization'))) return noKey().response();
+		if (!this.#engine || !this.#queue) return notReady().response();
 		const held = this.#held.get(address) ?? 0;
-		if (held >= this.config.perAddress) {
-			this.#counts.limited++;
-			return tooMany().response();
-		}
+		if (held >= this.config.perAddress) return tooMany().response();
 		this.#held.set(address, held + 1);
 		let released = false;
 		const release = (): void => {
@@ -265,22 +236,12 @@ export class SttService {
 			return await this.#transcribe(request, arrived, mine);
 		} catch (error) {
 			if (error === GONE) {
-				this.#counts.gone++;
 				// Nobody reads this
 				return new Response(null, { status: 499 });
 			}
-			if (error instanceof ApiError) {
-				if (error.status === 503) this.#counts.busy++;
-				else if (error.status >= 500) this.#counts.failed++;
-				else this.#counts.refused++;
-				return error.response();
-			}
+			if (error instanceof ApiError) return error.response();
 			// Whatever went wrong under a service that is stopping (its queue is closed) is the stop, not a failure
-			if (this.#stopping) {
-				this.#counts.busy++;
-				return busy().response();
-			}
-			this.#counts.failed++;
+			if (this.#stopping) return busy().response();
 			this.#log(`stt: a request failed: ${firstLine(error)}`);
 			return failed().response();
 		} finally {
@@ -400,10 +361,14 @@ export class SttService {
 			// is then its own, and not the wait for a thread that is still busy
 			const options = { signal: job.signal, ...(job.language ? { language: job.language } : {}) };
 			const text = await engine.transcribe(audio, options);
-			this.#counts.done++;
-			this.#counts.audioSeconds += job.seconds;
-			this.#counts.waitSeconds += (job.started - job.arrived) / 1000;
-			this.#counts.workSeconds += (performance.now() - job.started) / 1000;
+			// One line for each transcription: when, how much audio, how long it waited and took. Never the address,
+			// the language, the text or anything of the request beyond those
+			const waited = (job.started - job.arrived) / 1000;
+			const took = (performance.now() - job.started) / 1000;
+			this.#log(
+				`stt: ${new Date().toISOString().slice(0, 19)}Z transcribed ${job.seconds.toFixed(1)} s of audio in ` +
+					`${took.toFixed(2)} s (waited ${waited.toFixed(1)} s)`
+			);
 			outcome = { text };
 		} catch (error) {
 			// Given up, because the client went away or the server is stopping: not a failure, and nothing to log
@@ -423,19 +388,6 @@ export class SttService {
 		job.audio = undefined;
 		this.#jobs.delete(job.id);
 		job.onEnd?.();
-	}
-
-	/** One line of counts and timings for the log, over every request since the last such line; none if there were none. */
-	summarise(): void {
-		const c = this.#counts;
-		if (c.noKey + c.done + c.failed + c.busy + c.limited + c.refused + c.gone === 0) return;
-		this.#counts = emptyCounts();
-		const each = (total: number): string => (c.done ? (total / c.done).toFixed(1) : '0');
-		this.#log(
-			`stt: ${c.done} transcribed (${Math.round(c.audioSeconds)} s of audio; each waited ${each(c.waitSeconds)} s ` +
-				`and took ${each(c.workSeconds)} s), ${c.busy} busy, ${c.limited} over their share, ${c.refused} refused, ` +
-				`${c.failed} failed, ${c.gone} left, ${c.noKey} without the key`
-		);
 	}
 }
 

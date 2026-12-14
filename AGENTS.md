@@ -452,7 +452,8 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   (8/16/24/32-bit integers, 32-bit floats, any channels, 8 to 48 kHz), averaged to one channel and resampled
   (`wav.ts`). Anything else is a 400 that says what is accepted. `language` goes to the engine when it is one of the
   engine's own (`types.ts`), else the engine detects it; `response_format` is `json` (the default), `text` or
-  `verbose_json`; `model`, `prompt` and `temperature` are ignored. The upload is read by the service itself and
+  `verbose_json`; `prompt` and `temperature` are ignored, and so is `model`: the firmware sends `vocakey` for a
+  VocaKey profile, which means whatever model this server runs, so the server can change it without a firmware update. The upload is read by the service itself and
   counted as it comes, so the 4 MiB limit holds for the whole body, with or without a `Content-Length`, and for
   whatever is in it; a form has 32 parts at most, counted before it is taken apart.
 - **Nothing heavy on the main thread**, which also serves the website. Of a recording the service reads the WAV's
@@ -499,8 +500,10 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   byte now and then would otherwise hold a connection for as long as it liked, and without the key at no cost.
 - **Nothing of a request is kept**, and that is the service's promise: the recording is in memory until its job ends,
   the transcript goes into the response and nowhere else, an address is remembered only while it has a request in
-  flight. The log gets one line of counts and timings every five minutes, and never an address, a recording, a
-  transcript or a header. Do not add a log line per request.
+  flight. The log gets one line for each transcription, by the owner's decision: when (UTC), how many seconds of
+  audio, how long it took and how long it waited (`stt: 2026-12-14T13:05:12Z transcribed 4.5 s of audio in 0.31 s
+  (waited 0.0 s)`), and a line when one fails. Never an address, a recording, a transcript, the language or a header,
+  and no line for a request that was refused.
 - **The engine** is behind `types.ts`'s `Engine` (below). `STT_ENGINE=onnx` (the default) downloads the model into
   `MODEL_DIR` if it is not there (`model.ts`) and loads it (`engine.ts`); `mock` answers a fixed text after a wait in
   proportion to the audio, and is the default under `bun run dev` and what the server's own tests run. The server

@@ -7,6 +7,8 @@ import { acceptedKeys, VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
 import { API, AUTH, deviceBody, deviceRequest, formRequest, KEY, makeWav, slowRequest, until } from './helpers.ts';
 
 const logs: string[] = [];
+/** The line each transcription leaves in the log, and nothing else of it. */
+const TRANSCRIBED = /^stt: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ transcribed \d+\.\d s of audio in \d+\.\d\d s \(waited \d+\.\d s\)$/;
 let service: SttService | undefined;
 afterEach(async () => {
 	await service?.stop();
@@ -114,6 +116,17 @@ describe('the answer', () => {
 		const response = await s.handle(formRequest(ONE_SECOND, fields), 'a');
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ text: 'Hello there.' });
+	});
+
+	test("the firmware's model, vocakey, is this server's own model, as is any other name", async () => {
+		// The firmware sends `vocakey` for a VocaKey profile: whatever this server runs. Any other name is taken the
+		// same way, so the server can change its model without a firmware update
+		const { s } = await start({}, { text: 'Hello there.' });
+		for (const model of ['vocakey', 'cohere-transcribe-2.0-nano', 'whisper-1', '']) {
+			const response = await s.handle(formRequest(ONE_SECOND, { model }), 'a');
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ text: 'Hello there.' });
+		}
 	});
 
 	test('text', async () => {
@@ -380,7 +393,9 @@ describe('errors', () => {
 		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
 		expect(calls).toBe(2);
 		expect(s.health()).toEqual({ ready: true, running: 0, waiting: 0 });
-		expect(logs).toEqual(['stt: a transcription failed: the engine fell over']);
+		expect(logs.length).toBe(2);
+		expect(logs[0]).toBe('stt: a transcription failed: the engine fell over');
+		expect(logs[1]).toMatch(TRANSCRIBED);
 	});
 });
 
@@ -462,10 +477,9 @@ describe('one address', () => {
 		expect(performance.now() - asked).toBeLessThan(300);
 		// Its address is free again, and what it left behind is not a failure
 		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
-		expect(logs).toEqual([]);
-		s.summarise();
-		expect(logs[0]).toContain('1 transcribed');
-		expect(logs[0]).toContain('0 failed, 1 left');
+		// Only the transcription that was done is in the log
+		expect(logs.length).toBe(1);
+		expect(logs[0]).toMatch(TRANSCRIBED);
 		expect(engine.peak).toBe(1);
 	});
 
@@ -524,12 +538,13 @@ describe('a client that goes away', () => {
 		expect(started[1] - gone).toBeGreaterThan(550);
 		expect(engine.peak).toBe(1);
 		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
-		// What the next job took is its own 50 ms, not the 600 ms before it: of the two that were transcribed, each
-		// took 0.1 s when rounded, where the wait counted in would make it 0.4
-		s.summarise();
-		expect(logs[0]).toContain('2 transcribed');
-		expect(Number(logs[0].match(/and took ([\d.]+) s/)?.[1])).toBeLessThanOrEqual(0.2);
-		expect(logs[0]).toContain('0 failed, 1 left');
+		// What the next job took is its own 50 ms, not the 600 ms before it: each of the two that were transcribed
+		// took about 0.05 s, where the wait counted in would make one of them 0.6
+		expect(logs.length).toBe(2);
+		for (const line of logs) {
+			expect(line).toMatch(TRANSCRIBED);
+			expect(Number(line.match(/ in ([\d.]+) s/)?.[1])).toBeLessThanOrEqual(0.2);
+		}
 	});
 
 	test('before it has sent its form', async () => {
@@ -720,14 +735,14 @@ describe("the queue's limit", () => {
 		engine.open();
 		for (const response of await Promise.all([...mine, other])) expect(response.status).toBe(200);
 		expect((await ask(s, 'c')).status).toBe(200);
-		s.summarise();
-		expect(logs[0]).toContain('4 transcribed');
-		expect(logs[0]).toContain('3 busy, 2 over their share');
+		// The four transcriptions, one line each; the refusals leave none
+		expect(logs.length).toBe(4);
+		for (const line of logs) expect(line).toMatch(TRANSCRIBED);
 	});
 });
 
 describe('the log', () => {
-	test('gets counts and timings, and nothing of any request', async () => {
+	test('gets a line for each transcription, and nothing else of any request', async () => {
 		const transcript = 'Meet me at the old bridge at nine.';
 		const address = '203.0.113.77';
 		const { s } = await start({ perAddress: 1 }, { text: transcript, minMs: 20 });
@@ -741,20 +756,15 @@ describe('the log', () => {
 		expect((await ask(new TextEncoder().encode('not audio'))).status).toBe(400);
 		const guess = 'sk-a-guess-at-the-key';
 		expect((await ask(ONE_SECOND, { authorization: `Bearer ${guess}` })).status).toBe(401);
-		expect(logs).toEqual([]);
 
-		s.summarise();
-		expect(logs.length).toBe(1);
-		expect(logs[0]).toBe(
-			'stt: 2 transcribed (4 s of audio; each waited 0.0 s and took 0.0 s), 0 busy, 1 over their share, 2 refused, ' +
-				'0 failed, 0 left, 1 without the key'
-		);
-		for (const secret of [transcript, address, KEY, guess, 'Bearer', 'bridge', 'audio.wav']) {
-			expect(logs[0]).not.toContain(secret);
+		// The two transcriptions, each in its line; the 429, the 400s and the 401 leave none
+		expect(logs.length).toBe(2);
+		for (const line of logs) expect(line).toMatch(TRANSCRIBED);
+		expect(logs[0]).toContain(' transcribed 1.0 s of audio in ');
+		expect(logs[1]).toContain(' transcribed 3.0 s of audio in ');
+		for (const secret of [transcript, address, KEY, guess, 'Bearer', 'bridge', 'audio.wav', 'en']) {
+			for (const line of logs) expect(line.replace(/^stt: \S+ /, '')).not.toContain(secret);
 		}
-		// Counted once
-		s.summarise();
-		expect(logs.length).toBe(1);
 	});
 });
 
@@ -837,10 +847,6 @@ describe('stopping, at an awkward moment', () => {
 		send();
 		expect(await errorOf(await response)).toMatchObject({ status: 503, code: 'server_busy' });
 		expect(logs).toEqual([]);
-		s.summarise();
-		expect(logs[0]).toContain('0 transcribed');
-		expect(logs[0]).toContain('1 busy');
-		expect(logs[0]).toContain('0 failed');
 	});
 
 	test('while the queue is still starting: none is left behind', async () => {
