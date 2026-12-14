@@ -19,8 +19,8 @@
  *               flag can come back at any time, and must not matter.
  *
  * (A chip whose flags were set and whose pin was pulled with every source
- * off could not be kept quiet by anything done once at a start. The board
- * test in the pull request is what tells.)
+ * off could not be kept quiet by anything done once at a start. The one
+ * board looked at is not that one: it is GATED_PIN, docs/hardware.md.)
  *
  * And 0x4A bit 5, which the datasheet reserves as read-only and whose enable
  * bit always reads 0: on the one board looked at it read 1 and cleared when 1

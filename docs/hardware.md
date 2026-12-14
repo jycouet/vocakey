@@ -188,8 +188,9 @@ Two more things live on this chip:
   enabled. Only the PWR key's four are ever read, so any other flag stayed
   set, and one was enough: after its first cable the board had the line low
   until the chip lost all power (read so on one board: flags `10 A0 30`, P5
-  low, and high once they were cleared), 0.18–0.33 mA through the resistor
-  (0.8–1.5 mW at the cable; from the schematic, not measured).
+  low, and high once they were cleared). Held low it cost about 2 mW at the
+  cable (measured, below); the resistor alone carries 0.18–0.33 mA, which
+  comes to 0.8–1.5 mW there (from the schematic).
 
   So at every start that finds the chip, `pmic_init()` switches the unread
   sources off and then clears their flags, and reads each register back
@@ -199,15 +200,29 @@ Two more things live on this chip:
   console `ui pmic` prints them, and `power reg 20 00` the expander's inputs,
   where bit 5 set is the line let go.
 
-  Not verified on a board: that a masked source no longer pulls the line
-  (the datasheet does not say what a set flag does once its source is off).
-  `0x4A` bit 5 is reserved and read-only in the datasheet and has no enable
-  bit that can be written; it read 1 on that board, and cleared when 1 was
-  written. On a chip where it stays set and holds the line by itself, none
-  of this lets the line go. And with the board switched off the line may be
-  low all the same: the pull-up's supply stays up, and the PWR key's sources
-  are still enabled when the hold that switches the board off ends, so the
-  flag of the key being let go may be left set until the next power-on.
+  Measured on that board (PR #36): a USB power meter on its cable, the
+  charger idle, the screen dark, Battery saver on, a bring-up build, 240 s
+  windows with the line held low and let go in turn, four of each. The
+  lowest 1 s average was 1.8–3.2 mW lower with the line let go, in every
+  pair: about 2 mW. The lowest sample was 1.6–2.8 mW lower. (The windows'
+  averages move by more than that with the Bluetooth link.)
+
+  What a source that is off does, the datasheet does not say. On that board
+  it still sets its flag, and the flag no longer pulls the line: a cable
+  pulled and put back left the flags at `00 80 08` and the line high.
+  Switching the cable's two sources on again (`0x41` = `CF`) pulled it low,
+  and off again let it go, with no flag written, which is how the line was
+  held low for the windows above. So a flag that comes back between two
+  starts does not matter.
+
+  Not verified: `0x4A` bit 5 is reserved and read-only in the datasheet and
+  has no enable bit that can be written; it read 1 on that board, and
+  cleared when 1 was written. On a chip where it stays set and holds the
+  line by itself, none of this lets the line go. And with the board
+  switched off the line may be low all the same: the pull-up's supply stays
+  up, and the PWR key's sources are still enabled when the hold that
+  switches the board off ends, so the flag of the key being let go may be
+  left set until the next power-on.
 
 ## Audio
 

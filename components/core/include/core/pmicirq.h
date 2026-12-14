@@ -11,7 +11,10 @@
  * an event occurs and its enable bit is 1, its flag is set and the pin is
  * pulled down, and the host writes 1 to the flag. It does not say what a flag
  * does once its source is switched off, nor whether a source that is off
- * still sets its flag. XPowersLib's XPowersParams.hpp has the same bits:
+ * still sets its flag. On the one board looked at, a source that is off
+ * still set its flag, and the flag pulled the pin only while its source was
+ * on: a flag that comes back after a start does not hold the line.
+ * XPowersLib's XPowersParams.hpp has the same bits:
  *
  *        0x40 / 0x48                0x41 / 0x49            0x42 / 0x4A
  *   7  charge under level 2       USB power, in          the watchdog (off)
@@ -41,7 +44,9 @@
  * flag, once set, held the line low from then on: one cable plugged in was
  * enough, since one of "in" and "out" is set ever after. A line held low
  * draws 0.2 to 0.3 mA through that resistor (by the voltage of the chip's RTC
- * supply, which it is pulled up to), for nothing.
+ * supply, which it is pulled up to), for nothing. At the cable, the one
+ * board measured drew about 2 mW less with the line let go
+ * (docs/hardware.md).
  *
  * So pmic.c runs pmicirq_release() at every start: six steps, one register
  * each, the enables first and then the flags, so that no source is still
