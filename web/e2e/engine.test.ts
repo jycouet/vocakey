@@ -83,44 +83,47 @@ describe.skipIf(!present)('the built server with the model', () => {
 	}, MINUTES);
 
 	test(
-		'a client that hangs up: its transcription is given up long before it would be done',
+		'a client that hangs up: the engine gives its clip up, long before the clip would be done',
 		async () => {
-			// How long the clip takes when nobody hangs up
-			const asked = performance.now();
-			const whole = await fetch(site.api, { method: 'POST', headers: AUTH, body: form(long, { language: 'en' }) });
-			expect(whole.status).toBe(200);
-			const full = performance.now() - asked;
-			const { text } = (await whole.json()) as { text: string };
-			const off = wordErrors(ref['en-long'].clean, text, true);
-			expect(off.errors / off.words).toBeLessThanOrEqual(0.1);
+			// One slot, so that the next clip can only start when the one given up has let go of it
+			const one = await serve({ STT_ENGINE: 'onnx', MODEL_DIR: modelDir as string, STT_SLOTS: '1', STT_COST_SEED: '0.2' }, MINUTES);
+			try {
+				await until(async () => (await health(one)).ready, 3 * MINUTES);
+				const short = new Uint8Array(fs.readFileSync(path.join(FIXTURES, 'en-samantha.wav')));
+				const post = (wav: Uint8Array<ArrayBuffer>, signal?: AbortSignal): Promise<Response> =>
+					fetch(one.api, { method: 'POST', headers: AUTH, body: form(wav, { language: 'en' }), signal });
+				// The first run of a model is slower than the rest
+				expect((await post(short)).status).toBe(200);
 
-			const leaving = new AbortController();
-			const left = fetch(site.api, { method: 'POST', headers: AUTH, body: form(long), signal: leaving.signal }).catch(
-				(error: Error) => error.name
-			);
-			await until(async () => (await health(site)).running === 1, MINUTES);
-			const hungUp = performance.now();
-			leaving.abort();
-			expect(await left).toBe('AbortError');
-			await until(async () => (await health(site)).running === 0, MINUTES);
-			// The server's count drops at once; the engine's slot is free at its next step. A short clip gets through
-			// in a fraction of what the long one had left
-			const next = await fetch(site.api, {
-				method: 'POST',
-				headers: AUTH,
-				body: form(new Uint8Array(fs.readFileSync(path.join(FIXTURES, 'en-samantha.wav'))))
-			});
-			expect(next.status).toBe(200);
-			const slot2 = await fetch(site.api, {
-				method: 'POST',
-				headers: AUTH,
-				body: form(new Uint8Array(fs.readFileSync(path.join(FIXTURES, 'en-daniel.wav'))))
-			});
-			expect(slot2.status).toBe(200);
-			expect(performance.now() - hungUp).toBeLessThan(full * 0.8);
-			expect(site.log()).not.toContain('failed');
+				// How long the long clip takes when nobody hangs up
+				let asked = performance.now();
+				const whole = await post(long);
+				expect(whole.status).toBe(200);
+				const full = performance.now() - asked;
+				const { text } = (await whole.json()) as { text: string };
+				const off = wordErrors(ref['en-long'].clean, text, true);
+				expect(off.errors / off.words).toBeLessThanOrEqual(0.1);
+
+				const leaving = new AbortController();
+				const left = post(long, leaving.signal).catch((error: Error) => error.name);
+				await until(async () => (await health(one)).running === 1, MINUTES);
+				asked = performance.now();
+				leaving.abort();
+				expect(await left).toBe('AbortError');
+				// The server forgets the job at once
+				await until(async () => (await health(one)).running === 0, MINUTES);
+				// and the slot is free at the model's next step: a short clip is through long before the long one,
+				// had it gone on, would have let it start
+				const next = await post(short);
+				expect(next.status).toBe(200);
+				expect(performance.now() - asked).toBeLessThan(full * 0.8);
+				expect(one.log()).not.toContain('failed');
+			} finally {
+				one.signal('SIGTERM');
+				expect(await one.exited).toBe(0);
+			}
 		},
-		5 * MINUTES
+		8 * MINUTES
 	);
 
 	test(

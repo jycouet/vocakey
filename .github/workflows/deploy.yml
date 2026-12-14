@@ -11,7 +11,14 @@ on:
   # deploys the branch it is run on.
   pull_request:
     branches: [main, website]
+  # A manual run can also run the speech engine with its real model (the
+  # engine job, below). So can a pull request, by the label real-model.
   workflow_dispatch:
+    inputs:
+      real_model:
+        description: Also run the speech engine with the real model (a 295 MB download, cached)
+        type: boolean
+        default: false
 
 # Jobs get only what they need. The site and frontend jobs install npm
 # packages, which run third-party code, so they must not hold a package token
@@ -226,7 +233,10 @@ jobs:
         run: bun run check
 
       # The transcription API's parts, with the mock engine: the WAV reader,
-      # the queue, the estimate and the refusals, the service's start.
+      # the queue, the estimate and the refusals, the service's start. And the
+      # speech engine's own, as far as they need no model: its features, its
+      # tokens, the model's download against a server of the test's own. The
+      # tests that run the model are skipped here (the engine job runs them).
       - name: Unit tests
         run: bun run test
 
@@ -260,6 +270,54 @@ jobs:
           path: web/build
           include-hidden-files: true
           if-no-files-found: error
+
+  # The speech engine with its real model, on this runner's x86-64, which is
+  # what the server is: the model's download and checksums, the engine's
+  # speed (scripts/stt-bench.ts prints it), its transcripts against Cohere's
+  # reference, and the built server with the model in it, over HTTP. Only
+  # when asked for: a manual run with real_model ticked, or a pull request
+  # with the label real-model. It takes a 295 MB download, kept in the cache
+  # until model.ts pins another model, and a few minutes. Nothing waits for
+  # it, and nothing of it is published.
+  engine:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.real_model) ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'real-model'))
+    runs-on: ubuntu-latest
+    # It runs third-party packages from npm: none of the workflow's package and deploy rights.
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: web/package.json
+
+      - run: bun install --frozen-lockfile
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: web/.model
+          key: stt-model-${{ hashFiles('web/src/lib/server/stt/model.ts') }}
+
+      # Downloads the model if the cache did not have it, checks every file
+      # against its pinned SHA-256, and times the engine.
+      - name: The model, and the engine's speed on this runner
+        run: bun scripts/stt-bench.ts --model-dir .model --text
+
+      - name: The engine against the reference
+        run: STT_MODEL_DIR=.model bun test tests/stt
+
+      # The bundled server finds its worker threads, transcribes what a device
+      # uploads, gives a clip up when its client hangs up, and stops cleanly.
+      - name: The built server with the model
+        run: |
+          bun run build
+          STT_MODEL_DIR=.model bun test e2e/engine.test.ts
 
   # One image holds both: ESP Web Tools fetches the parts the manifest names
   # relative to the manifest, so they must be served together. The image is

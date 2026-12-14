@@ -4,18 +4,41 @@
 # (scripts/check-server.ts). The deploy job runs it on CapRover at https://vocakey.dev/. The same image from a checkout:
 #   tools/release.sh && (cd web && bun install && bun run build)
 #   docker build -t vocakey-site web && docker run --rm -p 8080:80 -e STT_ENGINE=mock vocakey-site
+# and with the speech model, from a folder that has it or gets it (295 MB) in place of the mock engine:
+#   docker run --rm -p 8080:80 -v "$PWD/web/.model:/data/model" vocakey-site
 #
-# Debian (glibc), not Alpine: the speech engine is a native addon built for glibc. The tag is Bun's version, the one
-# web/package.json pins (packageManager); the build stops if the two differ.
+# Debian (glibc), not Alpine: ONNX Runtime, which runs the speech model, is built for glibc. The tag is Bun's
+# version, the one web/package.json pins (packageManager); the build stops if the two differ.
 FROM oven/bun:1.4.5-slim
 WORKDIR /app
 ENV NODE_ENV=production
 
 # What the built server loads when it runs: package.json's dependencies and nothing else. The site's own packages are
-# bundled into build/. Installed here, in the image, so that a native addon is the one for this platform.
+# bundled into build/.
+#
+# onnxruntime-node, which runs the speech model, comes with ONNX Runtime for every platform (297 MB). Only this
+# image's is kept: 46 MB for linux/x64. TARGETARCH is what the image is built for (amd64 in CI), so the one kept is
+# the one that runs. Bun's own copy of every package it installed (its cache, the 297 MB again) goes too, in this
+# same step, so that neither is in a layer.
+#
+# No package's scripts run (--ignore-scripts). None is needed: ONNX Runtime comes built. And onnxruntime-node's
+# postinstall must not run: it only fetches the GPU providers. Bun would not run it anyway, unless package.json
+# trusted the package (trustedDependencies): do not add it there.
+ARG TARGETARCH
 COPY package.json bun.lock ./
 RUN bun -e 'const pinned = require("./package.json").packageManager; if (pinned !== `bun@${Bun.version}`) { console.error(`package.json pins ${pinned}, this image is bun@${Bun.version}`); process.exit(1); }' \
-    && bun install --production --frozen-lockfile
+    && bun install --production --frozen-lockfile --ignore-scripts \
+    && rm -rf "$(bun pm cache)" \
+    && case "${TARGETARCH:-$(uname -m)}" in \
+         amd64|x86_64) keep=linux/x64 ;; \
+         arm64|aarch64) keep=linux/arm64 ;; \
+         *) echo "onnxruntime-node has no build for ${TARGETARCH:-$(uname -m)}" >&2; exit 1 ;; \
+       esac \
+    && cd node_modules/onnxruntime-node/bin/napi-v6 \
+    && test -f "$keep/onnxruntime_binding.node" \
+    && for dir in */*; do [ "$dir" = "$keep" ] || rm -rf "$dir"; done \
+    && rmdir --ignore-fail-on-non-empty * \
+    && echo "onnxruntime-node: kept $keep, $(du -sh . | cut -f1); node_modules $(du -sh /app/node_modules | cut -f1)"
 
 COPY build build
 # The two scripts the image runs: the one below, and the check CI runs in its container, which reads the API's key
