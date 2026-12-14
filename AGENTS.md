@@ -52,12 +52,17 @@ cd web && bun install                       # once, and after bun.lock changes
 cd web && bun run dev                       # the website, and the transcription API with the mock engine (no model);
                                             # its installer flashes what release.sh put in static/firmware/
 cd web && bun run check                     # svelte-check; CI runs it
-cd web && bun run test                      # the transcription API's unit tests (mock engine, ~10 s)
+cd web && bun run test                      # the transcription API's unit tests (mock engine) and the speech
+                                            # engine's that need no model (~10 s)
 cd web && bun run build                     # -> web/build/, a Bun server, for the domain root (BASE_PATH for a prefix)
 cd web && bun run preview                   # that server on :3000 with the mock engine (bun run start: with the model)
 cd web && bun run check:links               # every link in the built pages
 cd web && bun run check:server              # the built server answers as nginx did, and the API answers
 cd web && bun run e2e                       # builds, then the API over HTTP against the built server
+cd web && bun scripts/stt-bench.ts --model-dir .model --text    # the speech engine here: downloads the model (295 MB)
+                                            # into web/.model, times it, prints what it hears
+cd web && STT_MODEL_DIR=.model bun test tests/stt e2e/engine.test.ts   # the engine with the model, against the
+                                            # reference (~1 min), and the built server with it (after bun run build)
 build/assets-venv/bin/python tools/site_screens.py   # build/video/takes-site/<scene> -> the 3D device's screen frames
 ```
 
@@ -75,12 +80,17 @@ third, main's, for the size report's comparison, below), and both refuse to buil
   (`tools/web_firmware.py assemble`, held to `build/flash_args` and checked before any is copied). It merges them into
   one image and checks both (`tools/web_firmware.py check --merged`).
 
-The website builds alongside them, with Bun: `bun run check`, `test`, `build`, `check:links`, `check:server` and the
-API's tests against the built server (`bun test e2e`). The firmware is then put next to the site's `manifest.json`
-(`web/build/client/firmware/`), checked again (`tools/web_firmware.py check web/build/client`), and built with the
-site into an image (`web/Dockerfile`: Bun, the built server, its run-time packages). The image is started there with
-the mock engine and checked from inside its container (`check-server.ts --firmware`: every file, each firmware part
-whole and with its compressed copies, the API) before it goes anywhere. Only on `main`, or in a manual run, does the
+The website builds alongside them, with Bun: `bun run check`, `test` (the speech engine's tests that need no model
+among them), `build`, `check:links`, `check:server` and the API's tests against the built server (`bun test e2e`).
+The engine with its real model runs only when asked for (the `engine` job: a manual run with `real_model` ticked, or
+a pull request with the label `real-model`): the model's download and checksums, `stt-bench.ts`, the engine's tests
+against the reference and `e2e/engine.test.ts`, on the runner's x86-64, with the model kept in the cache.
+
+The firmware is then put next to the site's `manifest.json` (`web/build/client/firmware/`), checked again
+(`tools/web_firmware.py check web/build/client`), and built with the site into an image (`web/Dockerfile`: Bun, the
+built server, its run-time packages). The image is started there with the mock engine and checked from inside its
+container (`check-server.ts --firmware`: every file, each firmware part whole and with its compressed copies, the
+API) before it goes anywhere. Only on `main`, or in a manual run, does the
 image go to GHCR (`ghcr.io/khromov/vocakey-site`), and CapRover runs it as the app `vocakey` at https://vocakey.dev/
 (secrets `CAPROVER_SERVER`, `CAPROVER_APP_TOKEN`). The firmware check holds the partition table to `partitions.csv`,
 and NVS to where installed boards keep it (`INSTALLED_NVS`, 0x9000 + 0x6000): a table that moves it fails, since an
@@ -363,8 +373,12 @@ that, file by file, in CI and again inside the image:
 - Only what the built server loads when it runs is in `dependencies`; the image installs those and nothing else. What
   the pages use (three.js, the fonts, ESP Web Tools) is bundled at build time: `devDependencies`.
 
-The image (`web/Dockerfile`) is `oven/bun:<version>-slim`: Debian, because the speech engine is a native addon built
-for glibc. The server listens on port 80 in its container, where CapRover expects the app, and runs as root. It keeps
+The image (`web/Dockerfile`) is `oven/bun:<version>-slim`: Debian, because ONNX Runtime, which runs the speech model,
+is built for glibc. `onnxruntime-node` comes with ONNX Runtime for every platform (297 MB): the image keeps its own
+(46 MB for linux/x64, chosen by the build's `TARGETARCH`) and drops Bun's install cache, which holds it all again. It
+runs no package's scripts, and `onnxruntime-node`'s postinstall must stay that way (it only fetches GPU providers):
+never add it to `trustedDependencies`. The server listens on port 80 in its container, where CapRover expects the
+app, and runs as root. It keeps
 the model in `/data/model` (`MODEL_DIR`): `/data` is to be a persistent directory of the CapRover app, or the model is
 downloaded again at every deploy. CapRover's nginx is the one proxy in front, so the image sets
 `ADDRESS_HEADER=X-Forwarded-For` and `XFF_DEPTH=1` (adapter-bun's settings): the address nginx adds, the last in the
@@ -406,8 +420,9 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   works out when a recording would be done, from the jobs ahead of it and what a second of audio costs (a moving
   average over the jobs that finished; `STT_COST_SEED` until the first has), and answers 503 at once if that is past
   `STT_DEADLINE_S` from when the request arrived. A job whose deadline passes while it still waits is answered 503
-  then and leaves the queue; so does the job of a client that hung up. A job that has started runs to its end (the
-  engine cannot be stopped), and its address stays counted until then. An IPv6 address counts by its /64.
+  then and leaves the queue; so does the job of a client that hung up, and one that is being transcribed is given
+  up: the engine gets the request's signal and stops at its next step. A job that has started and still has its
+  client runs to its end. An IPv6 address counts by its /64.
 - **Early answers still read the upload**, to its end, and throw it away. Bun closes the connection under a client
   that is still sending, and a device, which reads the answer only once it has sent everything, would see a broken
   connection in place of the status (so would nginx: a 502). Keep `drain()` in `service.ts`.
@@ -415,21 +430,62 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   the transcript goes into the response and nowhere else, an address is remembered only while it has a request in
   flight. The log gets one line of counts and timings every five minutes, and never an address, a recording, a
   transcript or a header. Do not add a log line per request.
-- **The engine** is behind `types.ts`'s `Engine`. `STT_ENGINE=onnx` (the default) downloads the model into `MODEL_DIR`
-  if it is not there (`model.ts`) and loads it (`engine.ts`); `mock` answers a fixed text after a wait in proportion
-  to the audio, and is the default under `bun run dev` and what every test runs. The server never waits for the
-  engine: the site answers from the first moment, the API answers 503 until the engine has loaded, and an engine that
-  does not start is tried again, ever more rarely.
+- **The engine** is behind `types.ts`'s `Engine` (below). `STT_ENGINE=onnx` (the default) downloads the model into
+  `MODEL_DIR` if it is not there (`model.ts`) and loads it (`engine.ts`); `mock` answers a fixed text after a wait in
+  proportion to the audio, and is the default under `bun run dev` and what the server's own tests run. The server
+  never waits for the engine: the site answers from the first moment, the API answers 503 until the engine has
+  loaded, and an engine that does not start is tried again, ever more rarely.
+- **Stopping.** At SIGTERM the service stops at once (`hooks.server.ts`): whoever waits or is being transcribed gets
+  503, and the process ends when the engine's threads have. adapter-bun alone would wait for the requests under way,
+  for longer than Docker gives a container. Nothing may end the process before `stopStt()` is done: a thread cut off
+  in the middle of a model run crashes Bun.
 
 Its settings, all from the environment (`stt/config.ts`; a value that cannot be used stops the server at its start):
-`STT_ENGINE`, `MODEL_DIR` (`./model`; `/data/model` in the image), `STT_SLOTS` (2: transcriptions at a time),
+`STT_ENGINE`, `MODEL_DIR` (`./.model`; `/data/model` in the image), `STT_SLOTS` (2: transcriptions at a time),
 `STT_THREADS` (1: the engine's threads for each), `STT_PER_IP` (2), `STT_DEADLINE_S` (50), `STT_COST_SEED` (0.3 s of
-work for a second of audio), `VOCAKEY_KEYS`, and for the mock `STT_MOCK_COST` and `STT_MOCK_TEXT`. Three limits are
+work for a second of audio: measured, it is 0.15 on an M3 and 0.20 to 0.25 in a 2-core linux/arm64 container, so the
+seed errs towards refusing until the server has measured its own), `VOCAKEY_KEYS`, and for the mock `STT_MOCK_COST`
+and `STT_MOCK_TEXT`. Three limits are
 the build's, in `web/vite.config.ts`: Bun reads 8 MiB of a body at most (the API's own limit, 4 MiB, answers in
 OpenAI's shape below that), it gives a silent connection 120 s (Bun's default, 10 s, would cut a transcription off:
 raise `CONNECTION_IDLE_TIMEOUT` with `STT_DEADLINE_S`), and SvelteKit's check of a form's origin is off
 (`csrf.trustedOrigins: ['*']`), because a device sends no `Origin` and the site has no login, cookies or form actions
 for that check to protect. Do not add any without turning it back on for them.
+
+### The speech engine
+
+What transcribes is Cohere Transcribe 2.0 Nano (Apache-2.0), on the CPU, by `onnxruntime-node`. The rest of
+`web/src/lib/server/stt/` is the engine's:
+
+- **The model** (`model.ts`). Cohere publishes PyTorch weights only; what runs is a community export to ONNX with
+  4-bit weights, and Cohere's own tokenizer. `MODEL` pins every file to a repository, a commit and a SHA-256 (295 MB
+  in all), so the weights that were compared with the reference are the weights that run. `ensureModel()` downloads
+  what is missing into `MODEL_DIR` at the server's start, to a temporary name until a file is whole and checked, and
+  is safe at every start. Changing the model means changing `MODEL` and running the comparison again.
+- **The engine** (`engine.ts`, `worker.ts`) keeps `STT_SLOTS` copies of the model, each in a worker thread of its
+  own: a model run holds its thread for seconds, and on the main thread it would stop the website for as long. A run
+  cannot be broken off, so a clip is given up (its signal aborts) and a thread is stopped (`close()`) only between two
+  runs: at the next decoder step, or when the encoder is through with the piece it is on, some seconds at most.
+- **One clip** (`transcriber.ts`): the log-mel features (`features.ts`, with PyTorch's dither noise, `dither.ts`), the
+  encoder, a greedy decode, the tokens back to text (`tokens.ts`). A clip over 35 s is cut where it is quiet and its
+  texts are joined (`chunks.ts`). All of it is transformers' own front end written again, and held to it by the
+  tests. The transcript is the model's `clean` mode. A clip under a tenth of a second is answered '' with no model
+  run. `language` is one of `types.ts`'s `LANGUAGES`, or the model detects it.
+- **In the built server** the worker is a chunk of its own: a plugin in `web/vite.config.ts` (`sttWorker`) replaces
+  the engine's `new URL('./worker.ts', import.meta.url)` with that chunk's path, and stops the build if the line is
+  not the one it knows. From the sources (dev, the tests, the scripts) Bun runs the line as it stands.
+- **The reference** is Cohere's own code on Cohere's own weights: `web/scripts/stt-reference/reference.py` (run by
+  `uv`, with transformers) writes `web/tests/stt/fixtures/reference.json`, the transcripts, tokens and sample
+  features of the committed clips (`make-fixtures.ts` speaks them with macOS's voices; the WAVs are committed because
+  another macOS may speak differently). `tests/stt/` holds the engine to it: `features`, `tokens` and `model` need no
+  model and run with every `bun run test`; `engine.test.ts` needs `STT_MODEL_DIR`. `web/scripts/stt-compare.ts
+  --model-dir .model --fixtures` prints the engine's transcripts against the reference, clip by clip.
+  `web/e2e/engine.test.ts` (with `STT_MODEL_DIR`) runs the built server with the model.
+- **How fast it is** on a machine, and what it takes: `cd web && bun install && bun scripts/stt-bench.ts --model-dir
+  .model --text` (on the server too: it downloads the model there). It prints the seconds of computing for a second of
+  audio, alone and with every slot busy, the memory, and how late a timer on the main thread was meanwhile. Measured:
+  0.15 on an M3, 0.20 to 0.25 in a 2-core linux/arm64 container with both slots busy; two slots peak at 1.0 to
+  1.3 GB of memory. If the server's own figure is far from `STT_COST_SEED`, set the seed to it.
 
 ## Working with the physical board
 
