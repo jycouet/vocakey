@@ -68,6 +68,17 @@ describe('sttSettings', () => {
 		for (const [name, value] of bad) expect(() => sttSettings({ [name]: value })).toThrow(`${name}=${value}`);
 	});
 
+	test('a seed at which no recording at all would be done in time is refused', () => {
+		// The estimate starts at the seed and goes back to it: such a server would answer 503 to everything, for good
+		expect(() => sttSettings({ STT_COST_SEED: '50' })).toThrow(
+			'STT_COST_SEED=50: at that cost no recording would be done within STT_DEADLINE_S=50'
+		);
+		expect(() => sttSettings({ STT_COST_SEED: '2', STT_DEADLINE_S: '1.5' })).toThrow('STT_COST_SEED=2');
+		expect(() => sttSettings({ STT_DEADLINE_S: '0.25' })).toThrow('STT_DEADLINE_S=0.25');
+		// Short of that it is the operator's to choose: at 20, recordings over 2.5 s are refused, and that is said
+		expect(sttSettings({ STT_COST_SEED: '20' }).service.costSeed).toBe(20);
+	});
+
 	test('an empty value is the default', () => {
 		expect(sttSettings({ STT_SLOTS: '', STT_ENGINE: ' ', MODEL_DIR: '' })).toEqual(sttSettings({}));
 	});

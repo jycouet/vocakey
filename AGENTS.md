@@ -442,9 +442,9 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   `STT_COST_SEED`. It decides who is let in and is made of what strangers' recordings took, so: a recording under a
   second is not a measurement (under a tenth of a second the model is not even run); one measurement counts as
   twice the estimate at most and half of it at least; and while nothing is measured the estimate goes back towards
-  the seed, half the way every minute, since an estimate that refuses everything gets no measurement to correct it.
-  Do not take any of the three away: each was a way to switch early refusal off, or to leave an idle server
-  answering 503.
+  the seed, half the way every minute, since an estimate that refuses everything gets no measurement to correct it
+  (a seed that itself lets nothing in stops the server at its start, `config.ts`). Do not take any of the three
+  away: each was a way to switch early refusal off, or to leave an idle server answering 503.
 - **Early answers still read the upload**, to its end, and throw it away. Bun closes the connection under a client
   that is still sending, and a device, which reads the answer only once it has sent everything, would see a broken
   connection in place of the status (so would nginx: a 502). Keep `drain()` in `service.ts`. It waits 60 s at most
