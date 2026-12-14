@@ -274,6 +274,15 @@ root. A patch that stops applying fails the build and names itself.
   `config_load()`; `config_save()` writes neither it nor which one is in use: `config_save_profile()` and
   `config_use_profile()` do. The page sends profile 0's fields under their old names (`url`, `key`, ...) and the
   others' with a suffix (`url1`, ...), and `prof` only when it changed the one in use there.
+- The default service is the VocaKey server, the free one at vocakey.dev (`CONFIG_DEFAULT_STT_URL` and `_MODEL` in
+  `main/config_store.h`; `core/vkserver.h`): the owner's decision, with no migration from OpenAI's, the default
+  before it. On the settings page each profile is **Use VocaKey server** or **Use my server**
+  (`frontend/src/lib/profiles.ts`). Nothing is stored for the choice: a VocaKey profile is one whose endpoint is that
+  URL, and a new device or profile starts as one. `CONFIG_MY_SERVER_STT_URL` and `_MODEL` (OpenAI's) are what **Use my
+  server** starts from. No API key ever goes to the VocaKey server: the page sends `clearkey` with every save of such a
+  profile, and `stt_client.c` leaves the `Authorization` header out of any request to its host (`vkserver_keyless()`),
+  whatever is stored. Copy about it says that recordings and transcripts are not kept, and never "no logging": the
+  proxy in front of it may log addresses.
 - `main/secrets.h` (copy of `secrets.example.h`) optionally seeds NVS for bench builds. It is gitignored, and no
   image built with it may be shared.
 - An install from the site keeps NVS, so it can hold a string too long for this firmware's field (TapTalk's, or a
@@ -325,7 +334,9 @@ works inside. The site's Hardware and Security pages are `docs/boards.md` and `d
 `hardware` and `security`). `docs/hardware.md` and `docs/security.md` are the developer's references: by the owner's
 decision they are not published, they keep their names because the code and this file cite them, and each short page
 ends with a link to its reference. The owner's line for the Security page: it says that the device saves the API key
-and the Wi-Fi password, to keep in mind if it is lost or given away, without drama and without a word on encryption.
+and the Wi-Fi password, to keep in mind if it is lost or given away, without drama and without a word on encryption;
+and, in one plain line, that with the VocaKey server the recordings go to vocakey.dev to be transcribed and are not
+kept.
 
 ## Working with the physical board
 
