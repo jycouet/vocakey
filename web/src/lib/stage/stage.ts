@@ -356,10 +356,10 @@ function startStage(
 	let wakeTries = 0;
 	let wakeTimer = 0;
 	/**
-	 * Taken while the context is live: a lost one answers getExtension with null, and three.js asks again after every
-	 * restore. Without it the stage never sleeps.
+	 * Taken while the context is live, and again after every restore: a lost one answers getExtension with null, and
+	 * WebKit hands out a new object after a restore, the old one no longer working. Without it the stage never sleeps.
 	 */
-	const loseContext = renderer.getContext().getExtension('WEBGL_lose_context');
+	let loseContext = renderer.getContext().getExtension('WEBGL_lose_context');
 	/** The devicePixelRatio the canvas was last sized for. */
 	let ratio = 0;
 	const aim = new Vector3();
@@ -416,6 +416,7 @@ function startStage(
 	// ---- A lost context, restored: three.js rebuilds its own state (its listener was added first, so it has by now),
 	// but the reflections are a render target baked once, which it never uploads again. Bake them again.
 	const onRestored = (): void => {
+		loseContext = renderer.getContext().getExtension('WEBGL_lose_context') ?? loseContext;
 		asleep = false;
 		waking = false;
 		wakeTries = 0;
