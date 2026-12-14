@@ -313,6 +313,7 @@ By saving against cost and risk. "Owner's call" marks those that change what the
    start and when they set, or mask them in `0x40`-`0x42` (leaving `0x40` bit 0, `pmic.c`'s power-on mark, alone).
    About **-1 mW** [estimate, not measured]. Cost: a few I²C writes; no behaviour change. Risk low, but measure it
    first: it is the one item here without a reading.
+   **#36** is this item: the unread sources masked and their flags cleared at every start (`core/pmicirq.c`).
 5. **The panel in deep standby instead of Sleep In while dark.** **-1.2 mW** [measured]. Cost: a hardware reset and
    the whole set-up at every wake, about 300 ms more before the screen shows [estimate: Halo's reset path is 20 +
    20 + 150 + 120 ms plus the registers], and a full redraw. **Owner's call**; small.
