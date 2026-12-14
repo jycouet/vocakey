@@ -61,6 +61,11 @@ beforeAll(() => {
 	fs.writeFileSync(path.join(firmwareDir, 'part.bin'), APP);
 	fs.writeFileSync(path.join(firmwareDir, 'part.bin.gz'), zlib.gzipSync(APP));
 	fs.writeFileSync(path.join(firmwareDir, 'part.bin.br'), zlib.brotliCompressSync(APP));
+	for (const name of ['poison.bin', 'copied.bin']) {
+		fs.writeFileSync(path.join(firmwareDir, name), APP);
+		fs.writeFileSync(path.join(firmwareDir, `${name}.gz`), zlib.gzipSync(APP));
+		fs.writeFileSync(path.join(firmwareDir, `${name}.br`), zlib.brotliCompressSync(APP));
+	}
 	fs.writeFileSync(path.join(firmwareDir, '.hidden'), 'no');
 	fs.writeFileSync(path.join(firmwareDir, 'odd name.bin'), 'no');
 	fs.mkdirSync(path.join(firmwareDir, 'folder.bin'));
@@ -75,8 +80,24 @@ afterAll(async () => {
 });
 
 /** Without the client's own unpacking, to see what was sent. */
+const ask = (at: string, pathname: string, headers: Record<string, string> = {}, method = 'GET'): Promise<Response> =>
+	fetch(at + pathname, { method, headers: { 'accept-encoding': 'identity', ...headers }, redirect: 'manual', decompress: false });
 const get = (pathname: string, headers: Record<string, string> = {}, method = 'GET'): Promise<Response> =>
-	fetch(origin + pathname, { method, headers: { 'accept-encoding': 'identity', ...headers }, redirect: 'manual', decompress: false });
+	ask(origin, pathname, headers, method);
+
+/** A server of its own on a folder, as if this one's had started again, while `use` runs. */
+async function restarted(folder: string, use: (at: string) => Promise<void>): Promise<void> {
+	const other = Bun.serve(front(adapter(), { base: '', firmwareDir: folder }) as Parameters<typeof Bun.serve>[0]);
+	try {
+		await use(`http://127.0.0.1:${other.port}`);
+	} finally {
+		await other.stop(true);
+	}
+}
+const packers = [
+	['br', 'br', zlib.brotliCompressSync, zlib.brotliDecompressSync],
+	['gz', 'gzip', zlib.gzipSync, zlib.gunzipSync]
+] as const;
 
 describe('every response', () => {
 	test('is asked about again before it is used from a cache, unless it says otherwise', async () => {
@@ -213,7 +234,7 @@ describe('the firmware', () => {
 		expect((await get('/firmware/part.bin', { 'if-modified-since': lastModified })).status).toBe(200);
 		expect((await get('/firmware/part.bin', { 'if-none-match': newTag })).status).toBe(304);
 
-		// Not the copies, which are older than it: the file, to a client that takes them
+		// Not the copies, which are of the file as it was: the file, to a client that takes them
 		const packed = await get('/firmware/part.bin', { 'accept-encoding': 'br, gzip' });
 		expect(packed.headers.get('content-encoding')).toBeNull();
 		expect(packed.headers.get('vary')).toBeNull();
@@ -225,15 +246,20 @@ describe('the firmware', () => {
 		expect(range.headers.get('etag')).toBe(newTag);
 		expect(new Uint8Array(await range.arrayBuffer())).toEqual(later.slice(0, 10));
 
-		// Copies made again, of this file, are sent again
-		for (const [suffix, pack] of [['br', zlib.brotliCompressSync], ['gz', zlib.gzipSync]] as const) {
+		// Copies made again, of this file, wait for the server's next start: until then nothing says what they are of
+		for (const [suffix, , pack] of packers) {
 			fs.writeFileSync(`${file}.${suffix}`, pack(later));
 			fs.utimesSync(`${file}.${suffix}`, when, when);
 		}
-		const br = await get('/firmware/part.bin', { 'accept-encoding': 'br' });
-		expect(br.headers.get('content-encoding')).toBe('br');
-		expect(br.headers.get('etag')).toBe(`${newTag.slice(0, -1)}-br"`);
-		expect(new Uint8Array(zlib.brotliDecompressSync(await br.arrayBuffer()))).toEqual(later);
+		const remade = await get('/firmware/part.bin', { 'accept-encoding': 'br' });
+		expect(remade.headers.get('content-encoding')).toBeNull();
+		expect(remade.headers.get('etag')).toBe(newTag);
+		await restarted(firmwareDir, async (at) => {
+			const br = await ask(at, '/firmware/part.bin', { 'accept-encoding': 'br' });
+			expect(br.headers.get('content-encoding')).toBe('br');
+			expect(br.headers.get('etag')).toBe(`${newTag.slice(0, -1)}-br"`);
+			expect(new Uint8Array(zlib.brotliDecompressSync(await br.arrayBuffer()))).toEqual(later);
+		});
 
 		// Other bytes again, with the same size and the same time: still seen. Linux stamps a change by the clock's
 		// tick, so not in the same one as the last
@@ -244,6 +270,64 @@ describe('the firmware', () => {
 		expect(again.status).toBe(200);
 		expect(again.headers.get('etag')).toBe(etag);
 		expect(new Uint8Array(await again.arrayBuffer())).toEqual(APP);
+	});
+
+	test('a file put in place under an earlier time goes without the copies, old or made again', async () => {
+		const file = path.join(firmwareDir, 'poison.bin');
+		const tags = new Map<string, string>();
+		for (const [, encoding] of packers) {
+			const response = await get('/firmware/poison.bin', { 'accept-encoding': encoding });
+			expect(response.headers.get('content-encoding')).toBe(encoding);
+			tags.set(encoding, response.headers.get('etag')!);
+		}
+
+		// As cp -p, rsync -a or tar put a file in place: other bytes, under a time before its copies'
+		const other = APP.map((byte) => (byte + 1) % 256);
+		const then = 1_600_000_000;
+		fs.writeFileSync(`${file}.new`, other);
+		fs.utimesSync(`${file}.new`, then, then);
+		fs.renameSync(`${file}.new`, file);
+		let tag = '';
+		for (const [, encoding] of packers) {
+			const asked = { 'accept-encoding': encoding, 'if-none-match': tags.get(encoding)! };
+			const response = await get('/firmware/poison.bin', asked);
+			expect([encoding, response.status, response.headers.get('content-encoding')]).toEqual([encoding, 200, null]);
+			expect(new Uint8Array(await response.arrayBuffer())).toEqual(other);
+			tag = response.headers.get('etag')!;
+			expect(tags.get(encoding)!.startsWith(tag.slice(0, -1))).toBe(false);
+		}
+
+		// Its copies made again, under the same time: not sent either, so no client gets a copy's tag for this file
+		// until the server starts again, and then the copies are of what is there
+		for (const [suffix, , pack] of packers) {
+			fs.writeFileSync(`${file}.${suffix}`, pack(other));
+			fs.utimesSync(`${file}.${suffix}`, then, then);
+		}
+		for (const [suffix, encoding] of packers) {
+			const copyTag = `${tag.slice(0, -1)}-${suffix}"`;
+			const response = await get('/firmware/poison.bin', { 'accept-encoding': encoding, 'if-none-match': copyTag });
+			expect([encoding, response.status, response.headers.get('content-encoding')]).toEqual([encoding, 200, null]);
+			expect(new Uint8Array(await response.arrayBuffer())).toEqual(other);
+		}
+		await restarted(firmwareDir, async (at) => {
+			for (const [suffix, encoding, , unpack] of packers) {
+				const response = await ask(at, '/firmware/poison.bin', { 'accept-encoding': encoding });
+				expect(response.headers.get('content-encoding')).toBe(encoding);
+				expect(response.headers.get('etag')).toBe(`${tag.slice(0, -1)}-${suffix}"`);
+				expect(new Uint8Array(unpack(new Uint8Array(await response.arrayBuffer())))).toEqual(other);
+			}
+		});
+	});
+
+	test('a copy that changed takes the copies away from its file, which goes as it is', async () => {
+		const first = await get('/firmware/copied.bin');
+		fs.writeFileSync(path.join(firmwareDir, 'copied.bin.gz'), zlib.gzipSync(BOOT));
+		for (const [, encoding] of packers) {
+			const response = await get('/firmware/copied.bin', { 'accept-encoding': encoding });
+			expect([encoding, response.headers.get('content-encoding')]).toEqual([encoding, null]);
+			expect(response.headers.get('etag')).toBe(first.headers.get('etag'));
+			expect(new Uint8Array(await response.arrayBuffer())).toEqual(APP);
+		}
 	});
 
 	test('HEAD', async () => {
@@ -293,6 +377,8 @@ describe('the firmware', () => {
 		const odd = path.join(dir, 'odd');
 		fs.mkdirSync(odd);
 		fs.writeFileSync(path.join(odd, 'good.bin'), BOOT);
+		fs.writeFileSync(path.join(odd, 'good.bin.br'), zlib.brotliCompressSync(BOOT));
+		fs.symlinkSync('good.bin.gz', path.join(odd, 'good.bin.gz'));
 		fs.writeFileSync(path.join(odd, 'locked.bin'), BOOT);
 		fs.chmodSync(path.join(odd, 'locked.bin'), 0);
 		fs.symlinkSync('loop.bin', path.join(odd, 'loop.bin'));
@@ -306,6 +392,13 @@ describe('the firmware', () => {
 			served = Bun.serve(front(adapter(), { base: '', firmwareDir: odd }) as Parameters<typeof Bun.serve>[0]);
 			const at = (name: string): Promise<Response> => fetch(`http://127.0.0.1:${served!.port}/firmware/${name}`);
 			expect(new Uint8Array(await (await at('good.bin')).arrayBuffer())).toEqual(BOOT);
+			// A copy that cannot be looked at is not sent; the other one is
+			const origin = `http://127.0.0.1:${served.port}`;
+			const gzip = await ask(origin, '/firmware/good.bin', { 'accept-encoding': 'gzip' });
+			expect([gzip.status, gzip.headers.get('content-encoding')]).toEqual([200, null]);
+			expect(new Uint8Array(await gzip.arrayBuffer())).toEqual(BOOT);
+			const br = await ask(origin, '/firmware/good.bin', { 'accept-encoding': 'gzip, br' });
+			expect(br.headers.get('content-encoding')).toBe('br');
 			const bad = ['loop.bin', 'gone.bin', 'folder.bin', ...(locked ? ['locked.bin'] : [])];
 			for (let round = 0; round < 2; round++) {
 				for (const name of bad) {
@@ -315,9 +408,10 @@ describe('the firmware', () => {
 			}
 			// Once each, however often it is asked for. A link to nothing is a file that is not there
 			const lines = logged.mock.calls.map((call) => String(call[0]));
-			expect(lines.filter((line) => line.startsWith('firmware: loop.bin is not served: '))).toHaveLength(1);
-			if (locked) expect(lines.filter((line) => line.startsWith('firmware: locked.bin is not served: '))).toHaveLength(1);
-			expect(lines).toHaveLength(locked ? 2 : 1);
+			for (const name of ['loop.bin', 'good.bin.gz', ...(locked ? ['locked.bin'] : [])]) {
+				expect(lines.filter((line) => line.startsWith(`firmware: ${name} is not served: `))).toHaveLength(1);
+			}
+			expect(lines).toHaveLength(locked ? 3 : 2);
 			expect((await at('good.bin')).status).toBe(200);
 		} finally {
 			logged.mockRestore();
