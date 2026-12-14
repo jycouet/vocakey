@@ -56,8 +56,8 @@ script; a last, plain ES3 script in the shell then says the browser is too old, 
 
 As a form would: `application/x-www-form-urlencoded`, built from the form's own fields in their order, with
 `clearkey`/`clearpass` before an emptied key or password and the PIN last on the home network. The transcription
-profiles go one after another: profile 1's fields under the names a page from before profiles used (`pname`, `url`,
-`model`, `lang`, `key`), the others' with their index after (`url1`, `key1`, ...; `clearkey1`, `insecure1`). A slot
+profiles go one after another: profile 1's fields with no number (`pname`, `url`, `model`, `lang`, `key`), the
+others' with their index after (`url1`, `key1`, ...; `clearkey1`, `insecure1`). A slot
 with no profile sends only its empty endpoint (`url2=`), which deletes a stored one; a slot the form leaves out
 entirely stays as stored. `prof`, the profile in use (from 0), goes only when it was changed on the page: the device
 switches profiles too. A success
@@ -82,7 +82,7 @@ so the VocaKey server's address typed into **Use my server** does not take the f
 visit opens that profile on the VocaKey server.
 
 Two things follow from a key or a switch that can be stored beside the VocaKey server's endpoint all the same (that
-address typed into **Use my server**, a settings file, a page from older firmware):
+address typed into **Use my server**, a settings file):
 
 - A key that comes with a profile on the VocaKey server is never shown or sent there, and a save of the profile as
   it is deletes it (the page says so). But it is not lost before that: **Use my server** puts it in the key field, at

@@ -28,8 +28,9 @@ TEST_MAIN("phrases", {
     static char big[PHRASES_BYTES_MAX * 4];
 
     /* --- the form --- */
-    /* A page from firmware without phrases sends none of the fields: that is
-     * not "delete them all", and the caller keeps what is stored. */
+    /* A page that has not loaded the stored phrases sends none of the
+     * fields: that is not "delete them all", and the caller keeps what is
+     * stored. */
     CHECK_EQ_INT(parse("ssid=x&pass=y&sendkey=0"), PHRASES_ABSENT);
     CHECK_EQ_INT(ph.count, 0);
 

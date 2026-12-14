@@ -468,23 +468,11 @@ static esp_err_t send_config(httpd_req_t *req)
     send_cfg_field(req, "ssid", s_stored.wifi_ssid);
     send_cfg_field(req, "layout", s_stored.kbd_layout);
     send_cfg_field(req, "pass", s_stored.wifi_pass);
-    /* Profile 0 once more, under the names the single service had before
-     * profiles: a page loaded from older firmware and unlocked after the
-     * update reads only these, and saves them back as profile 0's (url, key,
-     * ...). Without them it would save its defaults over the stored endpoint,
-     * and the stored key would go with them to the default service. */
-    const stt_profile_t *p0 = &sc->prof[0];
-    send_cfg_field(req, "url", p0->url);
-    send_cfg_field(req, "model", p0->model);
-    send_cfg_field(req, "lang", p0->language);
-    send_cfg_field(req, "key", p0->key);
     char flags[160];
     snprintf(flags, sizeof(flags),
-             "\"sendkey\":%d,\"orient\":%d,\"unasked\":%d,\"saver\":%d,\"has_pass\":%d,\"lan\":%d,\"prof\":%d,"
-             "\"insecure\":%d,\"has_key\":%d",
+             "\"sendkey\":%d,\"orient\":%d,\"unasked\":%d,\"saver\":%d,\"has_pass\":%d,\"lan\":%d,\"prof\":%d",
              (int)s_stored.send_key, (int)s_stored.orientation, s_stored.update_unasked ? 1 : 0,
-             s_stored.battery_saver ? 1 : 0, s_stored.wifi_pass[0] ? 1 : 0, s_lan ? 1 : 0, s_stored.stt_profile,
-             p0->insecure ? 1 : 0, p0->key[0] ? 1 : 0);
+             s_stored.battery_saver ? 1 : 0, s_stored.wifi_pass[0] ? 1 : 0, s_lan ? 1 : 0, s_stored.stt_profile);
     memset(&s_stored, 0, sizeof(s_stored));
     httpd_resp_sendstr_chunk(req, flags);
     /* "profiles":[{...} x4]: profile 0's endpoint and model empty when it was
@@ -884,9 +872,8 @@ typedef struct {
     stt_profile_t stored;
 } save_scratch_t;
 
-/* Profile k's field of a save: "url" for profile 0, the name a single service
- * always had (so a page from before profiles still saves it), "url1".."url3"
- * for the others. */
+/* Profile k's field of a save: "url" for profile 0, "url1".."url3" for the
+ * others. */
 static int form_get_k(const char *body, size_t len, const char *field, int k, char *out, size_t cap)
 {
     char name[16];
@@ -907,18 +894,18 @@ static void profile_from_form(const char *body, size_t len, int k, stt_profile_t
     f->clear = form_get_k(body, len, "clearkey", k, v, sizeof(v));
     f->key   = form_get_k(body, len, "key", k, p->key, sizeof(p->key));
     /* "Accept any certificate": there only when switched on, as a checkbox
-     * is. Absent -- switched off, or a page cached from older firmware --
-     * means certificates are checked. On only as the page sends it, "1", and
-     * only for an https:// endpoint: nothing else has a certificate to
-     * accept. (And never for the VocaKey server's, which this page does not
-     * send: config_save_profile() stores it off whoever sends it.) */
+     * is. Absent means certificates are checked. On only as the page sends
+     * it, "1", and only for an https:// endpoint: nothing else has a
+     * certificate to accept. (And never for the VocaKey server's, which this
+     * page does not send: config_save_profile() stores it off whoever sends
+     * it.) */
     f->ins = form_get_k(body, len, "insecure", k, v, sizeof(v));
     p->insecure = f->ins > 0 && strcmp(v, "1") == 0 && strncmp(p->url, "https://", 8) == 0;
 }
 
-/* The save names profile k (a page from before profiles names only profile
- * 0: the others stay as stored), and it deletes it (an empty endpoint, for
- * any but profile 0). */
+/* The save names profile k (one it does not name stays as stored: the page
+ * leaves the empty slots out until the device's profiles have reached it),
+ * and it deletes it (an empty endpoint, for any but profile 0). */
 static bool prof_named(const prof_sent_t *f) { return f->url != FORMDEC_NOT_FOUND; }
 static bool prof_removed(int k, const prof_sent_t *f) { return k > 0 && f->url == 0; }
 /* Its fields are looked at: named, and not deleted. */
@@ -977,9 +964,9 @@ typedef struct {
  * limit (a browser escapes properly), and an SSID can be over 32 bytes in
  * fewer than 32 characters, so it must not be reported as a missing one.
  *
- * The layout: absent (an old cached form) or empty means the default;
- * anything else must name a layout this firmware ships. Storing an unknown
- * token would only surface as silently wrong typing much later.
+ * The layout: absent or empty means the default; anything else must name a
+ * layout this firmware ships. Storing an unknown token would only surface as
+ * silently wrong typing much later.
  * tools/preview_portal.py answers with the same words; change both. */
 static const char *save_refusal(const save_sent_t *f, const app_config_t *cfg, const save_scratch_t *sc)
 {
@@ -1101,9 +1088,8 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     char unaskv[8];
     f.unasked = form_get(body, len, "unasked", unaskv, sizeof(unaskv));
     /* "Battery saver": as "unasked", and for its reason: sent only when it
-     * was changed on the page, "1" or "0", and absent (also a page cached
-     * from firmware without it) keeps what is stored. Anything else is a
-     * malformed form. */
+     * was changed on the page, "1" or "0", and absent keeps what is stored.
+     * Anything else is a malformed form. */
     unsigned saver = 0;
     f.saver = form_get_uint(body, len, "saver", 1, &saver);
 
@@ -1115,8 +1101,9 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
     char orbuf[8] = {0};
     const int nor = form_get(body, len, "orient", orbuf, sizeof(orbuf));
     /* ph0..ph9: tidied, the gaps closed, within their shared space
-     * (core/phrases.c). None of them at all is a page from firmware without
-     * phrases, or one that could not load them: what is stored stays. */
+     * (core/phrases.c). None of them at all is a page that could not load
+     * them (it keeps their fields out of the form until it has): what is
+     * stored stays. */
     f.ph = phrases_from_form(body, len, &sc->phrases, sc->raw, sizeof(sc->raw), &f.ph_need);
     /* The preferences set on the device itself (ui_prefs_t). Only a save from
      * an imported settings file sends them, and then all five; without them
@@ -1163,10 +1150,10 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
         return ESP_OK;
     }
 
-    /* The page fills in the stored keys and password, but a page without its
-     * script, or one cached from firmware that never sent them, leaves them
-     * empty: so an empty secret field means "keep what is stored", and the
-     * page says "delete it" with clearkey / clearpass. Two rules on top:
+    /* The page fills in the stored keys and password, and says "delete it"
+     * with clearkey / clearpass when one is emptied. An empty secret field
+     * without that means "keep what is stored": the page knew of none, and
+     * one stored since is not this save's to delete. Two rules on top:
      *  - a Wi-Fi password belongs to its network. If the SSID changed, empty
      *    means an open network, not the old network's password;
      *  - a profile's API key survives endpoint changes (one key often serves
@@ -1185,11 +1172,6 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
         (void)config_load_profile(k, &sc->stored, NULL);
         if (s->key <= 0 && s->clear <= 0) {
             memcpy(p->key, sc->stored.key, sizeof(p->key));
-        }
-        /* The name: a page from before profiles has no field for it, and
-         * keeps it as stored */
-        if (s->name == FORMDEC_NOT_FOUND) {
-            memcpy(p->name, sc->stored.name, sizeof(p->name));
         }
         memset(&sc->stored, 0, sizeof(sc->stored));
     }

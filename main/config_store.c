@@ -34,8 +34,8 @@ static const char *TAG = "config";
 #define K_UPD_UNASKED "upd_unasked"
 #define K_BATT_SAVER "batt_saver"
 /* The transcription profiles' keys, and the index of the one in use, are
- * core/sttprof.c's: profile 0's are the ones a single service always had
- * ("apikey", "stt_url", ...). */
+ * core/sttprof.c's: profile 0's have no number in them ("apikey", "stt_url",
+ * ...). */
 #define K_LAN_PIN "lan_pin"
 /* The UI's own preferences. NVS keys are at most 15 characters. */
 #define K_UI_BRIGHT "ui_bright"
@@ -140,9 +140,8 @@ static esp_err_t load_profile_h(nvs_handle_t h, int k, stt_profile_t *p)
     if (err == ESP_OK) err = get_str(h, key->key, p->key, sizeof(p->key));
     /* On only for the endpoint it was turned on for, and never for the
      * VocaKey server's, whatever is stored beside it (core/vkserver.h): so
-     * the settings page and the log say what a request will do. Absent on a
-     * device set up before the switch existed: certificates are checked, as
-     * they always were. */
+     * the settings page and the log say what a request will do. Absent means
+     * off: certificates are checked. */
     uint32_t any_cert = 0;
     (void)nvs_get_u32(h, key->cert, &any_cert);
     const char *url = config_stt_url(p);
@@ -194,8 +193,7 @@ static esp_err_t load_locked(app_config_t *cfg)
             err = load_profile_h(h, cfg->stt_profile, &cfg->stt);
         }
 
-        /* Absent on a device provisioned before Send existed: fall back to a
-         * bare Enter, and ignore a corrupt value the same way. */
+        /* Absent means a bare Enter, and so does a corrupt value. */
         uint8_t sk = SEND_KEY_ENTER;
         if (nvs_get_u8(h, K_SENDKEY, &sk) != ESP_OK || sk >= SEND_KEY_COUNT) {
             sk = SEND_KEY_ENTER;
@@ -209,13 +207,12 @@ static esp_err_t load_locked(app_config_t *cfg)
         }
         cfg->orientation = config_orient_from_int(orient);
 
-        /* Absent on a device set up before the switch existed: asked first. */
+        /* Absent means off: asked first. */
         uint8_t unasked = 0;
         (void)nvs_get_u8(h, K_UPD_UNASKED, &unasked);
         cfg->update_unasked = unasked == 1;
 
-        /* Absent on a device set up before the switch existed: off, and the
-         * chip never sleeps, as it never did. */
+        /* Absent means off: the chip never sleeps. */
         uint8_t saver = 0;
         (void)nvs_get_u8(h, K_BATT_SAVER, &saver);
         cfg->battery_saver = saver == 1;
@@ -574,7 +571,7 @@ esp_err_t config_each_phrase(config_phrase_fn fn, void *arg, uint32_t *gen)
 static void phrase_into_list(int k, const char *text, void *arg)
 {
     (void)k;
-    /* One that does not fit (stored by a firmware with more room) is left out. */
+    /* One that does not fit is left out. */
     (void)phrases_add(arg, text, strlen(text));
 }
 

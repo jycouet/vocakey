@@ -1125,15 +1125,6 @@ withProfiles('hotspot: transcription profiles', () => {
     expect(c.profiles[1].key).toBe('');
   });
 
-  test('a page from before profiles finds profile 1 under the names it had', async () => {
-    // It reads url, model, lang, key, has_key and insecure from /config and /unlock, and saves them back as profile
-    // 1's: without them it would save its defaults over the endpoint, with the stored key
-    await saveDirect(TWO(1) + '&lang=pt');
-    const c = await stored(AP);
-    expect([c.url, c.model, c.lang, c.key, c.has_key, c.insecure]).toEqual([URL0, 'gpt-transcribe', 'pt', 'sk-0', 1, 0]);
-    expect(c.profiles[0]).toMatchObject({ url: c.url, model: c.model, lang: c.lang, key: c.key });
-  });
-
   test('a refusal about another profile names it', async () => {
     await saveDirect(TWO(0));
     await load();
@@ -1574,7 +1565,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Use VocaKey server or Use my s
 
   test('a key stored beside the VocaKey server’s endpoint: Use my server brings it back, and its save keeps it', async () => {
     // A key and a model beside the VocaKey server's endpoint, as a save through Use my server leaves them (above), or
-    // a settings file, or an older page
+    // a settings file
     await saveDirect(`ssid=Net&pname=&url=${encodeURIComponent(VK_URL)}&model=whisper-1&lang=&key=sk-real&layout=us&ph0=&orient=0`);
     expect((await stored(AP)).profiles[0]).toMatchObject({ url: VK_URL, model: 'whisper-1', key: 'sk-real', has_key: 1 });
     await load();
@@ -1699,7 +1690,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Use VocaKey server or Use my s
   });
 
   test('the device never stores Accept any certificate for the VocaKey server’s host, whoever sends it', async () => {
-    // As a page cached from older firmware, or anything else that posts a form, could send it. The mock stores what
+    // As anything that posts a form could send it. The mock stores what
     // the firmware would (vkserver_any_cert() in components/core/vkserver.c), on the cases the firmware's own host
     // test holds vkserver_host() to: the ones a save accepts (http:// or https://, no '@'), each sent as https://
     const cases = [

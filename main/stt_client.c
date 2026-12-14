@@ -315,9 +315,9 @@ static void stt_task(void *arg)
      * is the firmware's own, built in and the same in every device
      * (core/vkserver.h), and never the profile's: the settings page deletes
      * a profile's key when it switches the profile there, but one can be
-     * stored beside that endpoint all the same (a settings file, a page from
-     * older firmware, main/secrets.h). Anywhere else it is the profile's, if
-     * it has one. The built-in key is decoded here, for this request, and is
+     * stored beside that endpoint all the same (a settings file, that address
+     * typed into "Use my server", main/secrets.h). Anywhere else it is the
+     * profile's, if it has one. The built-in key is decoded here, for this request, and is
      * nowhere else: not in NVS, not on the settings page. */
     char builtin[VKSERVER_KEY_CAP] = "";
     const char *key = s_key;

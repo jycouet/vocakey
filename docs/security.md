@@ -77,8 +77,8 @@ server's place gets a recording. No API key of
 yours ever goes there: the settings page deletes the profile's stored key with
 the save that switches it to the VocaKey server (`clearkey`), and the firmware
 never takes the profile's key for a request to that host, whatever is stored
-(`core/vkserver.c`, `test_vkserver.c`), so a settings file or a page from older
-firmware cannot send one either. Both rules go by the endpoint's host, however
+(`core/vkserver.c`, `test_vkserver.c`), so a settings file cannot send one
+either. Both rules go by the endpoint's host, however
 the rest of it is written, so they hold as well for a profile set to **Use my
 server** whose endpoint names `vocakey.dev`. Any other profile set to **Use my
 server** has none of this: it talks only to the endpoint you gave it.

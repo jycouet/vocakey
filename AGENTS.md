@@ -272,11 +272,11 @@ root. A patch that stops applying fails the build and names itself.
 - App options are the `CONFIG_VOCAKEY_*` entries in `main/Kconfig.projbuild`.
 - The version is `VOCAKEY_RELEASE` plus the git hash (`CMakeLists.txt`). `tools/idf.sh` passes it in because the
   container cannot read git from a worktree.
-- Transcription profiles (`core/sttprof.h`): up to four, each a whole Transcription section, profile 0 under the NVS
-  keys a single service always had (older firmware still reads it). `app_config_t.stt` is the profile in use, read by
+- Transcription profiles (`core/sttprof.h`): up to four, each a whole Transcription section, profile 0 under NVS keys
+  with no number in them (`stt_url`, `apikey`, ...). `app_config_t.stt` is the profile in use, read by
   `config_load()`; `config_save()` writes neither it nor which one is in use: `config_save_profile()` and
-  `config_use_profile()` do. The page sends profile 0's fields under their old names (`url`, `key`, ...) and the
-  others' with a suffix (`url1`, ...), and `prof` only when it changed the one in use there.
+  `config_use_profile()` do. The page sends profile 0's fields with no suffix (`url`, `key`, ...) and the others' with
+  one (`url1`, ...), and `prof` only when it changed the one in use there.
 - The default service is the VocaKey server, the free one at vocakey.dev (`CONFIG_DEFAULT_STT_URL` and `_MODEL` in
   `main/config_store.h`; `core/vkserver.h`): the owner's decision, with no migration from OpenAI's, the default
   before it. On the settings page each profile is **Use VocaKey server** or **Use my server**

@@ -94,10 +94,9 @@ typedef struct {
     char key[CONFIG_API_KEY_CAP];
     /* "Accept any certificate": an https:// endpoint is used without checking
      * its certificate at all, for a server with a self-signed one. Off by
-     * default, and off in a record that predates it. It is stored as a
-     * fingerprint of the endpoint it was turned on for, and reads back on
-     * only while the endpoint is still that one: a URL changed any other way
-     * (firmware that does not know the switch, say) is checked again. Never
+     * default. It is stored as a fingerprint of the endpoint it was turned on
+     * for, and reads back on only while the endpoint is still that one: a URL
+     * changed any other way (a save cut short, say) is checked again. Never
      * on for an endpoint at the VocaKey server's host: not stored, not read
      * back, not used (vkserver_any_cert()). */
     bool insecure;
@@ -119,16 +118,15 @@ typedef struct {
     orient_t orientation; /* ORIENT_UPRIGHT, _FLIPPED or _AUTO after config_load() */
     /* "Update firmware without asking": a computer's request to restart into
      * the bootloader (core/updreq.h) is acted on at once, with no question on
-     * the screen. Off by default, and off in a record that predates it: any
-     * computer the keyboard is plugged into can then flash it. Set on the
-     * device (Settings, Updates) or on the settings page. */
+     * the screen. Off by default: on, any computer the keyboard is plugged
+     * into can flash it. Set on the device (Settings, Updates) or on the
+     * settings page. */
     bool update_unasked;
     /* "Battery saver": the chip may sleep while the screen is dark and no
      * computer is on the USB cable (ESP-IDF's automatic light sleep, with
-     * Wi-Fi and Bluetooth still connected: sleep_gate.h). Off by default, and
-     * off in a record that predates it: the firmware then runs as it did
-     * before it could sleep. Set on the device (Settings, Battery saver) or
-     * on the settings page. */
+     * Wi-Fi and Bluetooth still connected: sleep_gate.h). Off by default: the
+     * firmware then runs as it did before it could sleep. Set on the device
+     * (Settings, Battery saver) or on the settings page. */
     bool battery_saver;
 } app_config_t;
 
@@ -184,8 +182,7 @@ esp_err_t config_load_profile(int k, stt_profile_t *p, bool *used);
 esp_err_t config_save_profile(int k, const stt_profile_t *p);
 esp_err_t config_use_profile(int k, uint32_t erase_count);
 
-/* Empty maps to "us" — records written before layouts were configurable keep
- * typing exactly as they did. */
+/* Empty maps to "us": the layout of a device that was never given one. */
 const char *config_kbd_layout(const app_config_t *cfg);
 
 /* Preferences set on the device itself, by the UI. Same namespace as the rest

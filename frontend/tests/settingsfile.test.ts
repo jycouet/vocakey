@@ -113,9 +113,9 @@ describe('the settings file, written', () => {
     };
     // As the page leaves it
     expect(written({ url: d.url, model: d.model }).transcription.profiles[0]).toEqual(vk);
-    // A key, another model and the certificate switch beside that endpoint (the address typed into Use my server, an
-    // older page, a settings file): none of it is the VocaKey server's, and the key the page does not show is not
-    // written where the person would not look for it
+    // A key, another model and the certificate switch beside that endpoint (the address typed into Use my server, a
+    // settings file): none of it is the VocaKey server's, and the key the page does not show is not written where the
+    // person would not look for it
     const stray = written({ url: d.url, model: 'gpt-transcribe', key: 'sk-stray', insecure: 1, has_key: 1 });
     expect(stray.transcription.profiles[0]).toEqual(vk);
     expect(fileText(stray)).not.toContain('sk-stray');
@@ -161,9 +161,7 @@ describe('the settings file, written', () => {
     for (const prof of [1, 3, 7, -1, undefined]) expect(toFile({ ...STORED, prof }, LIMITS, NOW)).toMatchObject({ transcription: { inUse: 1 } });
   });
 
-  test('Battery saver is written as on or off; a device whose firmware has none says nothing, and that is off', () => {
-    const { saver: _, ...before } = STORED;
-    expect(toFile(before, LIMITS, NOW)).toMatchObject({ display: { batterySaver: false } });
+  test('Battery saver is written as on or off', () => {
     expect(toFile({ ...STORED, saver: 0 }, LIMITS, NOW)).toMatchObject({ display: { batterySaver: false } });
     expect(toFile({ ...STORED, saver: 1 }, LIMITS, NOW)).toMatchObject({ display: { batterySaver: true } });
   });

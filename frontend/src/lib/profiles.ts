@@ -112,8 +112,8 @@ export function toOwn(p: Profile, start: Defaults): Profile {
   return { ...rest, vk: false, ...(own ?? { url: start.url, model: start.model, key: '', insecure: false }) };
 }
 
-/** What a profile's form fields are called after: nothing for profile 0 (url, key, ...: the names a page from before
- *  profiles sent, which the device still reads as profile 0's), its index for the others (url1, key1, ...). */
+/** What a profile's form fields are called after: nothing for profile 0 (url, key, ...), its index for the others
+ *  (url1, key1, ...). */
 export const suffix = (k: number) => (k ? String(k) : '');
 
 /** A slot with no profile in it. */

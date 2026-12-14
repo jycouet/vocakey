@@ -106,7 +106,7 @@ describe('transcription profiles (lib/profiles.ts)', () => {
   const D = { url: 'https://default/v1', model: 'm-default' };
   const MINE = { url: 'https://mine/v1', model: 'm-mine' };
 
-  test('the form fields of profile 0 are named as before profiles, the others after their index', () => {
+  test('the form fields of profile 0 have no number, the others their index', () => {
     expect([0, 1, 2, 3].map(suffix)).toEqual(['', '1', '2', '3']);
   });
 
@@ -267,9 +267,9 @@ describe('Use VocaKey server / Use my server (lib/profiles.ts)', () => {
   });
 
   test('a key that came beside the VocaKey server’s endpoint is not lost: it is what Use my server starts with', () => {
-    // As a save through Use my server left it (the address typed in), or a settings file, or older firmware: none of
-    // it is sent to the VocaKey server, the model and the certificate switch are that server's own, and the key is
-    // kept for the service Use my server starts from
+    // As a save through Use my server left it (the address typed in), or a settings file: none of it is sent to the
+    // VocaKey server, the model and the certificate switch are that server's own, and the key is kept for the service
+    // Use my server starts from
     const stray = moded(
       { used: true, name: 'N', lang: 'de', url: D.url, model: 'gpt-transcribe', key: 'sk-stray', insecure: true },
       D,

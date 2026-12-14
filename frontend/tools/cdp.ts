@@ -169,8 +169,7 @@ async function serve() {
         const c = JSON.parse(body);
         hide(c.ssid, '«ssid»');
         hide(c.pass, '«wifi-password»');
-        // Every profile's key (and, from firmware before profiles, the one key)
-        hide(c.key, '«api-key»');
+        // Every profile's key
         if (Array.isArray(c.profiles)) c.profiles.forEach((p: any, k: number) => hide(p?.key, k ? `«api-key-${k + 1}»` : '«api-key»'));
       } catch {}
     }
