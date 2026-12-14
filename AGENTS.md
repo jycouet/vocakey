@@ -52,7 +52,7 @@ cd web && bun install                       # once, and after bun.lock changes
 cd web && bun run dev                       # the website, and the transcription API with the mock engine (no model);
                                             # its installer flashes what release.sh put in static/firmware/
 cd web && bun run check                     # svelte-check; CI runs it
-cd web && bun run test                      # the transcription API's unit tests (mock engine, ~6 s)
+cd web && bun run test                      # the transcription API's unit tests (mock engine, ~10 s)
 cd web && bun run build                     # -> web/build/, a Bun server, for the domain root (BASE_PATH for a prefix)
 cd web && bun run preview                   # that server on :3000 with the mock engine (bun run start: with the model)
 cd web && bun run check:links               # every link in the built pages

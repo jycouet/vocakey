@@ -178,10 +178,10 @@ describe('the API on the built server', () => {
 });
 
 describe('the queue, one address and a client that leaves', () => {
-	// Behind a proxy, as in production; every transcription takes 400 ms
+	// Behind a proxy, as in production; every transcription takes 600 ms
 	let site: Site;
 	beforeAll(async () => {
-		site = await serve({ ADDRESS_HEADER: 'X-Forwarded-For', XFF_DEPTH: '1', STT_MOCK_COST: '0.4' });
+		site = await serve({ ADDRESS_HEADER: 'X-Forwarded-For', XFF_DEPTH: '1', STT_MOCK_COST: '0.6' });
 		await until(async () => (await health(site)).ready);
 	});
 	afterAll(() => site.stop());

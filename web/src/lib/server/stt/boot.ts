@@ -51,7 +51,8 @@ export async function stopStt(): Promise<void> {
 	await running.service.stop();
 }
 
-async function loadEngine(settings: SttSettings, log: (message: string) => void): Promise<Engine> {
+/** The engine the settings name, loaded. */
+async function engineFor(settings: SttSettings, log: (message: string) => void): Promise<Engine> {
 	if (settings.engine === 'mock') return new MockEngine(settings.mock);
 	// Only here, so that the mock needs neither the model nor the runtime that runs it
 	const [{ ensureModel }, { loadEngine }] = await Promise.all([import('./model.ts'), import('./engine.ts')]);
@@ -70,7 +71,7 @@ async function boot(
 	for (let attempt = 0; !stopped.aborted; attempt++) {
 		try {
 			await service.start();
-			const engine = await loadEngine(settings, log);
+			const engine = await engineFor(settings, log);
 			if (stopped.aborted) {
 				await engine.close();
 				return;

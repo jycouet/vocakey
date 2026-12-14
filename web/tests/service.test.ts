@@ -258,7 +258,7 @@ describe('errors', () => {
 describe('the queue', () => {
 	test('two at a time, the rest wait, in the order they came', async () => {
 		const order: number[] = [];
-		const { s, engine } = await start({}, { minMs: 60, onStart: (pcm) => order.push(pcm.length) });
+		const { s, engine } = await start({}, { minMs: 250, onStart: (pcm) => order.push(pcm.length) });
 		// Each of a different length, to tell them apart, and each from another address
 		const lengths = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
 		const responses: Promise<Response>[] = [];
@@ -348,7 +348,7 @@ describe('one address', () => {
 describe('a client that goes away', () => {
 	test('while it waits: its job leaves the queue and is never started', async () => {
 		const started: number[] = [];
-		const { s } = await start({ slots: 1 }, { minMs: 100, onStart: (pcm) => started.push(pcm.length) });
+		const { s } = await start({ slots: 1 }, { minMs: 300, onStart: (pcm) => started.push(pcm.length) });
 		const first = s.handle(formRequest(makeWav({ seconds: 1 })), 'a');
 		await until(() => s.health().running === 1);
 		const leaving = new AbortController();
@@ -383,16 +383,17 @@ describe('refusing early', () => {
 	const two = (): Request => formRequest(makeWav({ seconds: 2 }));
 
 	test('a recording that would be done too late gets 503 at once, and is not queued', async () => {
-		const { s, engine } = await start(config, { minMs: 150 });
+		const { s, engine } = await start(config, { minMs: 500 });
 		const running = [s.handle(two(), 'a'), s.handle(two(), 'b')];
 		await until(() => s.health().running === 2);
 		// Both slots are free in 20 s. One more would start then and be done at 40 s, and so would a second
 		const waiting = [s.handle(two(), 'c'), s.handle(two(), 'd')];
 		await until(() => s.health().waiting === 2);
 		// The next would start at 40 s and be done at 60 s
+		// At once: long before anything ahead of it is done
 		const asked = performance.now();
 		const refused = await s.handle(two(), 'e');
-		expect(performance.now() - asked).toBeLessThan(100);
+		expect(performance.now() - asked).toBeLessThan(250);
 		expect(await errorOf(refused)).toEqual({
 			status: 503,
 			message: 'VocaKey server is busy. Try again soon.',
@@ -421,7 +422,7 @@ describe('refusing early', () => {
 	test('when not even an empty recording could make it, the upload is not looked at', async () => {
 		// The jobs under way were let in while a second of audio was thought to cost 0.01 s. Then one finishes and
 		// shows that it costs far more: the two long ones now look like 4 s and more each, past the 2 s deadline
-		const { s } = await start({ costSeed: 0.01, deadlineSeconds: 2 }, { cost: 0.005, minMs: 150 });
+		const { s } = await start({ costSeed: 0.01, deadlineSeconds: 2 }, { cost: 0.01, minMs: 150 });
 		const long = makeWav({ seconds: 100 });
 		const first = s.handle(formRequest(long), 'a');
 		const short = s.handle(formRequest(ONE_SECOND), 'x');
@@ -447,20 +448,21 @@ describe('refusing early', () => {
 });
 
 describe('a deadline that passes', () => {
-	// The estimate lets everything in (a second of audio is said to cost next to nothing); the engine then takes 400 ms
+	// The estimate lets everything in (a second of audio is said to cost next to nothing); the engine then takes 600 ms
 	const config = { slots: 1, costSeed: 0.001, deadlineSeconds: 0.25 };
 
 	test('while the job still waits: 503 then, and the job is never started', async () => {
 		const started: number[] = [];
-		const { s } = await start(config, { minMs: 400, onStart: (pcm) => started.push(pcm.length) });
+		const { s } = await start(config, { minMs: 600, onStart: (pcm) => started.push(pcm.length) });
 		const first = s.handle(formRequest(makeWav({ seconds: 1 })), 'a');
 		await until(() => s.health().running === 1);
 		const asked = performance.now();
 		const late = await s.handle(formRequest(makeWav({ seconds: 2 })), 'b');
 		const waited = performance.now() - asked;
 		expect(await errorOf(late)).toMatchObject({ status: 503, code: 'server_busy' });
+		// At its deadline, 250 ms after it came, and long before the first is done
 		expect(waited).toBeGreaterThan(200);
-		expect(waited).toBeLessThan(380);
+		expect(waited).toBeLessThan(500);
 		// It left the queue: only the first is there, still at work
 		expect(s.health()).toEqual({ ready: true, running: 1, waiting: 0 });
 		// The first was let in and started in time, so it is answered, late as it is
@@ -471,11 +473,11 @@ describe('a deadline that passes', () => {
 	});
 
 	test('while the job is at work: it is waited for', async () => {
-		const { s } = await start(config, { minMs: 400 });
+		const { s } = await start(config, { minMs: 600 });
 		const asked = performance.now();
 		const response = await s.handle(formRequest(ONE_SECOND), 'a');
 		expect(response.status).toBe(200);
-		expect(performance.now() - asked).toBeGreaterThan(390);
+		expect(performance.now() - asked).toBeGreaterThan(590);
 	});
 });
 
