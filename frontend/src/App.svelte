@@ -617,8 +617,8 @@
           ></i
         >Display
       </h2>
-      <!-- The values are orient_t's stored integers (2 and 3 are retired; the device reads them back as 0 and 1).
-           The names are the device's own, from Display, Rotation. -->
+      <!-- The values are orient_t's stored integers (main/config_store.h). The names are the device's own, from
+           Display, Rotation. -->
       <div class="f s">
         <select id="orient" name="orient" bind:value={orient}>
           <option value="0">Upright</option>

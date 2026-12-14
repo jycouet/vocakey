@@ -1151,8 +1151,7 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
         }
     }
     /* Same rule: a missing or bogus value is the default (upright), never a
-     * reason to refuse the save. A retired landscape value from a page cached
-     * by older firmware becomes its portrait counterpart. */
+     * reason to refuse the save. */
     if (nor > 0) {
         cfg.orientation = config_orient_from_int(atoi(orbuf));
     }

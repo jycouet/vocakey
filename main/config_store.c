@@ -93,14 +93,7 @@ static uint32_t s_phrases_gen;
 
 orient_t config_orient_from_int(int value)
 {
-    switch (value) {
-    case ORIENT_FLIPPED:
-    case ORIENT_LEGACY_LANDSCAPE_FLIPPED: return ORIENT_FLIPPED;
-    case ORIENT_AUTO:                     return ORIENT_AUTO;
-    case ORIENT_UPRIGHT:
-    case ORIENT_LEGACY_LANDSCAPE:
-    default:                              return ORIENT_UPRIGHT;
-    }
+    return value == ORIENT_FLIPPED || value == ORIENT_AUTO ? (orient_t)value : ORIENT_UPRIGHT;
 }
 
 /* A string field into out (cap bytes, never more). Nothing stored reads as
@@ -209,8 +202,7 @@ static esp_err_t load_locked(app_config_t *cfg)
         }
         cfg->send_key = (send_key_t)sk;
 
-        /* Absent means upright; a legacy landscape value becomes its portrait
-         * counterpart here, so nothing downstream ever sees one. */
+        /* Absent means upright, and so does a number that is not a value. */
         uint8_t orient = ORIENT_UPRIGHT;
         if (nvs_get_u8(h, K_ORIENT, &orient) != ESP_OK) {
             orient = ORIENT_UPRIGHT;

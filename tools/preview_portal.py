@@ -646,7 +646,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
         try:
             o = int(f["orient"] or 0)
-            new["orient"] = {2: 0, 3: 1}.get(o, o if o in (0, 1, 4) else 0)
+            new["orient"] = o if o in (0, 1, 4) else 0  # config_orient_from_int()
         except ValueError:
             pass
         new["pass"] = f["pass"] or (old["pass"] if new["ssid"] == old["ssid"] and not f["clearpass"] else "")

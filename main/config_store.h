@@ -72,24 +72,17 @@ typedef enum {
 
 /* Which way up the screen is. Stored as a small integer, so the values never
  * change and new ones only ever append. 0 is the default, which is also what a
- * device with no stored value (or a blank NVS) reads back.
- *
- * 2 and 3 are landscape values that older firmware may have stored. There is
- * no landscape mode, so they are placeholders: config_load() (and
- * config_orient_from_int()) turn them into ORIENT_UPRIGHT and ORIENT_FLIPPED,
- * and the next save writes that back. Nothing else ever sees them. */
+ * device with no stored value (or a blank NVS) reads back. 2 and 3 are not
+ * values: ORIENT_AUTO is stored as 4. */
 typedef enum {
-    ORIENT_UPRIGHT = 0,          /* the panel's native portrait frame */
-    ORIENT_FLIPPED = 1,          /* the same, turned 180 degrees */
-    ORIENT_LEGACY_LANDSCAPE = 2, /* reads back as ORIENT_UPRIGHT */
-    ORIENT_LEGACY_LANDSCAPE_FLIPPED = 3, /* reads back as ORIENT_FLIPPED */
-    ORIENT_AUTO = 4,             /* the accelerometer picks upright or flipped */
+    ORIENT_UPRIGHT = 0, /* the panel's native portrait frame */
+    ORIENT_FLIPPED = 1, /* the same, turned 180 degrees */
+    ORIENT_AUTO = 4,    /* the accelerometer picks upright or flipped */
     ORIENT_COUNT,
 } orient_t;
 
 /* Any stored or submitted integer as one of ORIENT_UPRIGHT, ORIENT_FLIPPED or
- * ORIENT_AUTO: the legacy values as above, anything out of range as
- * ORIENT_UPRIGHT. */
+ * ORIENT_AUTO: anything else as ORIENT_UPRIGHT. */
 orient_t config_orient_from_int(int value);
 
 /* A transcription profile (core/sttprof.h): a whole Transcription section. */
@@ -123,7 +116,7 @@ typedef struct {
      * through whatever layout it has set. */
     char kbd_layout[CONFIG_KBD_LAYOUT_CAP];
     send_key_t send_key;
-    orient_t orientation; /* never a legacy value after config_load() */
+    orient_t orientation; /* ORIENT_UPRIGHT, _FLIPPED or _AUTO after config_load() */
     /* "Update firmware without asking": a computer's request to restart into
      * the bootloader (core/updreq.h) is acted on at once, with no question on
      * the screen. Off by default, and off in a record that predates it: any
