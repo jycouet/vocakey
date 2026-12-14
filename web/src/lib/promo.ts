@@ -23,7 +23,8 @@ export interface Beat {
 	 * When the beat begins, s: its words come in. In the story (a beat with a chapter) it is also when the 3D story
 	 * reaches the chapter and the device's screen starts the chapter's scene, so the next beat must not come before
 	 * that scene has played (its length is in src/lib/screen/frames/manifest.json; tools/video/README.md says where
-	 * each is cut from). A beat lasts until the next one begins.
+	 * each is cut from). The story's last scene must have played sooner still: by when the story's device starts to
+	 * fade, DIP_OUT before the end card. A beat lasts until the next one begins.
 	 */
 	at: number;
 	/** The story chapter of the same id (story.ts), for the beats of the story; none on the end card. */
@@ -34,7 +35,8 @@ export interface Beat {
  * The beats, in order. The story's must follow the chapters in order, one after the other (the 3D story moves on one
  * chapter at a time, as when scrolled); the end card's come after them.
  *
- * Scene lengths, s (manifest.json): talk 3.52, type 3.28, send 3.0, undo 2.12, usb 2.6, pair 4.03.
+ * Scene lengths, s (manifest.json): talk 3.52, type 3.28, send 3.0, undo 2.12, usb 2.6, pair 4.03. The end card
+ * comes 4.4 s after pair: its scene, and then the dip (DIP_OUT), which must not begin on a screen still playing.
  */
 export const BEATS: readonly Beat[] = [
 	{ id: 'hello', at: 0.3, chapter: 'hello' },
@@ -45,7 +47,7 @@ export const BEATS: readonly Beat[] = [
 	{ id: 'usb', at: 16.0, chapter: 'usb' },
 	{ id: 'pair', at: 18.7, chapter: 'pair' },
 	// The end card
-	{ id: 'open', at: 22.9 },
+	{ id: 'open', at: 23.1 },
 	{ id: 'get', at: 26.3 }
 ];
 
@@ -143,8 +145,10 @@ const easeInOut = cubicBezier(0.65, 0, 0.35, 1);
 
 /**
  * Problems with the beats' timing, given each screen scene's length (s, from the frames' manifest): a story beat that
- * ends before its chapter's scene has played, which would cut the scene short. The first beat's scene is not played
- * (the screen comes on at rest). Checked when the page starts, so a scene cut again longer stops the film early.
+ * ends before its chapter's scene has played, which would cut the scene short. The story's last beat ends, for this,
+ * where the story's stage starts to fade (END_AT - DIP_OUT), not at the end card's beat: the end of its scene would
+ * otherwise play on a device that is fading out. The first beat's scene is not played (the screen comes on at rest).
+ * Checked when the page starts, so a scene cut again longer stops the film early.
  */
 export function timingProblems(sceneLength: (scene: string) => number | undefined): string[] {
 	const problems: string[] = [];
@@ -152,10 +156,13 @@ export function timingProblems(sceneLength: (scene: string) => number | undefine
 		const beat = STORY[i];
 		const scene = CHAPTERS[beat.index].screen;
 		const length = sceneLength(scene);
-		const k = BEATS.findIndex((b) => b.id === beat.id);
-		const room = (BEATS[k + 1]?.at ?? LENGTH) - beat.at;
+		const last = i === STORY.length - 1;
+		const room = (last ? END_AT - DIP_OUT : STORY[i + 1].at) - beat.at;
 		if (length !== undefined && room < length) {
-			problems.push(`${beat.id} lasts ${room.toFixed(2)} s but its screen scene (${scene}) ${length.toFixed(2)} s`);
+			problems.push(
+				`${beat.id} lasts ${room.toFixed(2)} s${last ? ' until the story fades' : ''} ` +
+					`but its screen scene (${scene}) ${length.toFixed(2)} s`
+			);
 		}
 	}
 	return problems;

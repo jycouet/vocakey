@@ -21,6 +21,8 @@
 //   --still S      only the frame at S seconds, as a PNG at --out (default: vocakey-promo-S.png in the system's temp
 //                  folder), to check a change in a minute instead of filming the whole
 //   --frames DIR   keep the frames (PNG) in DIR; otherwise they go in a temp folder that is removed at the end
+//   --encode-only  film nothing: encode the frames already in --frames DIR (0000.png, 0001.png, ... without a gap),
+//                  with the soundtrack as usual. For an encode that failed after the filming, which keeps its frames
 //   --jobs N       browsers filming at once, each its own run of frames (default 2)
 //
 // Headless Chromium has no GPU, so WebGL runs on SwiftShader (software): too slow to film in real time. So the page
@@ -31,7 +33,7 @@
 // jobs help less and less.
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +41,11 @@ import { parseArgs } from 'node:util';
 
 const W = 1920;
 const H = 1080;
+/**
+ * The film's frame rate, for --encode-only alone, which opens no page to ask it: FPS in src/lib/promo.ts. A film
+ * that is filmed takes the page's own (window.__promo.fps).
+ */
+const FPS = 30;
 /**
  * x264's constant quality: lower is better and larger. The frames are mostly flat paper with small type and fine 3D
  * detail; at 14 the type and the device's glass look as in the frames, and the film stays a few MB.
@@ -58,6 +65,7 @@ const { values: opts, positionals } = parseArgs({
 		remux: { type: 'boolean', default: false },
 		still: { type: 'string' },
 		frames: { type: 'string' },
+		'encode-only': { type: 'boolean', default: false },
 		jobs: { type: 'string', default: '2' }
 	}
 });
@@ -68,6 +76,7 @@ const ffmpeg =
 	process.env.FFMPEG ?? (existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : 'ffmpeg');
 const music = opts.music ? resolve(opts.music) : undefined;
 if (music && !existsSync(music)) fail(`no such file: ${music}`);
+if (opts['encode-only'] && !opts.frames) fail('--encode-only wants --frames DIR, the folder of frames to encode');
 const jobs = Math.max(1, Math.floor(Number(opts.jobs)) || 1);
 
 function defaultOut() {
@@ -180,14 +189,18 @@ async function film(dir) {
 		([a, b]) => a < b
 	);
 	let done = 0;
-	/** One job failed: the others stop at their next frame instead of filming on for nothing. */
+	/** One job failed, at its page's start or at a frame: the others stop at their next frame instead of filming on. */
 	let failed = false;
 	const progress = setInterval(() => process.stdout.write(`\r${done} / ${count} frames`), 2000);
+	let results;
 	try {
-		await Promise.all(
+		// Every job is waited for, whatever became of another (allSettled, not all, which would return at the first
+		// failure): when this is over no browser is still open, or still writing frames into a folder about to go
+		results = await Promise.allSettled(
 			runs.map(async ([from, to], k) => {
-				const session = k === 0 ? first : await open();
+				let session;
 				try {
+					session = k === 0 ? first : await open();
 					for (let i = from; i < to && !failed; i++) {
 						await shoot(session, i, join(dir, `${String(i).padStart(4, '0')}.png`));
 						done++;
@@ -196,7 +209,7 @@ async function film(dir) {
 					failed = true;
 					throw err;
 				} finally {
-					await session.close();
+					await session?.close();
 				}
 			})
 		);
@@ -205,7 +218,26 @@ async function film(dir) {
 		process.stdout.write('\n');
 		if (runs.length === 0) await first.close();
 	}
+	const broken = results.find((r) => r.status === 'rejected');
+	if (broken) throw broken.reason;
 	return { count, fps };
+}
+
+/**
+ * How many frames `dir` holds for --encode-only: 0000.png, 0001.png, ... as a film leaves them, with none missing
+ * (ffmpeg would stop at the gap and encode a shorter film without a word).
+ */
+function framesIn(dir) {
+	if (!existsSync(dir)) fail(`--encode-only: no such folder: ${dir}`);
+	const names = new Set(readdirSync(dir).filter((name) => /^\d{4,}\.png$/.test(name)));
+	if (names.size === 0) fail(`--encode-only: no frames (0000.png, 0001.png, ...) in ${dir}`);
+	for (let i = 0; i < names.size; i++) {
+		const name = `${String(i).padStart(4, '0')}.png`;
+		if (!names.has(name)) {
+			fail(`--encode-only: ${dir} has ${names.size} frames but no ${name}: they must run from 0000.png without a gap`);
+		}
+	}
+	return names.size;
 }
 
 async function still(at, out) {
@@ -341,23 +373,36 @@ async function main() {
 		checkFfmpeg();
 		const out = resolve(opts.out ?? defaultOut());
 		const frames = opts.frames ? resolve(opts.frames) : mkdtempSync(join(tmpdir(), 'promo-video-'));
-		mkdirSync(frames, { recursive: true });
 		// A temp folder of frames goes however the run ends: Ctrl-C included, where Playwright closes the browsers and
-		// exits without returning here (and during the encode, ffmpeg gets the same signal and stops)
+		// exits without returning here (during the encode, ffmpeg gets the same signal: below)
 		let keep = !!opts.frames;
 		process.on('exit', () => {
 			if (!keep) rmSync(frames, { recursive: true, force: true });
 		});
 		process.on('SIGINT', () => process.exit(130));
-		const started = Date.now();
-		const { count, fps } = await film(frames);
-		console.log(`filmed ${count} frames in ${((Date.now() - started) / 60_000).toFixed(1)} min`);
+		let count = 0;
+		let fps = FPS;
+		if (opts['encode-only']) {
+			count = framesIn(frames);
+		} else {
+			mkdirSync(frames, { recursive: true });
+			const started = Date.now();
+			({ count, fps } = await film(frames));
+			console.log(`filmed ${count} frames in ${((Date.now() - started) / 60_000).toFixed(1)} min`);
+		}
 		try {
 			encode(frames, count, fps, out);
 		} catch (err) {
+			// Ctrl-C: the terminal sends it to ffmpeg as well, which stops with status 255 (or dies of the signal), and
+			// this process hears of its own only after ffmpeg has returned. An interrupt, not a failed encode: the temp
+			// frames go, as when the filming is interrupted
+			if (err.signal === 'SIGINT' || err.status === 255) process.exit(130);
 			// Minutes of filming are not thrown away for an encode that can be run again
 			keep = true;
-			fail(`the encode failed, the frames are kept in ${frames}: ${err.message}`);
+			fail(
+				`the encode failed, the frames are kept in ${frames} ` +
+					`(to encode them again: --frames ${frames} --encode-only): ${err.message}`
+			);
 		}
 		report(out);
 	}

@@ -47,10 +47,11 @@ export interface ScreenPlayer {
 	 */
 	still(scene: ScreenScene): string;
 	/**
-	 * Loads every scene's frames now (without reduced motion; with it, every still), not as the story comes near them.
-	 * Resolves once all are in, so that each scene plays from its first frame the moment the chapter asks for it;
-	 * rejects, naming them, if any could not be loaded. For a capture that must not depend on how fast files arrive
-	 * (routes/promo/): the page itself never calls it.
+	 * Loads every scene's still and, without reduced motion, its frames now, not as the story comes near them.
+	 * Resolves once all are in, so that the screen comes on from the first scene's still and each scene plays from its
+	 * first frame the moment the chapter asks for it; rejects, naming the scenes, if a still or the frames of any could
+	 * not be loaded. For a capture that must not depend on how fast files arrive (routes/promo/): the page itself never
+	 * calls it.
 	 */
 	preload(): Promise<void>;
 	dispose(): void;

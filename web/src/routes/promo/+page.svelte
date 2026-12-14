@@ -165,13 +165,15 @@
 			const head = el.querySelector<HTMLElement>('.head');
 			if (!head) continue;
 			const size = parseFloat(getComputedStyle(head).fontSize);
-			// The column's width and the lines' widths as drawn, both scaled alike in a preview that shrinks the artboard
-			const room = head.getBoundingClientRect().width;
+			// In the artboard's own pixels, whatever scale a preview shows it at, so that a preview's sizes are the film's:
+			// the column's width as laid out, and the lines' widths as drawn, taken back from the artboard's scale
+			const scale = artboard.getBoundingClientRect().width / W;
+			const room = head.offsetWidth;
 			let widest = 0;
 			for (const line of head.querySelectorAll('.line')) {
 				const range = document.createRange();
 				range.selectNodeContents(line);
-				widest = Math.max(widest, range.getBoundingClientRect().width);
+				widest = Math.max(widest, range.getBoundingClientRect().width / scale);
 			}
 			// A little to spare for the italic's overhang
 			if (widest > 0) next[el.dataset.beat as BeatId] = Math.min(HEADLINE_MAX, Math.floor((size * room * 0.97) / widest));
@@ -195,8 +197,10 @@
 		/** Preview: performance.now() at the film's frame 0, as the real-time playback counts it. */
 		let origin = 0;
 
+		/** The preview's smallest scale: a window too short for the line under the artboard would ask for none, or less. */
+		const FIT_MIN = 0.05;
 		const resize = (): void => {
-			fit = video ? 1 : Math.min(1, innerWidth / W, (innerHeight - 40) / H);
+			fit = video ? 1 : Math.max(FIT_MIN, Math.min(1, innerWidth / W, (innerHeight - 40) / H));
 		};
 		resize();
 		addEventListener('resize', resize);
@@ -226,16 +230,20 @@
 		}
 
 		async function setup(): Promise<void> {
-			const [sa, sb] = await Promise.all([
+			// Both are waited for, whatever became of the other (allSettled): one that was built is never left behind
+			const built = await Promise.allSettled([
 				createStage(hostA, { player: a, getChapter: () => chapter, reducedMotion: false, manual: true }),
 				createStage(hostB, { player: b, getChapter: () => 0, reducedMotion: true, manual: true, sway })
 			]);
-			// The page went while they were being built (cleanup found none to destroy), or one could not be built
-			if (gone || !sa || !sb) {
+			const [sa, sb] = built.map((r) => (r.status === 'fulfilled' ? r.value : null));
+			const broken = built.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+			// The page went while they were being built (cleanup found none to destroy), or one could not be built (no
+			// WebGL 2) or failed: the other, if it was built, goes too
+			if (gone || broken || !sa || !sb) {
 				sa?.destroy();
 				sb?.destroy();
 				if (gone) return;
-				throw new Error('no WebGL 2');
+				throw broken ? broken.reason : new Error('no WebGL 2');
 			}
 			stageA = sa;
 			stageB = sb;
@@ -267,11 +275,15 @@
 				return;
 			}
 
+			// ?t=S opens it paused at S seconds, 0 too (and a ?t that is no time, at 0); only without ?t does it play
+			const paused = params.has('t');
 			const at = Number(params.get('t'));
 			if (at > 0) await seek(Math.round(at * FPS));
+			// The page went during the seek (a long one takes a while): no loop is started for nobody to stop
+			if (gone) return;
 			draw();
 			ready = true;
-			playing = !(at > 0);
+			playing = !paused;
 			origin = performance.now() - (frame / FPS) * 1000;
 			const loop = (now: number): void => {
 				raf = requestAnimationFrame(loop);
@@ -291,6 +303,8 @@
 		}
 
 		function fail(err: unknown): void {
+			// The page has gone: what fails after that (a load its players' dispose() cut short) is nothing to report
+			if (gone) return;
 			failed = err instanceof Error ? err.message : String(err);
 			(window as PromoWindow).__promoError = failed;
 			console.error('promo:', err);
@@ -308,6 +322,9 @@
 		};
 		const restart = (): void => location.assign(location.pathname);
 		const onKey = (e: KeyboardEvent): void => {
+			// Not while it is filmed, and not the browser's own keys: Cmd+R or Ctrl+R reloads the page as it is, with
+			// its ?t, and must not also start it again without
+			if (video || e.metaKey || e.ctrlKey || e.altKey) return;
 			if (e.key === ' ') {
 				e.preventDefault();
 				toggle();
