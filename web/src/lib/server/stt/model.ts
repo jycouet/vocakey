@@ -110,12 +110,15 @@ function writeVerified(dir: string, verified: Record<string, Verified>): void {
 	}
 }
 
-/** Downloads a file to a temporary name, hashing it on the way, and returns that name. Throws on a wrong file. */
+/**
+ * Downloads a file to a temporary name, hashing it on the way, and returns that name once it is on the disk.
+ * Throws on a wrong file, and leaves nothing behind then.
+ */
 async function download(file: ModelFile, url: string, dir: string): Promise<string> {
 	const temporary = path.join(dir, `${file.name}.part-${process.pid}-${Math.random().toString(36).slice(2, 10)}`);
 	const stalled = new AbortController();
 	let timer = setTimeout(() => stalled.abort(), STALL_MS);
-	const out = fs.createWriteStream(temporary);
+	const out = await fs.promises.open(temporary, 'w');
 	try {
 		const response = await fetch(url, { signal: stalled.signal, redirect: 'follow' });
 		if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
@@ -127,18 +130,19 @@ async function download(file: ModelFile, url: string, dir: string): Promise<stri
 			size += chunk.length;
 			if (size > file.size) throw new Error(`longer than its ${file.size} bytes`);
 			hash.update(chunk);
-			// the disk sets the pace: wait when its buffer is full
-			if (!out.write(chunk)) await new Promise<void>((resolve) => out.once('drain', () => resolve()));
+			await out.appendFile(chunk);
 		}
-		await new Promise<void>((resolve, reject) => out.end((error?: Error | null) => (error ? reject(error) : resolve())));
 		if (size !== file.size) throw new Error(`${size} bytes, not ${file.size}`);
 		const sha256 = hash.digest('hex');
 		if (sha256 !== file.sha256) throw new Error(`SHA-256 ${sha256}, not ${file.sha256}`);
+		// on the disk before it gets its name: a power cut must not leave the name on a file without its bytes
+		await out.sync();
+		await out.close();
 		return temporary;
 	} catch (error) {
-		out.destroy();
+		await out.close().catch(() => {});
 		fs.rmSync(temporary, { force: true });
-		throw error;
+		throw stalled.signal.aborted ? new Error(`no data for ${STALL_MS / 1000} s`) : error;
 	} finally {
 		clearTimeout(timer);
 	}
