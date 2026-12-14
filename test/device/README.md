@@ -27,8 +27,17 @@ The rules of `tools/video/README.md` ("Safety first") hold here too. In short:
 - Never `pwr`, `power`, `boot`, `flip`; `pwr long`/`pwr edge` only in demo mode. `perf_run.py` refuses to send them.
 - **`kbd type` types into the paired computer.** Only with the owner's say-so and a scratch editor focused on that
   computer. `perf_run.py` never sends it.
-- `stt bench` uploads to the configured endpoint with the owner's key. It is allowed for latency measurements; keep
-  it to about 20 minutes of audio per session. One `perf_run.py run` uploads 3 × 5 s + 3 × 30 s = 105 s.
+- `stt bench` uploads to the endpoint of the profile in use, with the owner's key when that is a service of their
+  own. It is allowed for latency measurements; keep it to about 20 minutes of audio per session. One `perf_run.py
+  run` uploads 3 × 5 s + 3 × 30 s = 105 s.
+- **Not to the VocaKey server.** A board that was erased, or never given a service, is on the firmware's default:
+  the VocaKey server (vocakey.dev), the project's free server, which everyone's devices share. `perf_run.py` does
+  not send `stt bench` while the console's last `config:` line names that server's host (however the endpoint is
+  spelled), or while it has named no endpoint: a `run` stops right after the boot and says so. Put a profile of your
+  own in use first (the settings page: **Use my server**), or measure the rest with `--no-stt`. `--vocakey-server`
+  sends the benches there all the same, for when that server is what is being measured: its connect and answer
+  times are another service's, and do not compare with runs made against OpenAI. Typed at the console by hand,
+  `stt bench` has no such check.
 - The console shows the network's name, addresses and the key's last characters (`config:` line). `perf_run.py`
   takes them out of the logs it stores (`NAME.log`); keep them out of anything shared anyway.
 
@@ -282,8 +291,10 @@ the pace.
 Run it with esptool's Python, which has pyserial: `PY=~/.local/share/uv/tools/esptool/bin/python`.
 
 CI has no board: it compiles the script and runs its `--help` and every subcommand's (with pyserial installed), so
-argument parsing must not open the port. The firmware side (`perf_bench.c`, the bench commands) is compiled by CI's
-bring-up build.
+argument parsing must not open the port. Then `test/device/perf_run_test.py`, which needs no board either (nor
+pyserial: `python3 test/device/perf_run_test.py`): where a bench would upload, read from the console's lines, and
+that `stt bench` is refused at the VocaKey server, on the cases `test/host/test_vkserver.c` holds the firmware's own
+`vkserver_host()` to. The firmware side (`perf_bench.c`, the bench commands) is compiled by CI's bring-up build.
 
 ### `run`: one boot, everything measured
 
@@ -297,7 +308,8 @@ $PY test/device/perf_run.py run -o build-perf-x/var-1.json --label var
    covers those 10 s (the first covers the whole boot).
 3. The Transcribing screen up (`ui state transcribing`), as in a dictation, and `sys`: unless the CPU is at 240 MHz,
    no benches (`stt_cpu_mhz` in the JSON). Then `stt bench 3 5 3` and `stt bench 3 30 3` (`--stt`, `--stt-secs`,
-   `--gap`, `--stt-db` for DB; `--no-stt` skips them).
+   `--gap`, `--stt-db` for DB; `--no-stt` skips them). With the board on the VocaKey server the run has stopped
+   at step 1, unless `--vocakey-server` or `--no-stt` was given (Safety first, above).
 4. `sys` again: the lowest internal heap the uploads left (`lowest ever`), and the CPU still at 240 MHz. Then the
    real screen back (`ui state real`).
 5. Demo mode on (confirmed), the screens' made-up world (`tools/video/scene.py`'s), then for each of Ready,

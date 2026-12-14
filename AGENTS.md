@@ -41,8 +41,10 @@ tools/idf.sh size --format json2 --output-file build/size.json \
     && python3 tools/size_report.py build --size-json build/size.json   # CI's size report on build/ (ceilings: tools/size_budget.json)
 
 # The measurement harness (test/device/README.md), on a bring-up board: boot, heap, stacks, CPU, uploads
-# (`stt bench`, never types), frame rate into JSON; compare runs; screen snapshots. With esptool's Python (pyserial)
+# (`stt bench`, never types), frame rate into JSON; compare runs; screen snapshots. With esptool's Python (pyserial).
+# It refuses to bench a board whose endpoint is the VocaKey server (--vocakey-server, or --no-stt for the rest)
 ~/.local/share/uv/tools/esptool/bin/python test/device/perf_run.py run -o build-perf-x/run-1.json
+python3 test/device/perf_run_test.py        # what of the harness needs no board: where a bench uploads, and that rule
 cd test/host && make equiv-clips            # the level stage vs its frozen copy, on scripts/audio-tap/clips/ (local)
 cd test/host && make equiv-mutants          # broken copies of the streamed level stage that test_cleanup_equiv must fail
 
@@ -57,9 +59,10 @@ build/assets-venv/bin/python tools/site_screens.py   # build/video/takes-site/<s
 passed on macOS and failed CI).
 
 CI (`deploy.yml`) runs the host tests and a smoke test of the measurement harness (`perf_run.py` compiles; its
-`--help` and every subcommand's parse), and the settings page's job: `bun run build`, whose page both firmware builds
-take as an artifact, then `typecheck`, `test` and `e2e`. Then two firmware builds run in parallel (on a pull request a
-third, main's, for the size report's comparison, below), and both refuse to build if `main/secrets.h` exists:
+`--help` and every subcommand's parse; `perf_run_test.py`), and the settings page's job: `bun run build`, whose page
+both firmware builds take as an artifact, then `typecheck`, `test` and `e2e`. Then two firmware builds run in parallel
+(on a pull request a third, main's, for the size report's comparison, below), and both refuse to build if
+`main/secrets.h` exists:
 
 - The bring-up build is the only one that compiles the harness's firmware side and the debug code. Nothing of it
   is published.

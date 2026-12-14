@@ -5,7 +5,7 @@ snapshots with their own compare.
 
   PY=~/.local/share/uv/tools/esptool/bin/python          # has pyserial; nothing else is needed
   $PY test/device/perf_run.py run -o DIR/NAME.json [--label L] [--stt N] [--stt-secs 5,30] [--gap S] [--stt-db DB]
-                                                          [--settle S] [--no-stt] [--no-frames]
+                                                          [--settle S] [--no-stt] [--no-frames] [--vocakey-server]
   $PY test/device/perf_run.py shots -o DIR [--label L]
   $PY test/device/perf_run.py compare A.json B.json ...           one column per file
   $PY test/device/perf_run.py compare base=DIR_A var=DIR_B ...    one column per group: medians over its runs
@@ -33,6 +33,12 @@ Safety (tools/video/README.md, "Safety first"): only a bring-up build is ever re
 USB-Serial-JTAG one, 303a:1001, and the boot must say USB HID is disabled); synthetic touches go out only after the
 board has confirmed demo=1; `pwr`, `power`, `boot`, `flip` and `kbd` are never sent (`pwr long`/`pwr edge` only in
 demo mode: they show the countdown and nothing else); demo mode is switched off at the end, and confirmed off.
+
+`stt bench` uploads to the endpoint of the profile in use. A board that was erased, or never given a service, is on
+the VocaKey server (vocakey.dev, the firmware's default): the project's free server, which a `run` would send 105 s
+of audio, and whose times do not compare with runs against another service. So `stt bench` is not sent while the
+console's last `config:` line names that server's host, or while it has named no endpoint: `run` stops, right after
+the boot. --vocakey-server sends it all the same; --no-stt measures the rest.
 """
 import argparse
 import glob
@@ -64,6 +70,53 @@ DEMO_WORLD = [
 
 class Refused(Exception):
     pass
+
+
+# -------------------------------------------------------------------------------------------- where a bench uploads
+
+VOCAKEY_HOST = "vocakey.dev"  # VKSERVER_HOST in components/core/include/core/vkserver.h
+
+# config_load()'s line (main/config_store.c), logged at every load of the settings: the profile in use and its
+# endpoint, the default spelled out. The network's name comes first and may hold anything; the endpoint and the
+# model hold no space
+CONFIG = re.compile(r"\bconfig: ssid=.* profile=\d+ stt_url=(\S+)(?: \(any certificate\))? stt_model=\S+ language=")
+
+
+def vocakey_host(url):
+    """Whether an endpoint is at the VocaKey server's host, whatever its scheme, port and path and however the host
+    is spelled: vkserver_host() in components/core/vkserver.c, which perf_run_test.py holds this to."""
+    m = re.match(r"[A-Za-z0-9+.-]*://", url)
+    authority = re.split(r"[/?#]", url[m.end():] if m else url, maxsplit=1)[0]
+    host = authority.rsplit("@", 1)[-1].split(":", 1)[0]
+    if host.endswith("."):
+        host = host[:-1]
+    return host.lower() == VOCAKEY_HOST
+
+
+def bench_endpoint(lines):
+    """Where `stt bench` would upload: the endpoint in the console's last `config:` line, or None if it has had
+    none. lines: (host_s, text)."""
+    for _, t in reversed(lines):
+        m = CONFIG.search(t)
+        if m:
+            return m.group(1)
+    return None
+
+
+def bench_refusal(lines, vocakey_server):
+    """Why `stt bench` is not to be sent now, or None. The VocaKey server is the project's free server, and the
+    firmware's default: a board that was erased is on it. A run's 105 s of audio is not sent there unasked
+    (vocakey_server: --vocakey-server), and its times would not compare with runs against another service."""
+    url = bench_endpoint(lines)
+    if url is None:
+        return ("the console has not said where `stt bench` would upload (no `config:` line with the endpoint): "
+                "not sent. --no-stt measures the rest")
+    if vocakey_host(url) and not vocakey_server:
+        return (f"the board's endpoint is the VocaKey server ({VOCAKEY_HOST}), the project's free server: `stt bench` "
+                "is not sent there unasked, and its times would not compare with runs against another service. Put "
+                "a profile of your own in use (the settings page: Use my server), or pass --no-stt to measure the "
+                "rest, or --vocakey-server to upload to it all the same")
+    return None
 
 
 # ---------------------------------------------------------------------------------------------------------- the port
@@ -120,6 +173,7 @@ class Dev:
         self.lines = []  # (host monotonic s, text)
         self.demo = False
         self._leaving = False  # demo_off() is sending `ui demo 0`
+        self.vocakey_server = False  # --vocakey-server: `stt bench` may upload to the VocaKey server
         self.redact = Redactor()
         self.log = open(log_path, "w") if log_path else None
 
@@ -181,6 +235,10 @@ class Dev:
             raise Refused(f"a touch outside demo mode: {line}")
         if w[:2] == ["ui", "demo"] and w[2:] != ["1"] and not self._leaving:
             raise Refused(f"demo mode goes off only through demo_off(): {line}")
+        if w[:2] == ["stt", "bench"]:
+            why = bench_refusal(self.lines, self.vocakey_server)
+            if why:
+                raise Refused(why)
         self.note(f"> {line}")
         self.ser.write((line + "\n").encode())
         self.ser.flush()
@@ -565,6 +623,7 @@ def cmd_run(a):
     log_path = os.path.splitext(a.out)[0] + ".log"
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     dev = Dev(port, log_path)
+    dev.vocakey_server = a.vocakey_server
     res = {"kind": "run", "label": a.label, "date": time.strftime("%Y-%m-%d %H:%M:%S"),
            "stt_runs": a.stt, "stt_secs": a.stt_secs, "gap_s": a.gap, "stt_db": a.stt_db}
     try:
@@ -572,6 +631,11 @@ def cmd_run(a):
         start, b = boot(dev)
         res["boot"] = b
         print(f"  {b.get('version')}: Ready at {b['ms'].get('ready')} ms")
+        # Where the benches would upload, said by the boot: a run that may not bench stops here, not three minutes
+        # in (Dev.send() holds every `stt bench` to the same rule, at the moment it is sent)
+        why = None if a.no_stt else bench_refusal(dev.lines[start:], a.vocakey_server)
+        if why:
+            raise Refused(why)
         ready_host = dev.lines[wait_ready(dev, start)][0]
         wait = a.settle - (time.monotonic() - ready_host)
         print(f"waiting {max(0, wait):.0f} s at Ready ...")
@@ -1049,8 +1113,7 @@ def fmt(v):
     return str(int(v))
 
 
-def main():
-    sys.stdout.reconfigure(line_buffering=True)  # progress shows as it happens, piped or not
+def arguments():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-p", "--port")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1065,6 +1128,8 @@ def main():
     r.add_argument("--settle", type=float, default=30, help="seconds at Ready before measuring (default 30)")
     r.add_argument("--no-stt", action="store_true")
     r.add_argument("--no-frames", action="store_true")
+    r.add_argument("--vocakey-server", action="store_true", help="bench even if the board's endpoint is the VocaKey "
+                   "server (vocakey.dev, the firmware's default): refused otherwise")
     s = sub.add_parser("shots")
     s.add_argument("-o", "--out", required=True, help="a directory")
     s.add_argument("--label", default="")
@@ -1079,9 +1144,17 @@ def main():
     li.add_argument("--secs", type=float, default=0, help="stop after this long (default: at Ctrl-C)")
     ty = sub.add_parser("typing")
     ty.add_argument("logs", nargs="+")
-    a = ap.parse_args()
-    {"run": cmd_run, "shots": cmd_shots, "compare": cmd_compare, "compare-shots": cmd_compare_shots,
-     "listen": cmd_listen, "typing": cmd_typing}[a.cmd](a)
+    return ap.parse_args()
+
+
+def main():
+    sys.stdout.reconfigure(line_buffering=True)  # progress shows as it happens, piped or not
+    a = arguments()
+    try:
+        {"run": cmd_run, "shots": cmd_shots, "compare": cmd_compare, "compare-shots": cmd_compare_shots,
+         "listen": cmd_listen, "typing": cmd_typing}[a.cmd](a)
+    except Refused as e:
+        sys.exit(f"refused: {e}")
 
 
 if __name__ == "__main__":

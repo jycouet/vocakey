@@ -44,8 +44,10 @@ jobs:
       # The measurement harness (test/device/perf_run.py) only ever runs against a
       # board, so here it is only compiled and started: the top-level --help and
       # every subcommand's, which builds the whole command line. pyserial, its one
-      # dependency, goes into a throwaway venv.
-      - name: The measurement harness compiles and its command line parses
+      # dependency, goes into a throwaway venv. Then what of it needs no board
+      # (perf_run_test.py): that it never benches against the VocaKey server
+      # unasked.
+      - name: The measurement harness compiles, its command line parses, and it spares the VocaKey server
         run: |
           python3 -m venv "$RUNNER_TEMP/harness"
           PY="$RUNNER_TEMP/harness/bin/python"
@@ -57,6 +59,7 @@ jobs:
             echo "perf_run.py $c --help"
             "$PY" test/device/perf_run.py "$c" --help > /dev/null
           done
+          "$PY" test/device/perf_run_test.py
 
   # The settings page: a Svelte app in frontend/, built by Bun into main/settings_page.html, which the firmware
   # embeds. The file is not in git and the IDF container has no Bun, so it is built here and handed to both firmware
