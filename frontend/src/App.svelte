@@ -234,7 +234,8 @@
         return;
       }
       const wasUrl = w.used ? w.url : '';
-      // Where the recordings would go: the VocaKey server by its name, where no API key goes with them
+      // Where the recordings would go: the VocaKey server by its name, where the profile's API key does not go with
+      // them
       const to = p.vk ? `the ${VOCAKEY_NAME} (${host(p.url)})` : host(p.url);
       if (!several) {
         if (host(p.url) != host(wasUrl))

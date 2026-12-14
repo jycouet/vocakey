@@ -67,10 +67,10 @@ VocaKey is not tied to an account or a hosted service. Each transcription
 profile on its setup page is one of two things:
 
 - **Use VocaKey server**, the default: the free server at
-  `https://vocakey.dev/v1/audio/transcriptions`. No account and no API key. It
-  is offered as is, so it may be slow or unavailable at times; it keeps neither
-  the recordings nor the transcripts. It understands 14 languages (en, fr, de,
-  it, es, pt, el, nl, pl, zh, ja, ko, vi, ar).
+  `https://vocakey.dev/v1/audio/transcriptions`. No account and no API key of
+  your own. It is offered as is, so it may be slow or unavailable at times; it
+  keeps neither the recordings nor the transcripts. It understands 14
+  languages (en, fr, de, it, es, pt, el, nl, pl, zh, ja, ko, vi, ar).
 - **Use my server**: any OpenAI-compatible `POST /v1/audio/transcriptions`
   endpoint, model name, an optional language, and an optional bearer key. It
   starts as OpenAI's, for your own key there.
@@ -118,7 +118,8 @@ At the top of each, **Use VocaKey server** or **Use my server**: the first
 language to set; the second shows the rest. A VocaKey profile is simply one
 whose endpoint is the VocaKey server's, and it never holds an API key:
 switching a profile to it deletes that profile's stored key with the save,
-and the firmware sends no key to that server whatever is stored.
+and whatever is stored, the firmware sends that server only its own built-in
+key, the same in every device ([security notes](docs/security.md#the-vocakey-server)).
 Tap a number's tab to see or change that profile, **Add profile** on an empty
 one, **Use this profile** to make it the one in use, and **Remove profile** to
 delete one that is not in use; Save applies it all. On the device,
@@ -277,8 +278,8 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
 > The endpoints and API keys (every profile's) are stored **unencrypted**. Sixty seconds with the
 > board and a USB cable is enough to read them back. Use a dedicated, limited
 > key where your service requires one, and erase it before the board leaves your
-> hands. With the VocaKey server there is no key, and your recordings go to
-> vocakey.dev to be transcribed.
+> hands. With the VocaKey server there is no key of yours, and your recordings
+> go to vocakey.dev to be transcribed.
 > [docs/security.md](docs/security.md) explains the trade-off rather than
 > pretending it away.
 
@@ -296,7 +297,7 @@ typed into the host.**
 | Setup portal (SoftAP + captive portal) | ✅ on hardware |
 | Transcription over HTTPS (multipart, OpenAI) | ✅ on hardware |
 | Configurable OpenAI-compatible endpoint | ✅ implemented; hardware validation pending |
-| The VocaKey server as the default, with no API key | ✅ implemented; hardware validation pending |
+| The VocaKey server as the default, with no API key of your own | ✅ implemented; hardware validation pending |
 | USB HID typing, composite with a CDC console | ✅ on hardware |
 | Browser installer | ✅ works |
 | Driver or companion software on the host | ✅ none required |
@@ -558,7 +559,8 @@ components/core/   pure C, no esp_* headers, host-testable
                    no computer on USB
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   cfgread.c        stored settings too long to read (other firmware's): never a default in their place
-  vkserver.c       the VocaKey server: which endpoint is its, and that no API key goes to its host
+  vkserver.c       the VocaKey server: which endpoint is its, and the built-in key its host gets
+                   in place of a profile's own
   audiopath.c      whether the codec and I2S should be up: asleep under a dark screen
   resetwhy.c       why the device last restarted, in words for the log and for About
                    until a recording or a tone wants them

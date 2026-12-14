@@ -14,8 +14,8 @@
   // At the top of each profile, where its recordings go: "Use VocaKey server" (the free service at vocakey.dev, the
   // firmware's default, and what a new profile starts on) or "Use my server". On the VocaKey server only the name and
   // the language show. The endpoint and the model go as hidden fields, in the places their fields have, and the key
-  // as one to delete (clearkey, with every save): no API key is ever kept for that server, or sent to it. Nothing
-  // more is stored for the choice: the profile's endpoint says it (lib/profiles.ts).
+  // as one to delete (clearkey, with every save): no key of the profile's is ever kept for that server, or sent to
+  // it. Nothing more is stored for the choice: the profile's endpoint says it (lib/profiles.ts).
   import { flushSync } from 'svelte';
   import { DEVICE } from '../lib/device';
   import { tlsHost } from '../lib/endpoint';

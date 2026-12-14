@@ -1571,7 +1571,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Use VocaKey server or Use my s
     expect(await tabs()).toEqual(['1 Profile 1: VocaKey server', '2 Profile 2: Add', '3 Profile 3: Add', '4 Profile 4: Add']);
     await page.click('#sb');
     await untilText('h1', 'Saved');
-    // The device stores what it was sent. (It sends no key to that server whatever is stored: main/stt_client.c.)
+    // The device stores what it was sent. (It never sends that key to that server: main/stt_client.c.)
     expect((await stored(AP)).profiles[0]).toMatchObject({ url: VK_URL, model: 'gpt-transcribe', key: 'sk-stray', has_key: 1 });
     await load();
     expect(await onVocaKey()).toBe(true);

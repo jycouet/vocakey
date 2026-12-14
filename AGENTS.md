@@ -279,10 +279,16 @@ root. A patch that stops applying fails the build and names itself.
   before it. On the settings page each profile is **Use VocaKey server** or **Use my server**
   (`frontend/src/lib/profiles.ts`). Nothing is stored for the choice: a VocaKey profile is one whose endpoint is that
   URL, and a new device or profile starts as one. `CONFIG_MY_SERVER_STT_URL` and `_MODEL` (OpenAI's) are what **Use my
-  server** starts from. No API key ever goes to the VocaKey server: the page sends `clearkey` with every save of such a
-  profile, and `stt_client.c` leaves the `Authorization` header out of any request to its host (`vkserver_keyless()`),
-  whatever is stored. Copy about it says that recordings and transcripts are not kept, and never "no logging": the
-  proxy in front of it may log addresses.
+  server** starts from. A profile's own API key never goes to the VocaKey server: the page sends `clearkey` with every
+  save of such a profile, and for any request to its host (`vkserver_host()`) `stt_client.c` sends the firmware's
+  built-in key in its place, whatever is stored. Copy about the server says that recordings and transcripts are not
+  kept, and never "no logging": the proxy in front of it may log addresses.
+- The built-in key (`VKSERVER_KEY_B64` in `core/vkserver.h`, decoded for each request by `vkserver_key()`) is a speed
+  bump against scanners and casual reuse of the address, the same in every device, and not a secret: never call it
+  one. The repo holds it in base64 only. **Never write it out decoded anywhere in the repo**: not in code, a test, a
+  comment, a document or a commit message (the host test checks its length and that it is printable, no more). It is
+  never stored in NVS, shown on the settings page or written to a settings file. Changing it cuts off older firmware,
+  whose 401 from that host reads "Update the firmware".
 - `main/secrets.h` (copy of `secrets.example.h`) optionally seeds NVS for bench builds. It is gitignored, and no
   image built with it may be shared.
 - An install from the site keeps NVS, so it can hold a string too long for this firmware's field (TapTalk's, or a

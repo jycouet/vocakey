@@ -5,7 +5,8 @@
 // Each profile is either on the VocaKey server ("Use VocaKey server": the free service at vocakey.dev, which is the
 // firmware's default endpoint, so a device that was never given one is on it) or on a service of the person's own
 // ("Use my server"). Nothing is stored for the choice: a VocaKey profile is one whose endpoint is the VocaKey
-// server's. Such a profile has no key (none is ever sent there) and its certificate is always checked.
+// server's. Such a profile has no key of its own (a profile's is never sent there) and its certificate is always
+// checked.
 //
 // Pure, so that the unit tests hold it: the firmware's defaults come in as an argument, not from DEVICE.
 import { host } from './endpoint';

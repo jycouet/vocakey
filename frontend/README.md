@@ -73,8 +73,8 @@ to delete, with every save, whatever the device has stored:
 pname=&url=https%3A%2F%2Fvocakey.dev%2Fv1%2Faudio%2Ftranscriptions&model=cohere-transcribe-2.0-nano&lang=&clearkey=1&key=
 ```
 
-and `insecure` is never sent for it. No API key is kept for the VocaKey server or sent to it (the firmware leaves it
-out too: `core/vkserver.h`). **Use my server** is the form as it always was, starting from `CONFIG_MY_SERVER_STT_URL`
+and `insecure` is never sent for it. No API key of the profile's is kept for the VocaKey server or sent to it (the
+firmware never takes the profile's key for that host either, and sends its own built-in one: `core/vkserver.h`). **Use my server** is the form as it always was, starting from `CONFIG_MY_SERVER_STT_URL`
 and `_MODEL` (OpenAI's), which its reset buttons put back. Going from one to the other and back keeps what was typed.
 The choice is set from the endpoint whenever the form is filled (from the device, from a file, by **Add profile**) and
 after that only by the two buttons, so the VocaKey server's address typed into **Use my server** does not take the

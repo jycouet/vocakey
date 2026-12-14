@@ -18,13 +18,14 @@ VocaKey sends a `multipart/form-data` request compatible with OpenAI's
 
 When the API-key field is empty, VocaKey leaves out the
 `Authorization: Bearer ...` header, so a local server without authentication
-works. It never sends an API key to the VocaKey server, which needs none.
+works. It never sends your API key to the VocaKey server, which needs none
+from you.
 
 ## Setup examples
 
 | Backend | Endpoint | Model | API key |
 | --- | --- | --- | --- |
-| VocaKey server (**Use VocaKey server**) | `https://vocakey.dev/v1/audio/transcriptions` | `cohere-transcribe-2.0-nano` | none, and never sent |
+| VocaKey server (**Use VocaKey server**) | `https://vocakey.dev/v1/audio/transcriptions` | `cohere-transcribe-2.0-nano` | none of yours, and yours is never sent |
 | OpenAI (what **Use my server** starts as) | `https://api.openai.com/v1/audio/transcriptions` | `gpt-transcribe` | required |
 | Local OpenAI-compatible server | `http://192.168.1.50:8000/v1/audio/transcriptions` | server-specific | optional |
 | The same, with a self-signed certificate | `https://192.168.1.50:8443/v1/audio/transcriptions`, **Accept any certificate** on | server-specific | optional |
