@@ -548,7 +548,8 @@ no task is due for 8 ms and nobody holds a power-management lock:
     is ESP-IDF's (v5.4 on), off by default there and undocumented. `radio`
     on a bring-up console counts each radio's wake-ups, and `radio ps 0`
     switches this off for an A/B in one boot (`test/device/README.md`).
-  - **Twelve beacons** (#38). The power-floor survey (#35) measured 3, 5
+  - **Twelve beacons** (#38). The power-floor survey (#35,
+    `PERF_IMPROVEMENTS_REPORT_NEW.md`) measured 3, 5
     and 10: the floor firmware drew 23.0, 18.0 and 16.1 mW, and the full
     firmware 4 mW less at 5 and 7 mW less at 10 than at 3, with no
     disconnection and no beacon timeout in any leg. Twelve was estimated
