@@ -12,8 +12,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as ort from 'onnxruntime-node';
 import { joinTexts, splitAudio } from './chunks.ts';
-import { logMel, MELS, MIN_SAMPLES } from './features.ts';
+import { logMel, MELS } from './features.ts';
 import { MAX_TOKENS, Vocabulary, type TranscriptMode } from './tokens.ts';
+import { SAMPLE_RATE } from './types.ts';
 
 /**
  * The style asked of the model. Its default, "verbatim", writes fillers and repeated words as they were spoken
@@ -22,6 +23,15 @@ import { MAX_TOKENS, Vocabulary, type TranscriptMode } from './tokens.ts';
  * such words alone.
  */
 export const TRANSCRIPT_MODE: TranscriptMode = 'clean';
+
+/**
+ * The shortest clip the model is asked about: a tenth of a second. Nothing shorter holds a word, and the model, which
+ * never saw such a clip, writes for it what is not there. For under 80 ms (not one whole frame of the encoder) the
+ * reference answers a burst of noise with nothing or "[a]", and the 4-bit export with hundreds of tokens of it. Such
+ * a clip is empty text here, without the model. (From 0.1 s to about 0.3 s a burst of noise can still come out as
+ * "Okay." or "Thank you.", from the reference as from the export.)
+ */
+const SHORTEST_CLIP = SAMPLE_RATE / 10;
 
 /** The decoder's own keys and values, a pair per layer: [1, heads, tokens so far, head size]. */
 const LAYERS = 4;
@@ -70,15 +80,16 @@ export class Transcriber {
 
 	/**
 	 * The text of a clip: mono, 16 kHz, samples in [-1, 1]. `language` is one of the model's codes, or null to have
-	 * it detected. A clip too short to hold a word (under 20 ms) is empty text.
+	 * it detected. A clip too short to hold a word (SHORTEST_CLIP) is empty text.
 	 *
 	 * `stopped` is asked between two runs of the model (every few milliseconds while decoding, a few seconds apart
 	 * around the encoder); once it says yes, the clip is given up with an error.
 	 */
 	async transcribe(pcm: Float32Array, language: string | null, stopped: () => boolean = () => false): Promise<string> {
+		if (pcm.length < SHORTEST_CLIP) return '';
 		const texts: string[] = [];
+		// (a piece of a long clip is never short: the cut leaves more than a tenth of a second after it)
 		for (const [start, end] of splitAudio(pcm)) {
-			if (end - start < MIN_SAMPLES) continue;
 			const tokens = await this.decodePiece(pcm.subarray(start, end), language, stopped);
 			texts.push(this.vocabulary.decode(tokens));
 		}

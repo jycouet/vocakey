@@ -36,10 +36,10 @@ test('the features are the Python extractor\'s', () => {
 			sum += difference;
 		}
 	});
-	// The values are normalised to unit deviation. Float32 against float64 arithmetic leaves about 1e-4 between the
-	// two; a wrong window, filter or normalisation leaves tenths.
-	expect(worst).toBeLessThan(5e-3);
-	expect(sum / expected.length).toBeLessThan(2e-4);
+	// The values are normalised to unit deviation. torch's float32 against float64 here leaves 3e-5 at the worst
+	// and 3e-7 on average; a wrong window, filter or normalisation leaves tenths, and no dither hundredths.
+	expect(worst).toBeLessThan(5e-4);
+	expect(sum / expected.length).toBeLessThan(1e-5);
 });
 
 test('a long clip is cut where the reference cuts it', () => {

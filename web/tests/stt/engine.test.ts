@@ -80,8 +80,11 @@ describe.skipIf(!present)('the engine, with the model', () => {
 	}, 5 * MINUTES);
 
 	test('a clip too short to hold a word is empty text', async () => {
+		// loud noise, which the model would write something for
+		const noise = Float32Array.from({ length: 1599 }, (_, i) => Math.sin(i * i) * 0.1);
 		expect(await engine.transcribe(new Float32Array(0))).toBe('');
-		expect(await engine.transcribe(new Float32Array(100))).toBe('');
+		expect(await engine.transcribe(noise.subarray(0, 100))).toBe('');
+		expect(await engine.transcribe(noise)).toBe('');
 	});
 
 	test('a closed engine refuses', async () => {

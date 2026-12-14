@@ -16,13 +16,13 @@ export interface WorkerData {
 	threads: number;
 }
 
-export type Request = { type: 'clip'; id: number; pcm: Float32Array; language: string | null } | { type: 'stop' };
+export type Request = { type: 'clip'; pcm: Float32Array; language: string | null } | { type: 'stop' };
 
 export type Answer =
 	| { type: 'ready' }
 	| { type: 'failed'; message: string }
-	| { type: 'text'; id: number; text: string }
-	| { type: 'error'; id: number; message: string }
+	| { type: 'text'; text: string }
+	| { type: 'error'; message: string }
 	| { type: 'stopped' };
 
 if (!parentPort) throw new Error('stt/worker.ts runs as a worker of stt/engine.ts');
@@ -52,9 +52,9 @@ port.on('message', async (request: Request) => {
 	try {
 		if (!transcriber) throw new Error('the model is not loaded');
 		const text = await transcriber.transcribe(request.pcm, request.language, () => stopping);
-		answer({ type: 'text', id: request.id, text });
+		answer({ type: 'text', text });
 	} catch (error) {
-		answer({ type: 'error', id: request.id, message: reason(error) });
+		answer({ type: 'error', message: reason(error) });
 	}
 	busy = false;
 	if (stopping) await stop();

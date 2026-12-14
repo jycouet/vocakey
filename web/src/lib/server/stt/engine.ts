@@ -31,8 +31,9 @@ const reason = (error: unknown) => (error instanceof Error ? error.message : Str
  * Loads the model in `modelDir` (ensureModel() in model.ts puts it there) into `slots` worker threads.
  *
  * - threads: the threads one transcription may use. The default, 1, with two slots fills a two-core server.
- * - slots: how many transcriptions run at once, 2 by default. Each loads the model again: see scripts/stt-bench.ts
- *   for what that takes in memory.
+ * - slots: how many transcriptions run at once, 2 by default. Each loads the model again: on Linux a slot holds
+ *   about 0.3 GB once loaded, up to 0.65 GB while it transcribes 35 s of a clip, and about 0.4 GB after
+ *   (scripts/stt-bench.ts measures it).
  *
  * Throws when the model cannot be loaded.
  */
@@ -43,17 +44,17 @@ export async function loadEngine(modelDir: string, options: { threads?: number; 
 	const slots = new Set<Slot>();
 	const idle: Slot[] = [];
 	const waiting: Clip[] = [];
-	let nextId = 0;
 	/** why no clip can be transcribed any more: closed, or every slot lost */
 	let ended: Error | undefined;
 	let closed = false;
+	let closing: Promise<void> | undefined;
 
 	function give(slot: Slot, clip: Clip): void {
 		slot.clip = clip;
 		// The copy is the worker's to keep: the caller's samples stay the caller's, and a view into a larger buffer
 		// does not take the whole buffer along.
 		const pcm = clip.pcm.slice();
-		const request: Request = { type: 'clip', id: nextId++, pcm, language: clip.language };
+		const request: Request = { type: 'clip', pcm, language: clip.language };
 		// a worker at work keeps the process alive; an idle one lets it end
 		slot.worker.ref();
 		slot.worker.postMessage(request, [pcm.buffer]);
@@ -91,7 +92,8 @@ export async function loadEngine(modelDir: string, options: { threads?: number; 
 					if (!closed) free(slot);
 				}
 			});
-			// A worker that dies: its clip fails, and another worker takes its place.
+			// A worker that dies: its clip fails, and another worker takes its place. If that one's model does not
+			// load, the engine goes on with a slot fewer; without any it is over.
 			const lost = (why: string) => {
 				if (!loaded) return reject(new Error(`speech model: ${why}`));
 				if (!slots.delete(slot)) return;
@@ -150,16 +152,18 @@ export async function loadEngine(modelDir: string, options: { threads?: number; 
 		/**
 		 * Stops the workers and waits until they are gone. Clips waiting or in progress fail at once; a worker in
 		 * the middle of a model run ends when that run does, which for the encoder on a long clip is some seconds.
+		 * A server should wait for this before it exits: a process that ends in the middle of a model run takes
+		 * ONNX Runtime down under it, which at best prints an error.
 		 */
-		async close(): Promise<void> {
-			if (closed) return;
+		close(): Promise<void> {
+			if (closing) return closing;
 			closed = true;
-			ended = new Error('the speech engine is closed');
-			for (const clip of waiting.splice(0)) clip.reject(ended);
+			const why = (ended = new Error('the speech engine is closed'));
+			for (const clip of waiting.splice(0)) clip.reject(why);
 			idle.length = 0;
-			await Promise.all(
+			closing = Promise.all(
 				[...slots].map(async (slot) => {
-					slot.clip?.reject(ended as Error);
+					slot.clip?.reject(why);
 					slot.worker.ref();
 					await new Promise<void>((resolve) => {
 						slot.stopped = resolve;
@@ -168,7 +172,8 @@ export async function loadEngine(modelDir: string, options: { threads?: number; 
 					slots.delete(slot);
 					await slot.worker.terminate();
 				})
-			);
+			).then(() => {});
+			return closing;
 		}
 	};
 }
