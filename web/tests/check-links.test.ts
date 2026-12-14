@@ -17,8 +17,9 @@ function write(file: string, text: string): void {
 }
 
 /**
- * The link check's exit code and output on a build of these pages (by their path in build/prerendered/), with
- * /favicon.ico beside them, and a file next to the build that no link may reach (web/secret.txt).
+ * The link check's exit code and output on a build of these pages (by their path in build/prerendered/; any other
+ * file there as it is), with /favicon.ico beside them, and a file next to the build that no link may reach
+ * (web/secret.txt).
  */
 function checkLinks(pages: Record<string, string>): { code: number; out: string } {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vocakey-links-'));
@@ -32,7 +33,8 @@ function checkLinks(pages: Record<string, string>): { code: number; out: string 
 	write(path.join(web, 'secret.txt'), 'not of the site');
 	write(path.join(web, 'build/client/favicon.ico'), '');
 	for (const [page, body] of Object.entries(pages)) {
-		write(path.join(web, 'build/prerendered', page), `<!doctype html><html><body>${body}</body></html>`);
+		const text = page.endsWith('.html') ? `<!doctype html><html><body>${body}</body></html>` : body;
+		write(path.join(web, 'build/prerendered', page), text);
 	}
 	const run = Bun.spawnSync([process.execPath, path.join(web, 'scripts/check-links.mjs')], {
 		env: { ...process.env, BASE_PATH: '' }
@@ -51,14 +53,17 @@ describe('check-links', () => {
 				'/favicon.ico',
 				'/f%61vicon.ico',
 				'docs/h%61rdware/',
+				// A file of a page's, which is served under its own name
+				'docs/hardware/__data.json',
 				'https://vocakey.dev/docs/hardware/',
 				'https://example.com/'
 			]
 				.map(a)
 				.join(''),
-			'docs/hardware/index.html': `<h2 id="top">Top</h2>${a('../../')}${a('../../favicon.ico')}`
+			'docs/hardware/index.html': `<h2 id="top">Top</h2>${a('../../')}${a('../../favicon.ico')}`,
+			'docs/hardware/__data.json': '{}'
 		});
-		expect(out).toContain('check-links: 9 links on 2 pages resolve (1 to other sites, not fetched)');
+		expect(out).toContain('check-links: 10 links on 2 pages resolve (1 to other sites, not fetched)');
 		expect(code).toBe(0);
 	});
 
@@ -89,6 +94,25 @@ describe('check-links', () => {
 		expect(code).toBe(1);
 		expect(out).toContain(`check-links: ${refs.length} broken of ${refs.length} links on 2 pages`);
 		for (const ref of refs) expect(out).toContain(`index.html: ${ref}: no link may start with // and no scheme`);
+	});
+
+	test('fails a path the server answers 404: one with an empty segment, or a page under its own name', () => {
+		const refs = [
+			'docs//hardware/',
+			'docs/hardware//',
+			'/.//docs/hardware/',
+			'/docs/hardware/index.html',
+			'docs/hardware/index.html#top',
+			'index.html',
+			'/index.html'
+		];
+		const { code, out } = checkLinks({
+			'index.html': refs.map(a).join(''),
+			'docs/hardware/index.html': '<h2 id="top">Top</h2>'
+		});
+		expect(code).toBe(1);
+		expect(out).toContain(`check-links: ${refs.length} broken of ${refs.length} links on 2 pages`);
+		for (const ref of refs) expect(out).toContain(`index.html: ${ref}: no such file`);
 	});
 
 	test('fails a path with an encoded slash, which the server does not serve, and never reaches outside the build', () => {

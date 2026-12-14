@@ -3,8 +3,9 @@
 // The Bun server's build has the pages in build/prerendered/ and everything else it serves as a file in build/client/
 // (adapter-bun), each with its .br and .gz copies, which are not files of the site. For every page: each href, src,
 // srcset, poster and manifest, and each share tag's address (content=SITE…), that stays on the site must name a file
-// in one of the two (a folder: its index.html), and an anchor must be an id on the page it names. A path with an
-// encoded slash (%2f) names none: the server answers it 404. A link into the repository on GitHub
+// in one of the two (a folder: its index.html), and an anchor must be an id on the page it names. A path the built
+// server answers 404 names none: one with an encoded slash (%2f) or an empty segment (//), or a page's own name
+// (docs/hardware/index.html: a page is served at its folder's path alone). A link into the repository on GitHub
 // (REPO/blob/main/…, REPO/tree/main/…) must name a file or folder that exists in this checkout, outside its
 // submodules (GitHub shows those as links to their own repositories), and an anchor into a Markdown file must be one
 // of its headings' (the docs' own ids: src/lib/server/headings.js). Other sites are not fetched, and a link to one
@@ -104,17 +105,22 @@ function hostFirst(ref) {
 	return /^[/\\]{2}/.test(ref.replace(/^[\u0000-\u0020]+/, '').replace(/[\t\n\r]/g, ''));
 }
 
-/** The page file a site path names, or undefined. */
+/** The page file a site path names, or undefined for one the built server answers 404. */
 function fileFor(pathname) {
 	if (!pathname.startsWith(BASE)) return undefined;
 	const written = pathname.slice(BASE.length);
-	// The server answers 404 to an encoded slash: it never takes one for a folder's end, and no name has a slash
-	if (/%2f/i.test(written)) return undefined;
-	let rel = decodeURIComponent(written);
-	if (rel === '' || rel.endsWith('/')) rel += 'index.html';
+	// An encoded slash, which the server never takes for a folder's end (and no name has a slash), and an empty
+	// segment (docs//hardware/)
+	if (/%2f/i.test(written) || pathname.includes('//')) return undefined;
+	const named = decodeURIComponent(written);
+	const folder = named === '' || named.endsWith('/');
+	const rel = folder ? `${named}index.html` : named;
 	// The compressed copies are how a file is sent, not files to link to
 	if (/\.(br|gz)$/.test(rel)) return undefined;
-	return onDisk(rel) ? rel : undefined;
+	const file = onDisk(rel);
+	// A page is served at its folder's path alone (adapter-bun): docs/hardware/index.html is no address of it
+	if (!file || (!folder && rel.endsWith('.html') && file.startsWith(`${SERVED[0]}${path.sep}`))) return undefined;
+	return rel;
 }
 
 const errors = [];
