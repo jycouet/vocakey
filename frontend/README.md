@@ -56,8 +56,8 @@ script; a last, plain ES3 script in the shell then says the browser is too old, 
 
 As a form would: `application/x-www-form-urlencoded`, built from the form's own fields in their order, with
 `clearkey`/`clearpass` before an emptied key or password and the PIN last on the home network. The transcription
-profiles go one after another: profile 1's fields under the names a page from before profiles used (`pname`, `url`,
-`model`, `lang`, `key`), the others' with their index after (`url1`, `key1`, ...; `clearkey1`, `insecure1`). A slot
+profiles go one after another: profile 1's fields with no number (`pname`, `url`, `model`, `lang`, `key`), the
+others' with their index after (`url1`, `key1`, ...; `clearkey1`, `insecure1`). A slot
 with no profile sends only its empty endpoint (`url2=`), which deletes a stored one; a slot the form leaves out
 entirely stays as stored. `prof`, the profile in use (from 0), goes only when it was changed on the page: the device
 switches profiles too. A success
@@ -83,7 +83,7 @@ so the VocaKey server's address typed into **Use my server** does not take the f
 visit opens that profile on the VocaKey server.
 
 Two things follow from a key or a switch that can be stored beside the VocaKey server's endpoint all the same (that
-address typed into **Use my server**, a settings file, a page from older firmware):
+address typed into **Use my server**, a settings file):
 
 - A key that comes with a profile on the VocaKey server is never shown or sent there, and a save of the profile as
   it is deletes it (the page says so). But it is not lost before that: **Use my server** puts it in the key field, at
@@ -152,8 +152,10 @@ stored one is. Any other endpoint at that server's host is written and read as i
 them, and names one that is set up. A profile's `name` is optional, at most 24 bytes, on one line.
 
 Version 1, from before profiles, had one service where `transcription` now has its profiles (`endpoint`, `model`,
-`language`, `apiKey`, `acceptAnyCertificate`). It still imports: as profile 1, put in use, with the other profiles
-left as the form has them.
+`language`, `apiKey`, `acceptAnyCertificate`). Such a file imports as profile 1, put in use, with the other profiles
+left as the form has them, but only if it has `display.batterySaver`: a version 1 file exported before Battery saver
+existed (2026-12-11) has none, and is refused. That is the owner's decision: no device but the owner's own is in use,
+so nothing is kept for files from older pages.
 
 Reading one checks every value against the firmware's own limits (the same `DEVICE` the fields' `maxlength` comes
 from, in bytes of UTF-8 as the device counts them) and refuses the whole file on any wrong type, length or range, or
@@ -163,12 +165,12 @@ hidden fields carry them in the save, `bright`, `aon`, `dim`, `beep` and `ble`, 
 leaves the device's preferences alone; the device takes all five or refuses the save. `tests/settingsfile.test.ts`
 covers the reading; `e2e/` the dialog, the download, the paste and the exact bodies.
 
-`display.batterySaver` (Battery saver: the chip may sleep while the screen is dark) is the one key a file may lack:
-files written before the setting existed do, and still import, with the setting left as the device has it. Present,
-it must be `true` or `false`. It has a switch on the page, under Display, which is not a named field: like "Update
-firmware without asking", the page sends it (`saver=1` or `saver=0`, after `orient`) only when it was changed
-there or came from a file, and a save without it leaves the device's own alone, because the device has the same
-switch (Settings → Battery saver).
+A file must hold every key written above (a version 1 file its one service in place of `inUse` and `profiles`): one
+that lacks any is refused, `display.batterySaver` (Battery saver: the chip may sleep while the screen is dark)
+included. That one has a switch on the page, under Display, which is not a named field: like "Update firmware without
+asking", the page sends it (`saver=1` or `saver=0`, after `orient`) only when it was changed there or came from a
+file, and a save without it leaves the device's own alone, because the device has the same switch (Settings → Battery
+saver).
 
 The file never holds the Bluetooth pairings, and the page neither asks the device for them nor sends any. A file
 written by an earlier build of this page may have `identity` and `pairings` in `bluetooth`: reading it ignores them,

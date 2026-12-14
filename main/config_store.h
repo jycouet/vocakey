@@ -18,7 +18,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "core/cfgread.h"
 #include "core/phrases.h"
 #include "esp_err.h"
 
@@ -74,24 +73,17 @@ typedef enum {
 
 /* Which way up the screen is. Stored as a small integer, so the values never
  * change and new ones only ever append. 0 is the default, which is also what a
- * device with no stored value (or a blank NVS) reads back.
- *
- * 2 and 3 are landscape values that older firmware may have stored. There is
- * no landscape mode, so they are placeholders: config_load() (and
- * config_orient_from_int()) turn them into ORIENT_UPRIGHT and ORIENT_FLIPPED,
- * and the next save writes that back. Nothing else ever sees them. */
+ * device with no stored value (or a blank NVS) reads back. 2 and 3 are not
+ * values: ORIENT_AUTO is stored as 4. */
 typedef enum {
-    ORIENT_UPRIGHT = 0,          /* the panel's native portrait frame */
-    ORIENT_FLIPPED = 1,          /* the same, turned 180 degrees */
-    ORIENT_LEGACY_LANDSCAPE = 2, /* reads back as ORIENT_UPRIGHT */
-    ORIENT_LEGACY_LANDSCAPE_FLIPPED = 3, /* reads back as ORIENT_FLIPPED */
-    ORIENT_AUTO = 4,             /* the accelerometer picks upright or flipped */
+    ORIENT_UPRIGHT = 0, /* the panel's native portrait frame */
+    ORIENT_FLIPPED = 1, /* the same, turned 180 degrees */
+    ORIENT_AUTO = 4,    /* the accelerometer picks upright or flipped */
     ORIENT_COUNT,
 } orient_t;
 
 /* Any stored or submitted integer as one of ORIENT_UPRIGHT, ORIENT_FLIPPED or
- * ORIENT_AUTO: the legacy values as above, anything out of range as
- * ORIENT_UPRIGHT. */
+ * ORIENT_AUTO: anything else as ORIENT_UPRIGHT. */
 orient_t config_orient_from_int(int value);
 
 /* A transcription profile (core/sttprof.h): a whole Transcription section. */
@@ -103,17 +95,12 @@ typedef struct {
     char key[CONFIG_API_KEY_CAP];
     /* "Accept any certificate": an https:// endpoint is used without checking
      * its certificate at all, for a server with a self-signed one. Off by
-     * default, and off in a record that predates it. It is stored as a
-     * fingerprint of the endpoint it was turned on for, and reads back on
-     * only while the endpoint is still that one: a URL changed any other way
-     * (firmware that does not know the switch, say) is checked again. Never
+     * default. It is stored as a fingerprint of the endpoint it was turned on
+     * for, and reads back on only while the endpoint is still that one: a URL
+     * changed any other way (a save cut short, say) is checked again. Never
      * on for an endpoint at the VocaKey server's host: not stored, not read
      * back, not used (vkserver_any_cert()). */
     bool insecure;
-    /* Its string fields stored but not readable here (CFGREAD_NAME, _URL,
-     * _MODEL, _LANG, _KEY; core/cfgread.h), each left empty: the key too while
-     * the endpoint is unreadable. Set by a load; never stored. */
-    unsigned unreadable;
 } stt_profile_t;
 
 typedef struct {
@@ -129,37 +116,29 @@ typedef struct {
      * through whatever layout it has set. */
     char kbd_layout[CONFIG_KBD_LAYOUT_CAP];
     send_key_t send_key;
-    orient_t orientation; /* never a legacy value after config_load() */
+    orient_t orientation; /* ORIENT_UPRIGHT, _FLIPPED or _AUTO after config_load() */
     /* "Update firmware without asking": a computer's request to restart into
      * the bootloader (core/updreq.h) is acted on at once, with no question on
-     * the screen. Off by default, and off in a record that predates it: any
-     * computer the keyboard is plugged into can then flash it. Set on the
-     * device (Settings, Updates) or on the settings page. */
+     * the screen. Off by default: on, any computer the keyboard is plugged
+     * into can flash it. Set on the device (Settings, Updates) or on the
+     * settings page. */
     bool update_unasked;
     /* "Battery saver": the chip may sleep while the screen is dark and no
      * computer is on the USB cable (ESP-IDF's automatic light sleep, with
-     * Wi-Fi and Bluetooth still connected: sleep_gate.h). Off by default, and
-     * off in a record that predates it: the firmware then runs as it did
-     * before it could sleep. Set on the device (Settings, Battery saver) or
-     * on the settings page. */
+     * Wi-Fi and Bluetooth still connected: sleep_gate.h). Off by default: the
+     * firmware then runs as it did before it could sleep. Set on the device
+     * (Settings, Battery saver) or on the settings page. */
     bool battery_saver;
-    /* The string fields stored but not readable here (CFGREAD_*, core/cfgread.h):
-     * longer than their field, written by other firmware. Each is left empty, the
-     * key too while the endpoint is unreadable, and nothing is uploaded while
-     * either is (cfgread_upload_refusal). The profile's are here too (as in
-     * stt.unreadable). A save leaves each stored as it is while it is still
-     * empty. Set by config_load(); never stored. */
-    unsigned unreadable;
 } app_config_t;
 
 /* Reads NVS into *cfg. Missing keys yield empty strings, not an error, and so
- * do values too long for their field (marked in cfg->unreadable).
- * On first boot, seeds NVS from main/secrets.h if that file exists. */
+ * does a stored string that does not fit its field, or a value of another NVS
+ * type under a string's key: either is taken as not stored. On first boot,
+ * seeds NVS from main/secrets.h if that file exists. */
 esp_err_t config_load(app_config_t *cfg);
 
-/* Writes every field, but a field marked in cfg->unreadable that is still
- * empty: that one stays stored as it is (cfgread_save_keeps). Not the
- * transcription profile, nor which one is in use: see below. */
+/* Writes every field. Not the transcription profile, nor which one is in
+ * use: see below. */
 esp_err_t config_save(const app_config_t *cfg);
 
 /* A load, an edit and a save under one hold of the lock: edit() is handed
@@ -184,9 +163,7 @@ bool config_is_provisioned(const app_config_t *cfg);
  * VocaKey server's: a device that was never given a service uses that one
  * (only profile 0 can be such a record: another with no endpoint does not
  * exist). A key stored beside an empty endpoint is not sent there
- * (vkserver_host(), main/stt_client.c). An unreadable URL is empty too, but
- * is no such record: check cfgread_upload_refusal(cfg->unreadable) before
- * sending anything to it. */
+ * (vkserver_host(), main/stt_client.c). */
 const char *config_stt_url(const stt_profile_t *p);
 const char *config_stt_model(const stt_profile_t *p);
 
@@ -196,10 +173,9 @@ const char *config_stt_model(const stt_profile_t *p);
  * config_load_profile(): profile k as stored. One that does not exist (k > 0
  * with no endpoint) reads back all empty, with *used false (used may be NULL).
  *
- * config_save_profile(): profile k, as config_save() writes a field: a value
- * marked in p->unreadable and still empty stays stored. For k > 0 an empty
- * endpoint deletes the profile instead; if it was the one in use, profile 0
- * is from then on. (Profile 0 with an empty endpoint is the default one.)
+ * config_save_profile(): profile k, every field. For k > 0 an empty endpoint
+ * deletes the profile instead; if it was the one in use, profile 0 is from
+ * then on. (Profile 0 with an empty endpoint is the default one.)
  *
  * config_use_profile(): puts profile k in use. ESP_ERR_NOT_FOUND: it does not
  * exist; ESP_ERR_INVALID_STATE: the store was erased since the caller read
@@ -208,8 +184,7 @@ esp_err_t config_load_profile(int k, stt_profile_t *p, bool *used);
 esp_err_t config_save_profile(int k, const stt_profile_t *p);
 esp_err_t config_use_profile(int k, uint32_t erase_count);
 
-/* Empty maps to "us" — records written before layouts were configurable keep
- * typing exactly as they did. */
+/* Empty maps to "us": the layout of a device that was never given one. */
 const char *config_kbd_layout(const app_config_t *cfg);
 
 /* Preferences set on the device itself, by the UI. Same namespace as the rest

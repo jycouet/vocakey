@@ -33,7 +33,7 @@ typedef struct {
 
 enum {
     PHRASES_OK       = 0,
-    PHRASES_ABSENT   = -1, /* not one phNN field: a page from firmware that had no phrases */
+    PHRASES_ABSENT   = -1, /* not one phNN field: a page that has not loaded the stored ones sends none */
     PHRASES_TOO_LONG = -2, /* together they do not fit, or a field could not be read */
 };
 

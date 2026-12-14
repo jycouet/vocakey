@@ -4,9 +4,61 @@
 #include "core/vkserver.h"
 #include "test_util.h"
 
+/* A store for sttprof_load(): what is stored under each key, the keys a load asked for, and one that fails. */
+typedef struct {
+    const char *key, *value;
+} stored_t;
+static struct {
+    const stored_t *have;
+    int n;
+    const char *fails; /* a read of this key is the store's error */
+    char asked[128];   /* " key key ..." */
+    int reads;
+} store;
+#define STORE_ERROR 0x1102
+
+/* As get_str() reads (main/config_store.c): nothing stored is empty, and so is a value that does not fit */
+static int store_read(void *ctx, const char *key, char *out, size_t cap)
+{
+    (void)ctx;
+    store.reads++;
+    snprintf(store.asked + strlen(store.asked), sizeof(store.asked) - strlen(store.asked), " %s", key);
+    out[0] = '\0';
+    if (store.fails != NULL && strcmp(key, store.fails) == 0) {
+        return STORE_ERROR;
+    }
+    for (int i = 0; i < store.n; i++) {
+        if (strcmp(store.have[i].key, key) == 0 && strlen(store.have[i].value) < cap) {
+            strcpy(out, store.have[i].value);
+        }
+    }
+    return 0;
+}
+
+/* The fields a load fills, each holding something from before it: a load must leave none of that. */
+static char f_name[25], f_url[64], f_model[32], f_lang[16], f_key[40];
+static const sttprof_fields_t FIELDS = {
+    .name = f_name, .url = f_url, .model = f_model, .lang = f_lang, .key = f_key,
+    .name_cap = sizeof(f_name), .url_cap = sizeof(f_url), .model_cap = sizeof(f_model),
+    .lang_cap = sizeof(f_lang), .key_cap = sizeof(f_key),
+};
+
+static int load(int k, const stored_t *have, int n, const char *fails, bool *exists)
+{
+    store.have = have, store.n = n, store.fails = fails, store.asked[0] = '\0', store.reads = 0;
+    strcpy(f_name, "stale"), strcpy(f_url, "stale"), strcpy(f_model, "stale"), strcpy(f_lang, "stale");
+    strcpy(f_key, "stale");
+    return sttprof_load(k, store_read, NULL, &FIELDS, exists);
+}
+
+static bool all_empty(void)
+{
+    return f_name[0] == '\0' && f_url[0] == '\0' && f_model[0] == '\0' && f_lang[0] == '\0' && f_key[0] == '\0';
+}
+
 TEST_MAIN("sttprof", {
     /* --- where each is stored --- */
-    /* Profile 0 is the single service of firmware before profiles, under its keys: an update reads it as it was */
+    /* Profile 0's keys, to the letter: a renamed one would lose what a board in use has stored */
     const sttprof_keys_t *k0 = sttprof_keys(0);
     CHECK_EQ_STR(k0->url, "stt_url");
     CHECK_EQ_STR(k0->model, "stt_model");
@@ -36,10 +88,86 @@ TEST_MAIN("sttprof", {
     }
 
     /* --- which exist --- */
-    CHECK(sttprof_used(0, "", false));  /* always: an empty endpoint is the default one */
-    CHECK(!sttprof_used(1, "", false)); /* a free slot */
-    CHECK(sttprof_used(1, "https://api.groq.com/openai/v1/audio/transcriptions", false));
-    CHECK(sttprof_used(3, "", true));   /* too long for this firmware is still a profile */
+    CHECK(sttprof_used(0, ""));  /* always: an empty endpoint is the default one */
+    CHECK(!sttprof_used(1, "")); /* a free slot */
+    CHECK(!sttprof_used(3, ""));
+    CHECK(sttprof_used(1, "https://api.groq.com/openai/v1/audio/transcriptions"));
+
+    /* --- what a load reads --- */
+    bool exists = false;
+    /* A profile that is there: every field, and it exists */
+    static const stored_t GROQ[] = {
+        {"p1_name", "Groq"},
+        {"p1_url", "https://api.groq.com/openai/v1"},
+        {"p1_model", "whisper-large-v3"},
+        {"p1_lang", "sv"},
+        {"p1_key", "gsk-1"},
+        {"stt_name", "the first profile's, not this one's"},
+    };
+    CHECK_EQ_INT(load(1, GROQ, 6, NULL, &exists), 0);
+    CHECK(exists);
+    CHECK_EQ_STR(f_name, "Groq");
+    CHECK_EQ_STR(f_url, "https://api.groq.com/openai/v1");
+    CHECK_EQ_STR(f_model, "whisper-large-v3");
+    CHECK_EQ_STR(f_lang, "sv");
+    CHECK_EQ_STR(f_key, "gsk-1");
+    /* A slot with no endpoint is no profile, whatever else is under its keys (a delete or a save cut short by a
+     * power cut leaves such): all of it reads empty, the key above all, and none of it is even asked for */
+    static const stored_t LEFT_BEHIND[] = {
+        {"p1_name", "Groq"}, {"p1_model", "whisper-large-v3"}, {"p1_lang", "sv"}, {"p1_key", "gsk-1"}};
+    CHECK_EQ_INT(load(1, LEFT_BEHIND, 4, NULL, &exists), 0);
+    CHECK(!exists);
+    CHECK(all_empty());
+    CHECK_EQ_STR(store.asked, " p1_url");
+    /* The same for an endpoint that does not fit its field: read as not stored, so no profile, and no key of one */
+    static const stored_t TOO_LONG[] = {
+        {"p3_url", "https://a-host-with-a-name-far-longer-than-the-field-it-is-read-into.example/v1"},
+        {"p3_name", "Long"},
+        {"p3_key", "sk-long"},
+    };
+    CHECK(strlen(TOO_LONG[0].value) >= sizeof(f_url));
+    CHECK_EQ_INT(load(3, TOO_LONG, 3, NULL, &exists), 0);
+    CHECK(!exists);
+    CHECK(all_empty());
+    CHECK_EQ_INT(store.reads, 1);
+    /* An empty endpoint stored (not merely absent) is none either */
+    static const stored_t EMPTY_URL[] = {{"p2_url", ""}, {"p2_key", "sk-2"}};
+    CHECK_EQ_INT(load(2, EMPTY_URL, 2, NULL, &exists), 0);
+    CHECK(!exists);
+    CHECK(all_empty());
+    /* Nothing stored at all: no profile, and nothing of what the buffers held before */
+    CHECK_EQ_INT(load(2, NULL, 0, NULL, &exists), 0);
+    CHECK(!exists);
+    CHECK(all_empty());
+    /* Profile 0 always exists: with no endpoint it is the default service's record, and its other fields are its */
+    static const stored_t FIRST[] = {{"stt_name", "Mine"}, {"stt_lang", "pt"}, {"apikey", "sk-0"}};
+    CHECK_EQ_INT(load(0, FIRST, 3, NULL, &exists), 0);
+    CHECK(exists);
+    CHECK_EQ_STR(f_name, "Mine");
+    CHECK_EQ_STR(f_url, "");
+    CHECK_EQ_STR(f_model, "");
+    CHECK_EQ_STR(f_lang, "pt");
+    CHECK_EQ_STR(f_key, "sk-0");
+    CHECK_EQ_INT(store.reads, 5);
+    /* The store's error comes back, from the endpoint's read or a later one, and then nothing is half read */
+    CHECK_EQ_INT(load(1, GROQ, 6, "p1_url", &exists), STORE_ERROR);
+    CHECK(!exists);
+    CHECK(all_empty());
+    CHECK_EQ_INT(store.reads, 1);
+    CHECK_EQ_INT(load(1, GROQ, 6, "p1_key", &exists), STORE_ERROR);
+    CHECK(all_empty());
+    CHECK_EQ_INT(load(0, FIRST, 3, "stt_lang", &exists), STORE_ERROR);
+    CHECK(all_empty());
+
+    /* --- whether a save keeps the stored key --- */
+    CHECK(sttprof_keeps_key(true, false, false));   /* an existing profile, saved with its key field empty */
+    CHECK(!sttprof_keeps_key(true, true, false));   /* a key in the save takes its place */
+    CHECK(!sttprof_keeps_key(true, false, true));   /* clearkey: deleted */
+    CHECK(!sttprof_keeps_key(true, true, true));
+    /* A slot that held no profile gives its new one no key, whatever the save says or leaves out */
+    CHECK(!sttprof_keeps_key(false, false, false));
+    CHECK(!sttprof_keeps_key(false, false, true));
+    CHECK(!sttprof_keeps_key(false, true, false));
 
     /* --- which is in use --- */
     CHECK_EQ_INT(sttprof_in_use(0, 0x1), 0);

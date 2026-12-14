@@ -130,9 +130,6 @@
     profiles = fromStored(c.profiles, DEVICE.profiles, DEVICE, DEVICE.mine);
     hasKey = profiles.map((_, k) => !!c.profiles![k]?.has_key);
     prof = inUse(c.prof, profiles);
-    // The device has one in use that the page shows as no profile (an endpoint too long for this firmware, written
-    // by a later one): the page shows the first in use, and a save puts it in use, so that what the page says holds
-    profChanged = typeof c.prof == 'number' && c.prof != prof;
     tab = prof;
     profilesLoaded = true;
     if (c.layout) layout = c.layout;
@@ -293,15 +290,8 @@
     if (f.orient != null) orient = f.orient;
     unasked = f.unasked;
     unaskedChanged = true;
-    // A file from before the setting existed has none: the device keeps its own. So the switch goes back to what the
-    // device has and is not sent, whatever a file imported before this one, or a hand, had made of it
-    if (f.saver != null) {
-      saver = f.saver;
-      saverChanged = true;
-    } else {
-      saver = !!stored?.saver;
-      saverChanged = false;
-    }
+    saver = f.saver;
+    saverChanged = true;
     phrases = phrases.map((_, i) => f.phrases[i] || '');
     phraseCount = f.phrases.length;
     phrasesLoaded = true;
@@ -620,8 +610,8 @@
           ></i
         >Display
       </h2>
-      <!-- The values are orient_t's stored integers (2 and 3 are retired; the device reads them back as 0 and 1).
-           The names are the device's own, from Display, Rotation. -->
+      <!-- The values are orient_t's stored integers (main/config_store.h). The names are the device's own, from
+           Display, Rotation. -->
       <div class="f s">
         <select id="orient" name="orient" bind:value={orient}>
           <option value="0">Upright</option>

@@ -315,10 +315,10 @@ static void stt_task(void *arg)
      * is the firmware's own, built in and the same in every device
      * (core/vkserver.h), and never the profile's: the settings page deletes
      * a profile's key when it switches the profile there, but one can be
-     * stored beside that endpoint all the same (a settings file, a page from
-     * older firmware, main/secrets.h). Anywhere else it is the profile's, if
-     * it has one. The built-in key is decoded here, for this request, and is
-     * nowhere else: not in NVS, not on the settings page. */
+     * stored beside that endpoint all the same (a settings file, or that
+     * address typed into "Use my server"). Anywhere else it is the profile's,
+     * if it has one. The built-in key is decoded here, for this request, and
+     * is nowhere else: not in NVS, not on the settings page. */
     char builtin[VKSERVER_KEY_CAP] = "";
     const char *key = s_key;
     if (vkserver_host(s_url)) {
@@ -479,15 +479,6 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
         snprintf(s_error, sizeof(s_error), "Empty recording");
         return ESP_ERR_INVALID_ARG;
     }
-    /* The state machine records nothing then (core/sm.c), so this is the last
-     * word, for every caller: an endpoint or key that could not be read is
-     * never replaced by the default (core/cfgread.h). */
-    const char *refused = cfgread_upload_refusal(config->unreadable);
-    if (refused != NULL) {
-        snprintf(s_error, sizeof(s_error), "%s", refused);
-        return ESP_ERR_INVALID_STATE;
-    }
-
     if (s_transcript == NULL) {
         /* The profile first: an allocation is aligned for it */
         char *buf = heap_caps_calloc(1, sizeof(stt_profile_t) + STT_TRANSCRIPT_CAP + RAW_CAP + CONFIG_STT_URL_CAP,

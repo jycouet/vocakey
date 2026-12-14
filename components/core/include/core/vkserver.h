@@ -9,8 +9,8 @@
  *  - which requests go to it, by their host (vkserver_host()), however the rest of the endpoint is spelled. All
  *    that follows goes by the host, so that no slip in a path, a port or a capital letter gets around it;
  *  - that a profile's own API key never goes to it. The settings page deletes a profile's key when it switches the
- *    profile to the VocaKey server, but a key can be stored beside that endpoint all the same: by a settings file, by
- *    a page from older firmware, by main/secrets.h. So the request itself never takes the profile's key for that
+ *    profile to the VocaKey server, but a key can be stored beside that endpoint all the same: by a settings file,
+ *    or by that address typed into "Use my server". So the request itself never takes the profile's key for that
  *    host (main/stt_client.c);
  *  - that its certificate is always checked. "Accept any certificate" is for a server of the person's own, and the
  *    settings page has no such switch for this one, but it can be stored beside that endpoint as a key can

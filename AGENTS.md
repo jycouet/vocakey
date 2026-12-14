@@ -210,10 +210,10 @@ root. A patch that stops applying fails the build and names itself.
   on it or a sign of a computer on the bus), a button being dealt with. `docs/hardware.md` has the measurements.
 - **Battery saver** is the owner's setting for all of this (`app_config_t.battery_saver`; Settings → Battery saver
   on the device, under Display on the settings page, `display.batterySaver` in a settings file), and it is **off by
-  default**, also on a device that updates. Off, the gate never lets go of the lock and it is never quiet: the
-  firmware must then run as it did before it could sleep (`docs/hardware.md` lists what still differs). So
-  anything new that belongs to the sleep goes behind the gate's "quiet", not beside it. The state machine tells the
-  gate (`sleep_gate_saver()`) at the start and whenever it applies the stored settings: no restart.
+  default**. Off, the gate never lets go of the lock and it is never quiet: the firmware must then run as it did
+  before it could sleep (`docs/hardware.md` lists what still differs). So anything new that belongs to the sleep goes
+  behind the gate's "quiet", not beside it. The state machine tells the gate (`sleep_gate_saver()`) at the start and
+  whenever it applies the stored settings: no restart.
 - A computer on the cable is known two ways. TinyUSB tells the gate from its interrupt handler
   (`tud_event_hook_cb()`, `sleep_gate_usb_seen()`): a request and a configuration always count, a reset of the bus
   once. The state machine's tick reads the power chip twice a second; "a computer has the keyboard"
@@ -297,11 +297,11 @@ root. A patch that stops applying fails the build and names itself.
 - App options are the `CONFIG_VOCAKEY_*` entries in `main/Kconfig.projbuild`.
 - The version is `VOCAKEY_RELEASE` plus the git hash (`CMakeLists.txt`). `tools/idf.sh` passes it in because the
   container cannot read git from a worktree.
-- Transcription profiles (`core/sttprof.h`): up to four, each a whole Transcription section, profile 0 under the NVS
-  keys a single service always had (older firmware still reads it). `app_config_t.stt` is the profile in use, read by
+- Transcription profiles (`core/sttprof.h`): up to four, each a whole Transcription section, profile 0 under NVS keys
+  with no number in them (`stt_url`, `apikey`, ...). `app_config_t.stt` is the profile in use, read by
   `config_load()`; `config_save()` writes neither it nor which one is in use: `config_save_profile()` and
-  `config_use_profile()` do. The page sends profile 0's fields under their old names (`url`, `key`, ...) and the
-  others' with a suffix (`url1`, ...), and `prof` only when it changed the one in use there.
+  `config_use_profile()` do. The page sends profile 0's fields with no suffix (`url`, `key`, ...) and the others' with
+  one (`url1`, ...), and `prof` only when it changed the one in use there.
 - The default service is the VocaKey server, the free one at vocakey.dev (`CONFIG_DEFAULT_STT_URL` and `_MODEL` in
   `main/config_store.h`; `core/vkserver.h`): the owner's decision, with no migration from OpenAI's, the default
   before it. The model a request there names is `vocakey`, an alias that means the VocaKey server's current model:
@@ -334,12 +334,21 @@ root. A patch that stops applying fails the build and names itself.
   image built with it may be shared. Only a value that was filled in counts (`core/seed.h`): with an API key the
   seed sets profile 1 to OpenAI's; without one (left as the example has it, or emptied) the device starts on the
   VocaKey server.
-- An install from the site keeps NVS, so it can hold a string too long for this firmware's field (TapTalk's, or a
-  later VocaKey's). `config_load()` leaves it empty and marks it in `app_config_t.unreadable` (`core/cfgread.h`), never
-  a default in its place: while the endpoint or the key is unreadable nothing is uploaded and a press says so, a key
-  whose endpoint is unreadable is withheld, and a save leaves an unreadable value stored until the field gets one. An
-  unreadable key stops a profile on the VocaKey server too, though none of the profile's is sent there: by the owner's
-  decision there is no exception for it, and a save of that profile from the page deletes the key.
+- The firmware reads only the settings it writes itself: nothing is kept for another firmware's (TapTalk's, an older
+  or a later VocaKey's), by the owner's decision, since no device but the owner's own is in use. A setting that is not
+  stored gets its default, which is how a new device starts and how a new setting appears. A stored string that does
+  not fit its field, or that is not a string, is taken as not stored (`get_str()` in `main/config_store.c`). A stored
+  number that is not a value is the default (the Send key, the rotation, the two switches); the preferences set on
+  the device's own screens (brightness, dimming, the tones' volume) are instead clamped to the nearest value in range
+  (`clamp_ui_prefs()`). Nothing stored may stop the boot. A profile slot without an endpoint is no profile, whatever
+  else is left under its keys: it reads back all empty, and a profile made there later gets no key from it
+  (`sttprof_load()`, `sttprof_keeps_key()` in `core/sttprof.h`).
+- Three things stay as they are for the device in use: the NVS namespace (`taptalk`), every key's name, and the size
+  of every stored string's field. Never rename a key, and **never make a field smaller** (it may grow). A stored
+  value that no longer fits reads as not stored, so firmware with a shorter endpoint field would take a long endpoint
+  for none: profile 1's recordings would go to the VocaKey server unasked, and the other profiles would be gone,
+  deleted for good by the next save from the settings page. `main/config_store.c` holds each field, and the phrases'
+  count and space, to a floor (`NEVER_SMALLER`): raise the floor when a field grows, never lower one.
 
 ### Website
 

@@ -363,10 +363,6 @@ class Device:
                            "layout": c["layout"], "pass": c["pass"], "sendkey": c["sendkey"],
                            "orient": c["orient"], "unasked": c["unasked"], "saver": c["saver"],
                            "has_pass": int(bool(c["pass"])), "lan": int(self.mode == "lan"), "prof": c["prof"],
-                           # profile 0 under its names from before profiles, for a page loaded from older
-                           # firmware (send_config())
-                           **{f: c["profiles"][0][f] for f in ("url", "model", "lang", "key")},
-                           "insecure": c["profiles"][0]["insecure"], "has_key": int(bool(c["profiles"][0]["key"])),
                            "profiles": [dict(p, has_key=int(bool(p["key"]))) for p in c["profiles"]],
                            "phrases": c["phrases"], "prefs": dict(self.prefs, ble=int(self.bt_on)), "bt": self.bt()},
                           separators=(",", ":")).encode()
@@ -554,8 +550,8 @@ class Handler(BaseHTTPRequestHandler):
         """post_save(): the same checks, in the same order, with the same words (save_refusal() in provisioning.c)."""
         f = {k: form_get(data, k) for k in FIELD_CAP}
         old = d.cfg
-        # Each profile: named by its endpoint field (absent: a page from before profiles, and it stays as stored),
-        # deleted by an empty one (not profile 0, which always exists); only a kept one's other fields are read
+        # Each profile: named by its endpoint field (absent: it stays as stored), deleted by an empty one (not
+        # profile 0, which always exists); only a kept one's other fields are read
         named = [f[f"url{s}"] is not None for s in SUFFIX]
         kept = [named[k] and not (k and f[f"url{s}"] == "") for k, s in enumerate(SUFFIX)]
 
@@ -628,8 +624,7 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             url, key, name = f[f"url{s}"], f[f"key{s}"], f[f"pname{s}"]
             new_profiles.append({
-                # A page from before profiles has no name field: the stored name stays
-                "name": old["profiles"][k]["name"] if name is None else name.encode("latin-1").decode("utf-8", "replace"),
+                "name": (name or "").encode("latin-1").decode("utf-8", "replace"),
                 "url": url, "model": f[f"model{s}"], "lang": f[f"lang{s}"] or "",
                 # Empty keeps the slot's stored key, unless the page asked for it to go
                 "key": key or ("" if f[f"clearkey{s}"] else old["profiles"][k]["key"]),
@@ -646,11 +641,11 @@ class Handler(BaseHTTPRequestHandler):
             pass
         try:
             o = int(f["orient"] or 0)
-            new["orient"] = {2: 0, 3: 1}.get(o, o if o in (0, 1, 4) else 0)
+            new["orient"] = o if o in (0, 1, 4) else 0  # config_orient_from_int()
         except ValueError:
             pass
         new["pass"] = f["pass"] or (old["pass"] if new["ssid"] == old["ssid"] and not f["clearpass"] else "")
-        # None of the fields: a page without phrases, and the stored ones stay.
+        # None of the fields: a page that has not loaded the stored ones, and they stay.
         if all(v is None for v in phrases):
             new["phrases"] = old["phrases"]
         else:

@@ -513,7 +513,7 @@ static void info_refresh(bool with_config) {
 }
 
 // The profiles from the store, for the screens: which exist, their names and the line under each. One at a time, each
-// wiped after: it holds a key. A profile that could not be read is left out
+// wiped after: it holds a key. A profile whose load fails is left out
 static void profiles_refresh() {
   static ProfileList n;           // in PSRAM (ui is in linker.lf), not on this task's stack
   static stt_profile_t p;         // likewise
@@ -521,17 +521,15 @@ static void profiles_refresh() {
   for (int k = 0; k < CONFIG_PROFILES; k++) {
     bool used = false;
     if (config_load_profile(k, &p, &used) != ESP_OK || !used) continue;
-    // Profile 0's empty endpoint is the default one. One this firmware could not read (empty too) is no endpoint:
-    // never the default's host, which it is not (core/cfgread.h)
-    const bool unread = p.unreadable & CFGREAD_URL;
-    const char *url = unread ? "" : k == 0 ? config_stt_url(&p) : p.url;
+    // Profile 0's empty endpoint is the default one
+    const char *url = k == 0 ? config_stt_url(&p) : p.url;
     char host[sizeof(n.sub[0])];
     sttprof_title(k, p.name, url, n.title[k], sizeof(n.title[k]));
     sttprof_host(url, host, sizeof(host));
     // The title is the name, or without one "VocaKey server" for that server's endpoint, or the host (core/sttprof.c).
     // Under it the host, or the model when the host is the title already; and the language, if one is set: two
     // profiles of one service that differ only in it are then told apart
-    const char *what = unread ? "Endpoint unreadable" : strcmp(host, n.title[k]) ? host : config_stt_model(&p);
+    const char *what = strcmp(host, n.title[k]) ? host : config_stt_model(&p);
     strlcpy(n.sub[k], what, sizeof(n.sub[k]));  // cut to fit, as the card cuts it again to its width
     if (p.language[0]) {
       if (n.sub[k][0]) strlcat(n.sub[k], ", ", sizeof(n.sub[k]));

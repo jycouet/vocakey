@@ -19,7 +19,7 @@ export const VERSION = 2;
 
 /** The Send key's names, in send_key_t's order (main/config_store.h): the index is what the form sends. */
 export const SEND_KEYS = ['enter', 'cmd-enter', 'ctrl-enter', 'shift-enter'];
-/** Rotation's names, and orient_t's stored values (2 and 3 are retired). */
+/** Rotation's names, and orient_t's stored values (main/config_store.h). */
 export const ROTATIONS: Record<string, number> = { upright: 0, 'upside-down': 1, auto: 4 };
 
 /** The device's own preferences (ui_prefs_t), as /config sends them and a save takes them: brightness 0-8,
@@ -91,8 +91,8 @@ export interface Imported {
   /** the profile in use, from 0 */
   inUse: number;
   unasked: boolean;
-  /** Battery saver; null: the file has none (written before the setting existed), and the device keeps its own */
-  saver: boolean | null;
+  /** Battery saver */
+  saver: boolean;
   layout: string | null;
   sendkey: string | null;
   orient: string | null;
@@ -283,8 +283,7 @@ export function readFile(
       profiles,
       inUse,
       unasked: bool(up, 'updates.withoutAsking'),
-      // The one key a file may lack: files written before the setting existed do. Present, it is checked as any other
-      saver: di.batterySaver === undefined ? null : bool(di, 'display.batterySaver'),
+      saver: bool(di, 'display.batterySaver'),
       layout: known(limits.layouts.includes(layout), 'keyboard layout', layout) ? layout : null,
       sendkey: known(SEND_KEYS.includes(sendKey), 'Send key', sendKey) ? String(SEND_KEYS.indexOf(sendKey)) : null,
       orient: known(Object.prototype.hasOwnProperty.call(ROTATIONS, rotation), 'rotation', rotation) ? String(ROTATIONS[rotation]) : null,

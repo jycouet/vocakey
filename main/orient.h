@@ -20,7 +20,7 @@ extern "C" {
 esp_err_t orient_start(orient_t mode);
 
 /* A new setting, from the settings page or the device. Safe from any task.
- * A legacy landscape value is taken as its portrait counterpart. */
+ * Anything that is not a mode is taken as ORIENT_UPRIGHT. */
 void orient_set_mode(orient_t mode);
 
 /* The board is quiet (sleep_gate.h), or no longer: in Automatic the

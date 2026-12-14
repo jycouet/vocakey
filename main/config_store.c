@@ -22,6 +22,30 @@ _Static_assert(CONFIG_PROFILES == STTPROF_COUNT, "one count of profiles");
  * page's build reads it, and in core, which knows the VocaKey server by it. */
 _Static_assert(__builtin_strcmp(CONFIG_DEFAULT_STT_URL, VKSERVER_URL) == 0, "the default endpoint is the VocaKey server's");
 
+/* No stored string's field may ever get smaller than it is here. A stored
+ * value that does not fit its field reads as not stored (get_str() below), so
+ * firmware with a shorter endpoint field would take a long endpoint for none:
+ * profile 1's recordings would go to the default service unasked, and any
+ * other profile would be gone, deleted for good by the next save from the
+ * settings page. A shorter key, name, network or password field loses that
+ * value the same way, and fewer or shorter phrases lose the ones that no
+ * longer fit. A field may grow: raise its floor here in the same commit. */
+#define NEVER_SMALLER(field, floor)                                                                                    \
+    _Static_assert((field) >= (floor),                                                                                 \
+                   #field " must never get smaller than " #floor ": a stored value that no longer fits it reads as "  \
+                          "not stored")
+NEVER_SMALLER(CONFIG_SSID_CAP, 33);
+NEVER_SMALLER(CONFIG_PASS_CAP, 65);
+NEVER_SMALLER(CONFIG_API_KEY_CAP, 256);
+NEVER_SMALLER(CONFIG_STT_URL_CAP, 256);
+NEVER_SMALLER(CONFIG_STT_MODEL_CAP, 64);
+NEVER_SMALLER(CONFIG_STT_LANGUAGE_CAP, 16);
+NEVER_SMALLER(CONFIG_PROFILE_NAME_CAP, 25);
+NEVER_SMALLER(CONFIG_KBD_LAYOUT_CAP, 16);
+NEVER_SMALLER(PHRASES_MAX, 10);
+NEVER_SMALLER(PHRASES_BYTES_MAX, 4000);
+#undef NEVER_SMALLER
+
 static const char *TAG = "config";
 
 /* The project's old name, kept on purpose: renaming it would wipe the settings of boards in use. */
@@ -34,8 +58,8 @@ static const char *TAG = "config";
 #define K_UPD_UNASKED "upd_unasked"
 #define K_BATT_SAVER "batt_saver"
 /* The transcription profiles' keys, and the index of the one in use, are
- * core/sttprof.c's: profile 0's are the ones a single service always had
- * ("apikey", "stt_url", ...). */
+ * core/sttprof.c's: profile 0's have no number in them ("apikey", "stt_url",
+ * ...). */
 #define K_LAN_PIN "lan_pin"
 /* The UI's own preferences. NVS keys are at most 15 characters. */
 #define K_UI_BRIGHT "ui_bright"
@@ -93,27 +117,16 @@ static uint32_t s_phrases_gen;
 
 orient_t config_orient_from_int(int value)
 {
-    switch (value) {
-    case ORIENT_FLIPPED:
-    case ORIENT_LEGACY_LANDSCAPE_FLIPPED: return ORIENT_FLIPPED;
-    case ORIENT_AUTO:                     return ORIENT_AUTO;
-    case ORIENT_UPRIGHT:
-    case ORIENT_LEGACY_LANDSCAPE:
-    default:                              return ORIENT_UPRIGHT;
-    }
+    return value == ORIENT_FLIPPED || value == ORIENT_AUTO ? (orient_t)value : ORIENT_UPRIGHT;
 }
 
-/* A string field into out; `field` (CFGREAD_*) goes into *unreadable when the
- * stored value is one this firmware cannot hold. An install from the browser
- * keeps NVS, so it can hold what other firmware wrote under this namespace
- * (TapTalk's, a later VocaKey's with more room). Such a value is not an error,
- * which would stop the boot, and not "unset" either, which would put a default
- * in its place: the caller learns which, and a save leaves it as it is
- * (core/cfgread.h). In IDF 6.1.1 only a value longer than the field gets here
- * (INVALID_LENGTH): a value of another type reads as not found, so as unset.
- * TYPE_MISMATCH is taken the same way, should a later IDF report it. */
-static esp_err_t get_str(nvs_handle_t h, const char *key, char *out, size_t cap, unsigned field,
-                         unsigned *unreadable)
+/* A string field into out (cap bytes, never more). Nothing stored reads as
+ * empty, and so does a value that does not fit the field, or is not a string:
+ * it is taken as not stored, never cut short, and never an error, which would
+ * stop the boot (app_main.c). In IDF 6.1.1 a value of another type reads as
+ * not found; TYPE_MISMATCH is taken the same way, should a later IDF report
+ * it. */
+static esp_err_t get_str(nvs_handle_t h, const char *key, char *out, size_t cap)
 {
     size_t len = cap;
     const esp_err_t err = nvs_get_str(h, key, out, &len);
@@ -121,22 +134,11 @@ static esp_err_t get_str(nvs_handle_t h, const char *key, char *out, size_t cap,
         return ESP_OK;
     }
     out[0] = '\0';
-    if (err == ESP_ERR_NVS_NOT_FOUND) {
-        return ESP_OK;
-    }
     if (err == ESP_ERR_NVS_INVALID_LENGTH || err == ESP_ERR_NVS_TYPE_MISMATCH) {
-        ESP_LOGW(TAG, "stored %s unreadable (%s): not used, and kept as stored", key, esp_err_to_name(err));
-        *unreadable |= field;
+        ESP_LOGW(TAG, "stored %s cannot be read (%s): taken as not stored", key, esp_err_to_name(err));
         return ESP_OK;
     }
-    return err;
-}
-
-/* What save_locked() writes for a string field: nothing for one that could
- * not be read and is still empty (cfgread_save_keeps). */
-static esp_err_t set_str(nvs_handle_t h, const char *key, const char *value, unsigned field, unsigned unreadable)
-{
-    return cfgread_save_keeps(unreadable, field, value) ? ESP_OK : nvs_set_str(h, key, value);
+    return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
 }
 
 static esp_err_t save_locked(const app_config_t *cfg);
@@ -153,42 +155,52 @@ static uint32_t endpoint_tag(const char *url)
     return h != 0 ? h : 1;
 }
 
-/* Profile k from an open handle into *p (all of it zeroed first). */
+/* get_str() as sttprof_load() calls it: `store` is the open handle. */
+static int read_field(void *store, const char *key, char *out, size_t cap)
+{
+    return get_str(*(const nvs_handle_t *)store, key, out, cap);
+}
+
+/* Profile k from an open handle into *p (all of it zeroed first). One that
+ * does not exist (k > 0 with no endpoint that can be read) stays all zero,
+ * whatever else is stored under its keys: sttprof_load() reads the endpoint
+ * first, and nothing more without one. So does one whose read failed. */
 static esp_err_t load_profile_h(nvs_handle_t h, int k, stt_profile_t *p)
 {
     memset(p, 0, sizeof(*p));
-    const sttprof_keys_t *key = sttprof_keys(k);
-    unsigned un = 0;
-    esp_err_t err = get_str(h, key->name, p->name, sizeof(p->name), CFGREAD_NAME, &un);
-    if (err == ESP_OK) err = get_str(h, key->url, p->url, sizeof(p->url), CFGREAD_URL, &un);
-    if (err == ESP_OK) err = get_str(h, key->model, p->model, sizeof(p->model), CFGREAD_MODEL, &un);
-    if (err == ESP_OK) err = get_str(h, key->lang, p->language, sizeof(p->language), CFGREAD_LANG, &un);
-    if (err == ESP_OK) err = get_str(h, key->key, p->key, sizeof(p->key), CFGREAD_KEY, &un);
-    /* A key is for the endpoint it was stored with: with that endpoint
-     * unknown, it is not used, shown or saved anywhere else. */
-    p->unreadable = cfgread_withhold(un);
-    if (p->unreadable & CFGREAD_KEY) {
-        memset(p->key, 0, sizeof(p->key));
+    const sttprof_fields_t into = {
+        .name = p->name,      .name_cap = sizeof(p->name),
+        .url = p->url,        .url_cap = sizeof(p->url),
+        .model = p->model,    .model_cap = sizeof(p->model),
+        .lang = p->language,  .lang_cap = sizeof(p->language),
+        .key = p->key,        .key_cap = sizeof(p->key),
+    };
+    bool exists = false;
+    const esp_err_t err = sttprof_load(k, read_field, &h, &into, &exists);
+    if (err != ESP_OK || !exists) {
+        return err;
     }
     /* On only for the endpoint it was turned on for, and never for the
      * VocaKey server's, whatever is stored beside it (core/vkserver.h): so
-     * the settings page and the log say what a request will do. Absent on a
-     * device set up before the switch existed: certificates are checked, as
-     * they always were. */
+     * the settings page and the log say what a request will do. Absent means
+     * off: certificates are checked. */
     uint32_t any_cert = 0;
-    (void)nvs_get_u32(h, key->cert, &any_cert);
+    (void)nvs_get_u32(h, sttprof_keys(k)->cert, &any_cert);
     const char *url = config_stt_url(p);
-    const bool stored_on = any_cert != 0 && !(p->unreadable & CFGREAD_URL) && any_cert == endpoint_tag(url);
+    const bool stored_on = any_cert != 0 && any_cert == endpoint_tag(url);
     p->insecure = vkserver_any_cert(url, stored_on);
-    return err;
+    return ESP_OK;
 }
 
 /* Whether profile k exists, from an open handle: profile 0 always; another
- * while an endpoint is stored for it (readable here or not). */
+ * while an endpoint is stored for it, one that load_profile_h() reads (len
+ * counts the terminator: 1 is an empty string, and over the field's size is
+ * taken as not stored, as get_str() takes it). */
 static bool profile_used_h(nvs_handle_t h, int k)
 {
     size_t len = 0;
-    return k == 0 || (nvs_get_str(h, sttprof_keys(k)->url, NULL, &len) == ESP_OK && len > 1);
+    return k == 0 || (nvs_get_str(h, sttprof_keys(k)->url, NULL, &len) == ESP_OK && len > 1 &&
+                      len <= CONFIG_STT_URL_CAP);
 }
 
 /* The profile in use, as stored: profile 0 when the stored one does not
@@ -215,41 +227,34 @@ static esp_err_t load_locked(app_config_t *cfg)
     } else if (err != ESP_OK) {
         return err;
     } else {
-        unsigned un = 0;
-        err = get_str(h, K_SSID, cfg->wifi_ssid, sizeof(cfg->wifi_ssid), CFGREAD_SSID, &un);
-        if (err == ESP_OK) err = get_str(h, K_PASS, cfg->wifi_pass, sizeof(cfg->wifi_pass), CFGREAD_PASS, &un);
-        if (err == ESP_OK) {
-            err = get_str(h, K_KBD_LAYOUT, cfg->kbd_layout, sizeof(cfg->kbd_layout), CFGREAD_LAYOUT, &un);
-        }
+        err = get_str(h, K_SSID, cfg->wifi_ssid, sizeof(cfg->wifi_ssid));
+        if (err == ESP_OK) err = get_str(h, K_PASS, cfg->wifi_pass, sizeof(cfg->wifi_pass));
+        if (err == ESP_OK) err = get_str(h, K_KBD_LAYOUT, cfg->kbd_layout, sizeof(cfg->kbd_layout));
         if (err == ESP_OK) {
             cfg->stt_profile = in_use_h(h);
             err = load_profile_h(h, cfg->stt_profile, &cfg->stt);
         }
-        cfg->unreadable = un | cfg->stt.unreadable;
 
-        /* Absent on a device provisioned before Send existed: fall back to a
-         * bare Enter, and ignore a corrupt value the same way. */
+        /* Absent means a bare Enter, and so does a corrupt value. */
         uint8_t sk = SEND_KEY_ENTER;
         if (nvs_get_u8(h, K_SENDKEY, &sk) != ESP_OK || sk >= SEND_KEY_COUNT) {
             sk = SEND_KEY_ENTER;
         }
         cfg->send_key = (send_key_t)sk;
 
-        /* Absent means upright; a legacy landscape value becomes its portrait
-         * counterpart here, so nothing downstream ever sees one. */
+        /* Absent means upright, and so does a number that is not a value. */
         uint8_t orient = ORIENT_UPRIGHT;
         if (nvs_get_u8(h, K_ORIENT, &orient) != ESP_OK) {
             orient = ORIENT_UPRIGHT;
         }
         cfg->orientation = config_orient_from_int(orient);
 
-        /* Absent on a device set up before the switch existed: asked first. */
+        /* Absent means off: asked first. */
         uint8_t unasked = 0;
         (void)nvs_get_u8(h, K_UPD_UNASKED, &unasked);
         cfg->update_unasked = unasked == 1;
 
-        /* Absent on a device set up before the switch existed: off, and the
-         * chip never sleeps, as it never did. */
+        /* Absent means off: the chip never sleeps. */
         uint8_t saver = 0;
         (void)nvs_get_u8(h, K_BATT_SAVER, &saver);
         cfg->battery_saver = saver == 1;
@@ -284,8 +289,7 @@ static esp_err_t load_locked(app_config_t *cfg)
     char masked[24];
     config_mask_key(cfg->stt.key, masked, sizeof(masked));
     ESP_LOGI(TAG, "ssid=%s profile=%d stt_url=%s%s stt_model=%s language=%s layout=%s api_key=%s",
-             cfg->wifi_ssid[0] ? cfg->wifi_ssid : "<unset>", cfg->stt_profile + 1,
-             cfg->unreadable & CFGREAD_URL ? "<unreadable>" : config_stt_url(&cfg->stt),
+             cfg->wifi_ssid[0] ? cfg->wifi_ssid : "<unset>", cfg->stt_profile + 1, config_stt_url(&cfg->stt),
              cfg->stt.insecure ? " (any certificate)" : "", config_stt_model(&cfg->stt),
              cfg->stt.language[0] ? cfg->stt.language : "<auto>", config_kbd_layout(cfg), masked);
     return ESP_OK;
@@ -304,10 +308,9 @@ static esp_err_t save_locked(const app_config_t *cfg)
     nvs_handle_t h;
     ESP_RETURN_ON_ERROR(nvs_open(NS, NVS_READWRITE, &h), TAG, "open rw");
 
-    const unsigned un = cfg->unreadable;
-    esp_err_t err = set_str(h, K_SSID, cfg->wifi_ssid, CFGREAD_SSID, un);
-    if (err == ESP_OK) err = set_str(h, K_PASS, cfg->wifi_pass, CFGREAD_PASS, un);
-    if (err == ESP_OK) err = set_str(h, K_KBD_LAYOUT, cfg->kbd_layout, CFGREAD_LAYOUT, un);
+    esp_err_t err = nvs_set_str(h, K_SSID, cfg->wifi_ssid);
+    if (err == ESP_OK) err = nvs_set_str(h, K_PASS, cfg->wifi_pass);
+    if (err == ESP_OK) err = nvs_set_str(h, K_KBD_LAYOUT, cfg->kbd_layout);
     if (err == ESP_OK) err = nvs_set_u8(h, K_SENDKEY, (uint8_t)cfg->send_key);
     if (err == ESP_OK) err = nvs_set_u8(h, K_ORIENT, (uint8_t)config_orient_from_int(cfg->orientation));
     if (err == ESP_OK) err = nvs_set_u8(h, K_UPD_UNASKED, cfg->update_unasked ? 1 : 0);
@@ -391,16 +394,14 @@ static esp_err_t save_profile_locked(int k, const stt_profile_t *p)
             err = nvs_set_u8(h, STTPROF_KEY_IN_USE, 0);
         }
     } else {
-        const unsigned un = p->unreadable;
-        err = set_str(h, key->name, p->name, CFGREAD_NAME, un);
-        if (err == ESP_OK) err = set_str(h, key->url, p->url, CFGREAD_URL, un);
-        if (err == ESP_OK) err = set_str(h, key->model, p->model, CFGREAD_MODEL, un);
-        if (err == ESP_OK) err = set_str(h, key->lang, p->language, CFGREAD_LANG, un);
-        if (err == ESP_OK) err = set_str(h, key->key, p->key, CFGREAD_KEY, un);
-        /* The switch is stored for the endpoint it was turned on for: with that
-         * endpoint kept unread, so is the switch. Never on for the VocaKey
-         * server's, whoever asks (core/vkserver.h). */
-        if (err == ESP_OK && !cfgread_save_keeps(un, CFGREAD_URL, p->url)) {
+        err = nvs_set_str(h, key->name, p->name);
+        if (err == ESP_OK) err = nvs_set_str(h, key->url, p->url);
+        if (err == ESP_OK) err = nvs_set_str(h, key->model, p->model);
+        if (err == ESP_OK) err = nvs_set_str(h, key->lang, p->language);
+        if (err == ESP_OK) err = nvs_set_str(h, key->key, p->key);
+        /* The switch is stored for the endpoint it was turned on for. Never
+         * on for the VocaKey server's, whoever asks (core/vkserver.h). */
+        if (err == ESP_OK) {
             const char *url = config_stt_url(p);
             err = nvs_set_u32(h, key->cert, vkserver_any_cert(url, p->insecure) ? endpoint_tag(url) : 0);
         }
@@ -432,7 +433,7 @@ esp_err_t config_load_profile(int k, stt_profile_t *p, bool *used)
     } else if (err == ESP_OK) {
         err = load_profile_h(h, k, p);
         if (used != NULL) {
-            *used = sttprof_used(k, p->url, (p->unreadable & CFGREAD_URL) != 0);
+            *used = sttprof_used(k, p->url);
         }
         nvs_close(h);
     }
@@ -612,7 +613,7 @@ esp_err_t config_each_phrase(config_phrase_fn fn, void *arg, uint32_t *gen)
 static void phrase_into_list(int k, const char *text, void *arg)
 {
     (void)k;
-    /* One that does not fit (stored by a firmware with more room) is left out. */
+    /* One that does not fit is left out. */
     (void)phrases_add(arg, text, strlen(text));
 }
 

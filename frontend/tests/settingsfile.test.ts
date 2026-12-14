@@ -113,9 +113,9 @@ describe('the settings file, written', () => {
     };
     // As the page leaves it
     expect(written({ url: d.url, model: d.model }).transcription.profiles[0]).toEqual(vk);
-    // A key, another model and the certificate switch beside that endpoint (the address typed into Use my server, an
-    // older page, a settings file): none of it is the VocaKey server's, and the key the page does not show is not
-    // written where the person would not look for it
+    // A key, another model and the certificate switch beside that endpoint (the address typed into Use my server, a
+    // settings file): none of it is the VocaKey server's, and the key the page does not show is not written where the
+    // person would not look for it
     const stray = written({ url: d.url, model: 'gpt-transcribe', key: 'sk-stray', insecure: 1, has_key: 1 });
     expect(stray.transcription.profiles[0]).toEqual(vk);
     expect(fileText(stray)).not.toContain('sk-stray');
@@ -161,9 +161,7 @@ describe('the settings file, written', () => {
     for (const prof of [1, 3, 7, -1, undefined]) expect(toFile({ ...STORED, prof }, LIMITS, NOW)).toMatchObject({ transcription: { inUse: 1 } });
   });
 
-  test('Battery saver is written as on or off; a device whose firmware has none says nothing, and that is off', () => {
-    const { saver: _, ...before } = STORED;
-    expect(toFile(before, LIMITS, NOW)).toMatchObject({ display: { batterySaver: false } });
+  test('Battery saver is written as on or off', () => {
     expect(toFile({ ...STORED, saver: 0 }, LIMITS, NOW)).toMatchObject({ display: { batterySaver: false } });
     expect(toFile({ ...STORED, saver: 1 }, LIMITS, NOW)).toMatchObject({ display: { batterySaver: true } });
   });
@@ -282,6 +280,7 @@ describe('the settings file, read back', () => {
       [(f) => (f.display.batterySaver = 1), 'display.batterySaver must be true or false'],
       [(f) => (f.display.batterySaver = 'on'), 'display.batterySaver must be true or false'],
       [(f) => (f.display.batterySaver = null), 'display.batterySaver must be true or false'],
+      [(f) => delete f.display.batterySaver, 'display.batterySaver must be true or false'],
       [(f) => (f.display.dimAfterSeconds = 301), 'display.dimAfterSeconds must be a whole number from 0 to 300'],
       [(f) => (f.display.dimAfterSeconds = 10), 'display.dimAfterSeconds must be one of 0, 15, 30, 60, 300 (0 is never)'],
       [(f) => (f.display.dimAfterSeconds = 299), 'display.dimAfterSeconds must be one of 0, 15, 30, 60, 300 (0 is never)'],
@@ -345,18 +344,11 @@ describe('the settings file, read back', () => {
     expect('file' in r).toBe(true);
   });
 
-  test('Battery saver: on or off as the file says; a file from before the setting has none, and says nothing', () => {
+  test('Battery saver: on or off as the file says', () => {
     for (const on of [true, false]) {
       const r = read((f) => (f.display.batterySaver = on));
       expect('file' in r && r.file.saver).toBe(on);
     }
-    // Written by a page that did not know the setting: everything else is taken, with no note, and the form (so
-    // the device) keeps the setting it has
-    const r = read((f) => delete f.display.batterySaver);
-    if (!('file' in r)) throw new Error(r.error);
-    expect(r.file.saver).toBe(null);
-    expect(r.file.prefs).toEqual({ bright: 4, aon: 0, dim: 60, beep: 40, ble: 1 });
-    expect(r.notes).toEqual([]);
   });
 
   test('the dimming times are the Display screen’s own', () => {
@@ -496,6 +488,11 @@ describe('the settings file, from before profiles (version 1)', () => {
       const r = v1(edit);
       expect('error' in r && r.error).toBe(`This file cannot be imported: ${what}.`);
     }
+  });
+
+  test('one exported before Battery saver existed has no display.batterySaver, and is refused', () => {
+    const r = v1((f) => delete f.display.batterySaver);
+    expect('error' in r && r.error).toBe('This file cannot be imported: display.batterySaver must be true or false.');
   });
 
   test('a name in one is not read: version 1 had none, and profile 1 keeps the one it has', () => {

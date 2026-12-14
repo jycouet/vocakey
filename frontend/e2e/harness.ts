@@ -288,8 +288,7 @@ export function settingsFile(edit: (f: any) => void = () => {}): string {
     },
     keyboard: { layout: 'de', sendKey: 'ctrl-enter' },
     phrases: ['Bis gleich!', 'Danke & tschüss'],
-    // No batterySaver: a file from before that setting, which must still import, and leave the setting alone
-    display: { rotation: 'upside-down', brightness: 2, alwaysOn: false, dimAfterSeconds: 0 },
+    display: { rotation: 'upside-down', brightness: 2, alwaysOn: false, dimAfterSeconds: 0, batterySaver: false },
     sound: { volume: 0 },
     bluetooth: { on: false },
     updates: { withoutAsking: false },
