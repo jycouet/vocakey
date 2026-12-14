@@ -3,7 +3,7 @@
   // (`lan`). Every value it shows comes from the device (/config on the hotspot, /unlock on the home network); a
   // save posts the form to /save as a plain form body, as the page without a script would, and the device answers
   // with the page to show next.
-  import { flushSync, onMount } from 'svelte';
+  import { flushSync, onMount, tick } from 'svelte';
   import Bluetooth from './components/Bluetooth.svelte';
   import Phrases from './components/Phrases.svelte';
   import PinGate from './components/PinGate.svelte';
@@ -27,6 +27,7 @@
     VOCAKEY_NAME,
     type Profile,
   } from './lib/profiles';
+  import { body, compared, saveState, type Field, type Rules } from './lib/save';
   import type { Imported, Prefs } from './lib/settingsfile';
 
   const LOCK = 'Too many wrong PINs. Open Settings, then Wi-Fi, on the device, then enter the PIN again.';
@@ -90,6 +91,16 @@
 
   let saving = $state(false);
   let saveError = $state('');
+  // Whether there is anything to save (lib/save.ts): the form's body as compared(), now and right after the device's
+  // settings came (null until then). On the hotspot of a device that has a network, a save as it is joins it again.
+  let form: HTMLFormElement;
+  let baseline = $state<string | null>(null);
+  let now = $state('');
+  let rejoin = $state(false);
+  const status = $derived(saveState(baseline, now, { imported: !!importedPrefs, rejoin }));
+  // What the bar says while there is nothing to save, and again as an alert when Save is pressed then. On the hotspot
+  // that is a device with no network yet (rejoin otherwise): the network is what it needs.
+  const NOTHING = lan ? 'No changes to save yet.' : 'Enter your Wi-Fi network first.';
   let erasing = $state(false);
   let eraseArmed = $state(false);
   let eraseError = $state('');
@@ -147,6 +158,41 @@
     networkEdited();
     if (profiles.some((p) => p.used && p.insecure) || c.unasked) advanced = true;
     bt.show(c.bt);
+    // What Save would send now is what the device has: the baseline, once the page shows the form filled
+    rejoin = !lan && !!c.ssid;
+    flushSync();
+    baseline = now = compared(form.elements as unknown as Field[], rules());
+    saveError = '';
+  }
+
+  // What a save adds to the form's fields (lib/save.ts). An emptied key is deleted if the device has one stored. From a
+  // file, an empty key is the file's: deleted, whatever the page last heard was stored. Likewise a profile added here:
+  // it starts with no key, and another page may have stored one in its slot meanwhile. An emptied password is deleted
+  // for the stored network, or from a file.
+  const rules = (): Rules => ({
+    clearKey: (k) => hasKey[k] || fromFile[k] || tr.isNew(k),
+    clearPass: !!importedPrefs || !!(stored?.has_pass && ssid == stored.ssid),
+    unasked: unaskedChanged,
+    saver: saverChanged,
+  });
+
+  // Anything to save, asked again: after every edit, click and key in the form (and a file), once the page shows what
+  // it changed. A message in the bar was about how things stood before, and goes when that changes: a refusal of
+  // changes since undone, a press with nothing to save.
+  function refresh() {
+    if (baseline == null) return;
+    const was = status;
+    now = compared(form.elements as unknown as Field[], rules());
+    if (status != was) saveError = '';
+  }
+  let queued = false;
+  function changed() {
+    if (queued) return;
+    queued = true;
+    tick().then(() => {
+      queued = false;
+      refresh();
+    });
   }
 
   // A remembered PIN that fails is forgotten at once, so it costs one of the five tries, not one per visit.
@@ -298,40 +344,23 @@
     importedPrefs = f.prefs;
     if (profiles.some((p) => p.used && p.insecure) || unasked) advanced = true;
     saveError = '';
+    changed();
     return notes;
   }
 
   // Sends a form in the background, so a refusal shows next to its button with nothing typed lost; a success
   // replaces the page with the device's answer. If anything here throws, the browser posts the form itself.
   //
-  // The keys and the Wi-Fi password go as described where their fields are: emptied, as clearkey (clearkey1, ... for
-  // the other profiles) and clearpass. And a key trimmed: one copied with a space or a line break around it is still
-  // the key (the device refuses one with either in it). A password is not: a space at either end of one is part of
-  // it.
+  // The body is the form's fields with what a save adds (lib/save.ts): the keys and the Wi-Fi password go as described
+  // where their fields are (emptied, as clearkey, clearkey1, ... and clearpass), a key trimmed; the PIN last.
   function send(e: SubmitEvent, busy: (on: boolean) => void, failed: (message: string) => void) {
     const form = e.currentTarget as HTMLFormElement;
     try {
-      const body: string[] = [];
-      for (const x of Array.from(form.elements) as HTMLInputElement[]) {
-        let v = x.value;
-        const km = /^key(\d?)$/.exec(x.id);
-        if (km) {
-          v = v.replace(/^\s+|\s+$/g, '');
-          // From a file, an empty key is the file's: deleted, whatever the page last heard was stored. Likewise a
-          // profile added here: it starts with no key, and another page may have stored one in its slot meanwhile
-          const k = Number(km[1] || 0);
-          if (!v && (hasKey[k] || fromFile[k] || tr.isNew(k))) body.push('clearkey' + km[1] + '=1');
-        }
-        if (x.id == 'pass' && !v && (importedPrefs || (stored?.has_pass && ssid == stored.ssid))) body.push('clearpass=1');
-        if (x.id == 'una' && unaskedChanged) body.push('unasked=' + (x.checked ? '1' : '0'));
-        if (x.id == 'bsv' && saverChanged) body.push('saver=' + (x.checked ? '1' : '0'));
-        if (x.name && !x.disabled && (x.type != 'checkbox' || x.checked))
-          body.push(encodeURIComponent(x.name) + '=' + encodeURIComponent(v));
-      }
-      if (lan) body.push('pin=' + pin);
+      const parts = body(form.elements as unknown as Field[], rules());
+      if (lan) parts.push('pin=' + pin);
       busy(true);
       failed('');
-      rq('POST', form.getAttribute('action')!, body.join('&'), (s, r) => {
+      rq('POST', form.getAttribute('action')!, parts.join('&'), (s, r) => {
         if (s == 200) {
           bt.end();
           document.open();
@@ -347,12 +376,18 @@
     } catch {}
   }
 
-  // Before the browser checks the form (the Save button's click, which Enter in a field fires too): a field it would
-  // refuse on a profile not shown could not be pointed at, and Save would do nothing at all. That profile is shown
-  // first. A name is counted in bytes, as the device counts it.
-  function reveal(e: MouseEvent) {
-    const form = (e.currentTarget as HTMLButtonElement).form;
-    if (!form) return;
+  // Before the browser checks the form (the Save button's click, which Enter in a field fires too). With nothing to
+  // save, nothing more happens: no check, nothing sent, and the bar says why. (Before the device's settings have come
+  // it goes on, and save() refuses, as it always has.) Otherwise a field the browser would refuse on a profile not
+  // shown could not be pointed at, and Save would do nothing at all: that profile is shown first. A name is counted in
+  // bytes, as the device counts it.
+  function press(e: MouseEvent) {
+    refresh();
+    if (status == 'none') {
+      e.preventDefault();
+      saveError = NOTHING;
+      return;
+    }
     for (const x of Array.from(form.querySelectorAll<HTMLInputElement>('input[id^=pname]')))
       x.setCustomValidity(
         new TextEncoder().encode(x.value).length > DEVICE.max.name
@@ -371,6 +406,12 @@
     if (!stored) {
       e.preventDefault();
       saveError = 'The device’s settings have not loaded, so saving now could undo them. Reload the page, then save.';
+      return;
+    }
+    // Nothing to save (press() has stopped it already, but a save is where a body goes out)
+    if (status == 'none') {
+      e.preventDefault();
+      saveError = NOTHING;
       return;
     }
     // Phrases over their space: the device would refuse the save, so it is not sent.
@@ -447,7 +488,21 @@
     {#if !lan}<p class="sub">Connect it to your Wi-Fi. The rest can stay as it is.</p>{/if}
     <!-- autocomplete=on plus a username/current-password pair is what makes a password manager offer to fill and
          to save. -->
-    <form id="sf" method="POST" action="/save" autocomplete="on" onsubmit={save}>
+    <!-- Every edit, click and key in it asks again whether there is anything to save (changed()): the form only
+         listens, it does not act on them. -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <form
+      id="sf"
+      method="POST"
+      action="/save"
+      autocomplete="on"
+      bind:this={form}
+      onsubmit={save}
+      oninput={changed}
+      onchange={changed}
+      onclick={changed}
+      onkeydown={changed}
+    >
       <h2>
         <i class="d" aria-hidden="true" style="background:#A8C7FA"
           ><svg viewBox="0 0 24 24"
@@ -649,11 +704,20 @@
 
       <!-- Save, and what a save was refused for, in a bar that stays at the bottom of the window while the form goes
            on under it (.sv in app.css): nobody has to scroll to the end to learn that the page has a Save. It is
-           still the form's last element, which is where the bar comes to rest, so the Tab order is as it was. -->
+           still the form's last element, which is where the bar comes to rest, so the Tab order is as it was.
+           With nothing to save (or before the device's settings have come) it is greyed: aria-disabled, not
+           disabled, so that it stays in the Tab order, a screen reader names it dimmed and reads why (the line above
+           it), and a press says so again, as an alert. -->
       <div class="sv">
         <p class="err" id="se" role="alert">{saveError}</p>
-        <button class="b" id="sb" disabled={saving} onclick={reveal}
-          >{saving ? 'Saving…' : lan ? 'Save' : 'Save and connect'}</button
+        <p class="h" id="sh">{status == 'none' && !saveError ? NOTHING : ''}</p>
+        <button
+          class="b"
+          id="sb"
+          disabled={saving}
+          aria-disabled={status != 'save'}
+          aria-describedby="se sh"
+          onclick={press}>{saving ? 'Saving…' : lan ? 'Save' : 'Save and connect'}</button
         >
       </div>
     </form>

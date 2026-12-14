@@ -379,6 +379,8 @@ describe('hotspot', () => {
 
   test('the browser checks the form before it goes', async () => {
     await load();
+    // Something to save but the network, which the form requires (with nothing changed, Save does nothing at all)
+    await choose('#sendkey', '2');
     await page.click('#sb');
     await Bun.sleep(300);
     expect(posts.filter((p) => p.path == '/save')).toEqual([]);

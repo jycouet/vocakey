@@ -345,6 +345,17 @@ html {
 .sv .err {
   margin: 0 0 12px;
 }
+/* Nothing to save yet, or the device's settings have not come: Save greyed, as the device draws a button that would
+ * do nothing now (C_OFF and C_ON_OFF in main/ui/ui.cpp), with the reason on a line above it. */
+.b[aria-disabled='true'] {
+  background: #262b28;
+  color: #66706a;
+  cursor: default;
+}
+.sv .h {
+  margin: 0 0 8px;
+  text-align: center;
+}
 /* The device's own grey pills, for what acts at once rather than on Save. */
 .q {
   margin-top: 8px;
@@ -361,7 +372,7 @@ button:focus {
 /* Under a mouse, what can be clicked lightens a little. Only where there is one: on a touch screen a tapped button
  * would keep the look. */
 @media (hover: hover) {
-  .b:not(.q):not(.x):not(:disabled):hover {
+  .b:not(.q):not(.x):not(:disabled):not([aria-disabled='true']):hover {
     background: #5ee0b0;
   }
   .q:not(:disabled):hover,

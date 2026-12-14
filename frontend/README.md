@@ -62,6 +62,40 @@ with no profile sends only its empty endpoint (`url2=`), which deletes a stored 
 entirely stays as stored. `prof`, the profile in use (from 0), goes only when it was changed on the page: the device
 switches profiles too. A success
 (`200`) replaces the page with the device's answer page. `e2e/` checks those bodies byte for byte.
+`src/lib/save.ts` builds the body (`body()`), and `tests/save.test.ts` holds it to these rules.
+
+### Save, greyed until there is something to save
+
+Save is clickable only when the request it would send differs from the one it would have sent right after the
+device's settings came: `compared()` in `src/lib/save.ts`, taken once the form is filled (the baseline) and again
+after every `input`, `change`, `click` and `keydown` in the form, once the page has drawn what it changed. So it
+counts exactly what a save would change, and nothing that is only the page's: a tab, Advanced options, Show, the
+Bluetooth switch (which acts at once), a phrase field opened and left empty. Undone, a change is no change. The one
+difference from the body itself: `prof`, `unasked` and `saver` go only once they were changed on the page (above,
+and the settings file's section), and the comparison counts them by their value, so a switch thrown and thrown back
+is no change; a save with something else changed still sends it, as before.
+
+Two cases always have something to save:
+
+- **An imported file**, even one that matches what the device has: its save also sets the device's own preferences
+  (`bright`, `aon`, `dim`, `beep`, `ble`), which have no fields to compare, and the person asked for the device to be
+  what the file says (the page tells them to check, then tap Save).
+- **The setup hotspot of a device that has a network** (`ssid` in `/config`): there, **Save and connect** as it is
+  stores nothing new, but the device leaves its hotspot and joins that network again (`EV_PROVISIONED`), as its own
+  Back does. The hotspot comes up on a set-up device only when asked for, on the device (Settings, Wi-Fi), so that is
+  what an unchanged save is for. A fresh or erased device has no network: there Save is greyed until something is
+  entered, in practice the network, which the form requires.
+
+Before the device's settings have come (or when `/config` failed) Save is greyed too, with no line, and a press does
+what it always did: `save()` refuses, with the reason in the bar.
+
+Greyed is `aria-disabled="true"`, never `disabled`: a disabled button leaves the Tab order, a screen reader may skip
+it, and nothing could say why it does nothing. This one stays where Tab finds it, a screen reader names it dimmed and
+reads the line above it (`aria-describedby`): **No changes to save yet.** on the home network, **Enter your Wi-Fi
+network first.** on the hotspot. A press, or Enter in a field (which presses it), sends nothing, and the browser does
+not check the form either: the line moves into the bar's alert (`#se`, `role=alert`), where a refusal goes. A message
+in the bar goes when the form turns from something to save to nothing or back: a refusal of changes since undone, or
+that alert. `disabled` stays for the moment a save is under way.
 
 **Use VocaKey server** or **Use my server**, at the top of each profile (`src/lib/profiles.ts`), stores nothing of its
 own: a profile on the VocaKey server is one whose endpoint is that server's, `CONFIG_DEFAULT_STT_URL`, which is also
