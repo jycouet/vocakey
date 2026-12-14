@@ -18,7 +18,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "core/cfgread.h"
 #include "core/phrases.h"
 #include "esp_err.h"
 
@@ -109,10 +108,6 @@ typedef struct {
      * on for an endpoint at the VocaKey server's host: not stored, not read
      * back, not used (vkserver_any_cert()). */
     bool insecure;
-    /* Its string fields stored but not readable here (CFGREAD_NAME, _URL,
-     * _MODEL, _LANG, _KEY; core/cfgread.h), each left empty: the key too while
-     * the endpoint is unreadable. Set by a load; never stored. */
-    unsigned unreadable;
 } stt_profile_t;
 
 typedef struct {
@@ -142,24 +137,15 @@ typedef struct {
      * before it could sleep. Set on the device (Settings, Battery saver) or
      * on the settings page. */
     bool battery_saver;
-    /* The string fields stored but not readable here (CFGREAD_*, core/cfgread.h):
-     * longer than their field, written by other firmware. Each is left empty, the
-     * key too while the endpoint is unreadable, and nothing is uploaded while
-     * either is (cfgread_upload_refusal; but for a key beside the VocaKey
-     * server's endpoint, where none of the profile's is sent). The profile's
-     * are here too (as in stt.unreadable). A save leaves each stored as it is
-     * while it is still empty. Set by config_load(); never stored. */
-    unsigned unreadable;
 } app_config_t;
 
 /* Reads NVS into *cfg. Missing keys yield empty strings, not an error, and so
- * do values too long for their field (marked in cfg->unreadable).
+ * does a stored string that does not fit its field: it is taken as not stored.
  * On first boot, seeds NVS from main/secrets.h if that file exists. */
 esp_err_t config_load(app_config_t *cfg);
 
-/* Writes every field, but a field marked in cfg->unreadable that is still
- * empty: that one stays stored as it is (cfgread_save_keeps). Not the
- * transcription profile, nor which one is in use: see below. */
+/* Writes every field. Not the transcription profile, nor which one is in
+ * use: see below. */
 esp_err_t config_save(const app_config_t *cfg);
 
 /* A load, an edit and a save under one hold of the lock: edit() is handed
@@ -184,9 +170,7 @@ bool config_is_provisioned(const app_config_t *cfg);
  * VocaKey server's: a device that was never given a service uses that one
  * (only profile 0 can be such a record: another with no endpoint does not
  * exist). A key stored beside an empty endpoint is not sent there
- * (vkserver_host(), main/stt_client.c). An unreadable URL is empty too, but
- * is no such record: check cfgread_upload_refusal(cfg->unreadable, ...)
- * before sending anything to it. */
+ * (vkserver_host(), main/stt_client.c). */
 const char *config_stt_url(const stt_profile_t *p);
 const char *config_stt_model(const stt_profile_t *p);
 
@@ -196,10 +180,9 @@ const char *config_stt_model(const stt_profile_t *p);
  * config_load_profile(): profile k as stored. One that does not exist (k > 0
  * with no endpoint) reads back all empty, with *used false (used may be NULL).
  *
- * config_save_profile(): profile k, as config_save() writes a field: a value
- * marked in p->unreadable and still empty stays stored. For k > 0 an empty
- * endpoint deletes the profile instead; if it was the one in use, profile 0
- * is from then on. (Profile 0 with an empty endpoint is the default one.)
+ * config_save_profile(): profile k, every field. For k > 0 an empty endpoint
+ * deletes the profile instead; if it was the one in use, profile 0 is from
+ * then on. (Profile 0 with an empty endpoint is the default one.)
  *
  * config_use_profile(): puts profile k in use. ESP_ERR_NOT_FOUND: it does not
  * exist; ESP_ERR_INVALID_STATE: the store was erased since the caller read

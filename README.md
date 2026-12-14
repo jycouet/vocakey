@@ -558,7 +558,6 @@ components/core/   pure C, no esp_* headers, host-testable
   sleepgate.c      when the chip may sleep: Battery saver on, the screen dark,
                    no computer on USB
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
-  cfgread.c        stored settings too long to read (other firmware's): never a default in their place
   vkserver.c       the VocaKey server: which endpoint is its, the built-in key its host gets
                    in place of a profile's own, and its certificate always checked
   sttresp.c        the transcript out of a service's answer; what the screen says of a refusal

@@ -3,9 +3,8 @@
  * device's Settings, Transcription picks the one in use, and so can the page. What of that is pure is here, so that
  * the host tests hold it: where each is stored, which exist, which is in use, and what the screens call each.
  *
- * Numbered from 0 here and from 1 on the screens. Profile 0 always exists: it is the single service of firmware from
- * before profiles, under the same NVS keys, so an update reads it as it was and older firmware still finds it. Any
- * other exists while it has an endpoint stored. */
+ * Numbered from 0 here and from 1 on the screens. Profile 0 always exists, and its NVS keys have no number in them.
+ * Any other exists while it has an endpoint stored. */
 #pragma once
 
 #include <stdbool.h>
@@ -24,9 +23,8 @@ const sttprof_keys_t *sttprof_keys(int k);
 /* Where the index of the profile in use is stored (a u8). Absent: profile 0. */
 #define STTPROF_KEY_IN_USE "stt_prof"
 
-/* Whether profile k exists: profile 0 always; another while an endpoint is stored for it, readable or not (one
- * too long for this firmware is still a profile, whose uploads are refused, not a free slot). */
-bool sttprof_used(int k, const char *url, bool url_unreadable);
+/* Whether profile k exists: profile 0 always; another while it has an endpoint. */
+bool sttprof_used(int k, const char *url);
 
 /* The profile in use: `stored` when it names one that exists (bit k of `used`), else 0. */
 int sttprof_in_use(int stored, unsigned used);

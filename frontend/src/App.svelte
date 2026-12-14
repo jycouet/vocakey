@@ -130,9 +130,6 @@
     profiles = fromStored(c.profiles, DEVICE.profiles, DEVICE, DEVICE.mine);
     hasKey = profiles.map((_, k) => !!c.profiles![k]?.has_key);
     prof = inUse(c.prof, profiles);
-    // The device has one in use that the page shows as no profile (an endpoint too long for this firmware, written
-    // by a later one): the page shows the first in use, and a save puts it in use, so that what the page says holds
-    profChanged = typeof c.prof == 'number' && c.prof != prof;
     tab = prof;
     profilesLoaded = true;
     if (c.layout) layout = c.layout;

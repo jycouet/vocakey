@@ -288,12 +288,11 @@ root. A patch that stops applying fails the build and names itself.
   kept, and never "no logging": the proxy in front of it may log addresses.
 - What guards or reads a request to the VocaKey server goes by the endpoint's **host** (`vkserver_host()`: any
   scheme, port, path or capitals), never by the URL to the letter (`vkserver_is()`, which only names a profile): the
-  key, as above; "Accept any certificate", never stored, read back or used for that host (`vkserver_any_cert()`); an
-  unreadable key, which stops nothing there (`cfgread_upload_refusal()`); and the screen's line for a refusal
-  (`sttresp_refusal()`: its 429 and 503 read "Server busy - try again", since the device never has two requests under
-  way). A new rule about that server goes by the host too. The page has the same test (`atVocaKey()` in
-  `profiles.ts`), and so have the mock device and `perf_run.py`; each is held to the `vkserver_host()` cases of
-  `test/host/test_vkserver.c`, so add a case there, not a fourth list.
+  key, as above; "Accept any certificate", never stored, read back or used for that host (`vkserver_any_cert()`); and
+  the screen's line for a refusal (`sttresp_refusal()`: its 429 and 503 read "Server busy - try again", since the
+  device never has two requests under way). A new rule about that server goes by the host too. The page has the same
+  test (`atVocaKey()` in `profiles.ts`), and so have the mock device and `perf_run.py`; each is held to the
+  `vkserver_host()` cases of `test/host/test_vkserver.c`, so add a case there, not a fourth list.
 - A key that comes with a profile on the VocaKey server (stored beside that endpoint, or in a settings file) is
   never shown or sent there, and an export leaves it out; **Use my server** puts it in the key field, at OpenAI's, to
   keep or to clear (`moded()` in `profiles.ts`).
@@ -307,11 +306,11 @@ root. A patch that stops applying fails the build and names itself.
   image built with it may be shared. Only a value that was filled in counts (`core/seed.h`): with an API key the
   seed sets profile 1 to OpenAI's; without one (left as the example has it, or emptied) the device starts on the
   VocaKey server.
-- An install from the site keeps NVS, so it can hold a string too long for this firmware's field (TapTalk's, or a
-  later VocaKey's). `config_load()` leaves it empty and marks it in `app_config_t.unreadable` (`core/cfgread.h`), never
-  a default in its place: while the endpoint or the key is unreadable nothing is uploaded and a press says so, a key
-  whose endpoint is unreadable is withheld, and a save leaves an unreadable value stored until the field gets one. An
-  unreadable key beside an endpoint at the VocaKey server's host stops nothing: no key of the profile's is sent there.
+- The firmware reads only the settings it writes itself: nothing is kept for another firmware's (TapTalk's, an older
+  or a later VocaKey's), by the owner's decision, since no device but the owner's own is in use. A setting that is not
+  stored gets its default, which is how a new device starts and how a new setting appears. A stored string that does
+  not fit its field is taken as not stored (`get_str()` in `main/config_store.c`), and a number out of range as the
+  default. What stays for the owner's device is the NVS namespace (`taptalk`) and every key's name: never rename one.
 
 ### Website
 

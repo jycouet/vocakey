@@ -489,8 +489,7 @@ static esp_err_t send_config(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req, flags);
     /* "profiles":[{...} x4]: profile 0's endpoint and model empty when it was
      * never given any (the page shows the defaults); another's endpoint empty
-     * when it does not exist, or is too long for this firmware (a save leaves
-     * such a one stored: save_form). Each wiped once sent: it holds a key. */
+     * when it does not exist. Each wiped once sent: it holds a key. */
     httpd_resp_sendstr_chunk(req, ",\"profiles\":[");
     for (int k = 0; k < CONFIG_PROFILES; k++) {
         const stt_profile_t *p = &sc->prof[k];
@@ -1175,45 +1174,23 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
      *    several OpenAI-compatible URLs). */
     memset(&s_stored, 0, sizeof(s_stored));
     (void)config_load(&s_stored);
-    unsigned kept = 0;
     if (f.pass <= 0 && f.clearpass <= 0 && strcmp(cfg.wifi_ssid, s_stored.wifi_ssid) == 0) {
         memcpy(cfg.wifi_pass, s_stored.wifi_pass, sizeof(cfg.wifi_pass));
-        kept |= CFGREAD_PASS;
     }
-    /* A secret kept as stored but too long for this firmware to read (other
-     * firmware wrote it) stays stored, unread, rather than becoming empty. Not
-     * a key when its endpoint could not be read: this save names the
-     * endpoint, and that key was for another one (core/cfgread.h). */
-    cfg.unreadable = cfgread_page_keeps(s_stored.unreadable, kept);
     for (int k = 0; k < CONFIG_PROFILES; k++) {
-        prof_sent_t *s = &sc->sent[k];
-        if (!prof_named(s)) {
+        const prof_sent_t *s = &sc->sent[k];
+        if (!prof_kept(k, s)) {
             continue;
         }
         stt_profile_t *p = &sc->prof[k];
         (void)config_load_profile(k, &sc->stored, NULL);
-        if (prof_removed(k, s)) {
-            /* A profile whose endpoint this firmware cannot read (a later
-             * VocaKey's, longer) is sent to the page as none, so the page
-             * sends it back empty: it stays stored, for the firmware that
-             * wrote it, until the page gives the slot a profile of its own
-             * (core/cfgread.h). */
-            if (sc->stored.unreadable & CFGREAD_URL) {
-                s->url = FORMDEC_NOT_FOUND;
-            }
-        } else {
-            unsigned pkept = 0;
-            if (s->key <= 0 && s->clear <= 0) {
-                memcpy(p->key, sc->stored.key, sizeof(p->key));
-                pkept |= CFGREAD_KEY;
-            }
-            /* The name: a page from before profiles has no field for it, and
-             * keeps it as stored */
-            if (s->name == FORMDEC_NOT_FOUND) {
-                memcpy(p->name, sc->stored.name, sizeof(p->name));
-                pkept |= CFGREAD_NAME;
-            }
-            p->unreadable = cfgread_page_keeps(sc->stored.unreadable, pkept);
+        if (s->key <= 0 && s->clear <= 0) {
+            memcpy(p->key, sc->stored.key, sizeof(p->key));
+        }
+        /* The name: a page from before profiles has no field for it, and
+         * keeps it as stored */
+        if (s->name == FORMDEC_NOT_FOUND) {
+            memcpy(p->name, sc->stored.name, sizeof(p->name));
         }
         memset(&sc->stored, 0, sizeof(sc->stored));
     }
@@ -1224,9 +1201,8 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
                               strcmp(cfg.wifi_pass, s_stored.wifi_pass) != 0;
     memset(&s_stored, 0, sizeof(s_stored));
 
-    /* Storage full is worth naming: trying again cannot help, and what fills
-     * it may be another firmware's, which an install keeps and only Erase
-     * device takes away. */
+    /* Storage full is worth naming: trying again cannot help, and Erase
+     * device empties it. */
     static const char FULL[] = "The device's storage is full. Install VocaKey again with Erase device ticked.";
 
     /* The phrases first: they are read when one is typed, so storing them

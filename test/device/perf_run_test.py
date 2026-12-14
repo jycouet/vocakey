@@ -58,7 +58,6 @@ for no, url in cases:
     check(perf_run.vocakey_host(url) == (no == ""), f"vocakey_host({url!r}) is not what vkserver_host() is")
 check(perf_run.vocakey_host(VOCAKEY), "the VocaKey server's own endpoint")
 check(not perf_run.vocakey_host(OWN), "OpenAI's is not the VocaKey server")
-check(not perf_run.vocakey_host("<unreadable>"), "an unreadable endpoint is not the VocaKey server")
 
 # --- where a bench would upload: the endpoint of the console's last `config:` line
 check(perf_run.bench_endpoint(BOOT) is None, "no config line, no endpoint")
@@ -69,7 +68,6 @@ check(perf_run.bench_endpoint(BOOT + [config_line(VOCAKEY), config_line(OWN, 900
       "a profile of one's own put in use since")
 check(perf_run.bench_endpoint([config_line("https://10.0.0.2:8443/v1", extra=" (any certificate)")])
       == "https://10.0.0.2:8443/v1", "the endpoint, not the note after it")
-check(perf_run.bench_endpoint([config_line("<unreadable>")]) == "<unreadable>", "an unreadable endpoint, as logged")
 check(perf_run.bench_endpoint([config_line(OWN, ssid="Net profile=1 stt_url=https://vocakey.dev/ stt_model=x")])
       == OWN, "a network's name cannot stand in for the endpoint")
 check(perf_run.bench_endpoint([(0.0, "I (5) config: configuration saved"), (0.0, "I (6) config: profile 1 saved")])

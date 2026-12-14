@@ -1125,24 +1125,6 @@ withProfiles('hotspot: transcription profiles', () => {
     expect(c.profiles[1].key).toBe('');
   });
 
-  test('a profile in use that the page cannot show: the first is, and a save makes it so on the device', async () => {
-    await saveDirect(TWO(1));
-    // As the device answers when profile 2's endpoint is too long for it (a later firmware's): sent empty, in use
-    const c = await stored(AP);
-    c.profiles[1] = { ...c.profiles[1], url: '', key: '', has_key: 0 };
-    await page.setRequestInterception(true);
-    page.on('request', (r) => {
-      if (r.isInterceptResolutionHandled()) return;
-      if (r.url().endsWith('/config')) r.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(c) });
-      else r.continue();
-    });
-    await load();
-    expect(await tabs()).toEqual(['1 Profile 1: OpenAI', '2 Profile 2: Add', '3 Profile 3: Add', '4 Profile 4: Add']);
-    expect(await selected()).toBe(0);
-    await page.click('#sb');
-    expect(await posted('/save')).toContain('&url3=&prof=0&');
-  });
-
   test('a page from before profiles finds profile 1 under the names it had', async () => {
     // It reads url, model, lang, key, has_key and insecure from /config and /unlock, and saves them back as profile
     // 1's: without them it would save its defaults over the endpoint, with the stored key

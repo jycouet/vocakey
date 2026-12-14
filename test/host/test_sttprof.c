@@ -6,7 +6,7 @@
 
 TEST_MAIN("sttprof", {
     /* --- where each is stored --- */
-    /* Profile 0 is the single service of firmware before profiles, under its keys: an update reads it as it was */
+    /* Profile 0's keys, to the letter: a renamed one would lose what a board in use has stored */
     const sttprof_keys_t *k0 = sttprof_keys(0);
     CHECK_EQ_STR(k0->url, "stt_url");
     CHECK_EQ_STR(k0->model, "stt_model");
@@ -36,10 +36,10 @@ TEST_MAIN("sttprof", {
     }
 
     /* --- which exist --- */
-    CHECK(sttprof_used(0, "", false));  /* always: an empty endpoint is the default one */
-    CHECK(!sttprof_used(1, "", false)); /* a free slot */
-    CHECK(sttprof_used(1, "https://api.groq.com/openai/v1/audio/transcriptions", false));
-    CHECK(sttprof_used(3, "", true));   /* too long for this firmware is still a profile */
+    CHECK(sttprof_used(0, ""));  /* always: an empty endpoint is the default one */
+    CHECK(!sttprof_used(1, "")); /* a free slot */
+    CHECK(!sttprof_used(3, ""));
+    CHECK(sttprof_used(1, "https://api.groq.com/openai/v1/audio/transcriptions"));
 
     /* --- which is in use --- */
     CHECK_EQ_INT(sttprof_in_use(0, 0x1), 0);

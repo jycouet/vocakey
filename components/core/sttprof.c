@@ -5,8 +5,7 @@
 
 #include "core/vkserver.h"
 
-/* Profile 0's are the keys a single service was always stored under (main/config_store.c), the name aside, which is
- * new. Never rename one: that would lose what boards in use have stored. */
+/* Never rename one: that would lose what a board in use has stored. */
 static const sttprof_keys_t KEYS[STTPROF_COUNT] = {
     {"stt_name", "stt_url", "stt_model", "stt_lang", "apikey", "stt_anycert"},
     {"p1_name", "p1_url", "p1_model", "p1_lang", "p1_key", "p1_cert"},
@@ -19,9 +18,9 @@ const sttprof_keys_t *sttprof_keys(int k)
     return &KEYS[k >= 0 && k < STTPROF_COUNT ? k : 0];
 }
 
-bool sttprof_used(int k, const char *url, bool url_unreadable)
+bool sttprof_used(int k, const char *url)
 {
-    return k == 0 || url[0] != '\0' || url_unreadable;
+    return k == 0 || url[0] != '\0';
 }
 
 int sttprof_in_use(int stored, unsigned used)
