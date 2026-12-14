@@ -15,7 +15,7 @@
   import { used } from './lib/phrases';
   import { json, lan, NET, rq } from './lib/net';
   import { keepPin, savedPin } from './lib/pin';
-  import { added, fromStored, inUse, suffix, title, unused, type Profile } from './lib/profiles';
+  import { added, fromStored, inUse, moded, suffix, title, unused, VOCAKEY_NAME, type Profile } from './lib/profiles';
   import type { Imported, Prefs } from './lib/settingsfile';
 
   const LOCK = 'Too many wrong PINs. Open Settings, then Wi-Fi, on the device, then enter the PIN again.';
@@ -37,9 +37,9 @@
   // What the device has stored, once it has said; null until then.
   let stored: Stored | null = null;
 
-  // The form. Profile 0's endpoint and model start as the firmware's defaults: a fresh device sends empty strings,
-  // and these stand. Each one's reset button puts its default back. The other profiles are not set up until the
-  // device says they are, or one is added.
+  // The form. Profile 0 starts on the firmware's default service, the VocaKey server: a fresh device sends an empty
+  // endpoint and model, and these stand. The other profiles are not set up until the device says they are, or one is
+  // added.
   let ssid = $state('');
   let pass = $state('');
   let profiles = $state<Profile[]>(Array.from({ length: DEVICE.profiles }, (_, k) => (k ? unused() : added(DEVICE))));
@@ -210,11 +210,13 @@
     const notes: string[] = [];
     if (stored?.id && f.device && f.device != stored.id)
       notes.push(`The file is from ${f.device}; this device is ${stored.id}.`);
-    // The profiles as the form will have them: the file's, and (from a file of one service) the rest as they are
+    // The profiles as the form will have them: the file's, each in the mode its endpoint says (one on the VocaKey
+    // server without the key or the certificate switch the file may give it: neither is ever sent for that server),
+    // and (from a file of one service) the rest as they are
     const next = profiles.map((p, k) =>
       k < f.profiles.length
         ? f.profiles[k]
-          ? { ...f.profiles[k]!, name: f.profiles[k]!.name ?? p.name, used: true }
+          ? moded({ ...f.profiles[k]!, name: f.profiles[k]!.name ?? p.name, used: true }, DEVICE)
           : unused()
         : { ...p },
     );
@@ -224,22 +226,27 @@
     // Against what the device has stored, not the form: a file imported over another, or over an edit, still says
     // what Save would change on the device. Each profile against the same one stored.
     const before = stored ? fromStored(stored.profiles, DEVICE.profiles, DEVICE) : profiles.map((_, k) => (k ? unused() : added(DEVICE)));
-    f.profiles.forEach((p, k) => {
+    f.profiles.forEach((_, k) => {
+      const p = next[k];
       const w = before[k];
-      if (!p) {
-        if (w.used) notes.push(`It removes profile ${k + 1} (${title(w, k)}).`);
+      if (!p.used) {
+        if (w.used) notes.push(`It removes profile ${k + 1} (${title(w, k, DEVICE)}).`);
         return;
       }
       const wasUrl = w.used ? w.url : '';
+      // Where the recordings would go: the VocaKey server by its name, where no API key goes with them
+      const to = p.vk ? `the ${VOCAKEY_NAME} (${host(p.url)})` : host(p.url);
       if (!several) {
-        if (host(p.url) != host(wasUrl)) notes.push(`Recordings, and the API key, will go to ${host(p.url)}.`);
+        if (host(p.url) != host(wasUrl))
+          notes.push(p.vk ? `Recordings will go to ${to}.` : `Recordings, and the API key, will go to ${to}.`);
         if (/^http:/i.test(p.url) && !/^http:/i.test(wasUrl))
           notes.push('The recordings and the API key will travel unencrypted (http://, not https://).');
         if (p.insecure && !(w.used && w.insecure && p.url == wasUrl))
           notes.push('It switches on Accept any certificate (Advanced options).');
         return;
       }
-      if (host(p.url) != host(wasUrl)) notes.push(`Profile ${k + 1} sends recordings, and its API key, to ${host(p.url)}.`);
+      if (host(p.url) != host(wasUrl))
+        notes.push(`Profile ${k + 1} sends recordings${p.vk ? '' : ', and its API key,'} to ${to}.`);
       if (/^http:/i.test(p.url) && !/^http:/i.test(wasUrl))
         notes.push(`Profile ${k + 1}’s recordings and API key will travel unencrypted (http://, not https://).`);
       if (p.insecure && !(w.used && w.insecure && p.url == wasUrl))
@@ -429,7 +436,7 @@
     </div>
   {/if}
   <div id="set" hidden={lan && !unlocked}>
-    {#if !lan}<p class="sub">Connect it to your Wi-Fi and to a transcription service.</p>{/if}
+    {#if !lan}<p class="sub">Connect it to your Wi-Fi. The rest can stay as it is.</p>{/if}
     <!-- autocomplete=on plus a username/current-password pair is what makes a password manager offer to fill and
          to save. -->
     <form id="sf" method="POST" action="/save" autocomplete="on" onsubmit={save}>
@@ -515,11 +522,12 @@
       <div id="advs" hidden={!advanced}>
         <!-- For a server with a self-signed certificate: each profile has its own switch, and the shown profile's
              shows. Only an https:// endpoint has a certificate: for any other the switch is disabled, so that a save
-             turns it off, and so is a slot with no profile. -->
+             turns it off, and so is a slot with no profile. A profile on the VocaKey server has no switch: that
+             server's certificate is always checked. -->
         {#each profiles as p, k}
           {@const s = suffix(k)}
-          {@const tls = p.used && tlsHost(p.url) != ''}
-          <label class={tls ? 'o' : 'o off'} id="ib{s}" hidden={tab != k || !p.used}
+          {@const tls = p.used && !p.vk && tlsHost(p.url) != ''}
+          <label class={tls ? 'o' : 'o off'} id="ib{s}" hidden={tab != k || !p.used || p.vk}
             >Accept any certificate<input
               type="checkbox"
               id="ins{s}"
@@ -530,7 +538,7 @@
             /></label
           >
         {/each}
-        <p class="h" hidden={!profiles[tab].used}>
+        <p class="h" hidden={!profiles[tab].used || profiles[tab].vk}>
           For your own https:// server with a self-signed certificate.{many ? ` Profile ${tab + 1} only.` : ''}
         </p>
         <!-- A computer that wants to flash new firmware asks the device, which asks the person at it to tap Restart

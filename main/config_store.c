@@ -14,8 +14,12 @@
 #include "nvs_flash.h"
 
 #include "core/sttprof.h"
+#include "core/vkserver.h"
 
 _Static_assert(CONFIG_PROFILES == STTPROF_COUNT, "one count of profiles");
+/* The default endpoint is spelled twice: in config_store.h, where the settings
+ * page's build reads it, and in core, which knows the VocaKey server by it. */
+_Static_assert(__builtin_strcmp(CONFIG_DEFAULT_STT_URL, VKSERVER_URL) == 0, "the default endpoint is the VocaKey server's");
 
 static const char *TAG = "config";
 
@@ -255,8 +259,12 @@ static esp_err_t load_locked(app_config_t *cfg)
         ESP_LOGW(TAG, "seeding NVS from main/secrets.h (development build)");
         snprintf(cfg->wifi_ssid, sizeof(cfg->wifi_ssid), "%s", VOCAKEY_WIFI_SSID);
         snprintf(cfg->wifi_pass, sizeof(cfg->wifi_pass), "%s", VOCAKEY_WIFI_PASSWORD);
+        /* A key is OpenAI's, so its endpoint goes with it: left empty, the
+         * endpoint would be the VocaKey server's, where no key is sent. */
         if (strcmp(VOCAKEY_OPENAI_API_KEY, "sk-...") != 0) {
             snprintf(cfg->stt.key, sizeof(cfg->stt.key), "%s", VOCAKEY_OPENAI_API_KEY);
+            snprintf(cfg->stt.url, sizeof(cfg->stt.url), "%s", CONFIG_MY_SERVER_STT_URL);
+            snprintf(cfg->stt.model, sizeof(cfg->stt.model), "%s", CONFIG_MY_SERVER_STT_MODEL);
         }
         (void)save_locked(cfg);
         if (cfg->stt_profile == 0) {

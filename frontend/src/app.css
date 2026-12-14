@@ -358,6 +358,10 @@ button:focus {
     background: #121315;
     color: #fff8ee;
   }
+  .sg button:not(.on):hover {
+    background: #3a3c41;
+    color: #fff8ee;
+  }
 }
 button:focus:not(:focus-visible) {
   outline: 0;
@@ -619,6 +623,37 @@ textarea:focus {
   min-height: 15px;
   color: #34d399;
   font-size: 11px;
+}
+/* Where a profile's recordings go, at the top of its frame: two buttons side by side in one grey pill, the chosen
+ * one emerald, as a switch that is on. On a small phone a label takes two lines. */
+.sg {
+  display: flex;
+  margin-top: 8px;
+  padding: 4px;
+  border-radius: 28px;
+  background: #2e3034;
+}
+.sg button {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 24px;
+  background: none;
+  color: #c4c7c5;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.sg .on {
+  background: #34d399;
+  color: #022c22;
+  font-weight: 700;
+}
+/* The focus ring's emerald would not show around the emerald one. */
+.sg .on:focus {
+  outline-color: #fff8ee;
 }
 /* Words for a screen reader only. */
 .sr {

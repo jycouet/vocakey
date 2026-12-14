@@ -4,7 +4,20 @@ import { PageError, withoutEsmEnv } from '../scripts/page';
 import { host, tlsHost } from '../src/lib/endpoint';
 import { layoutValues } from '../src/lib/layouts';
 import { tidy, used, utf8 } from '../src/lib/phrases';
-import { added, fromStored, inUse, suffix, title, unused } from '../src/lib/profiles';
+import {
+  added,
+  fromStored,
+  inUse,
+  isVocaKey,
+  moded,
+  suffix,
+  title,
+  toOwn,
+  toVocaKey,
+  unused,
+  VOCAKEY_LANGUAGES,
+  type Profile,
+} from '../src/lib/profiles';
 
 describe('phrases, counted as the device counts them (core/phrases.c)', () => {
   test('tidied as a transcript is: control characters out, whitespace runs one space, the ends trimmed', () => {
@@ -49,8 +62,10 @@ describe('the certificate switch vouches for one https:// host', () => {
 describe('what the page reads from the firmware', () => {
   test('the defaults and limits', () => {
     const d = device();
-    expect(d.url).toBe('https://api.openai.com/v1/audio/transcriptions');
-    expect(d.model).toBe('gpt-transcribe');
+    // The firmware's default service is the VocaKey server; "Use my server" starts from OpenAI's
+    expect(d.url).toBe('https://vocakey.dev/v1/audio/transcriptions');
+    expect(d.model).toBe('cohere-transcribe-2.0-nano');
+    expect(d.mine).toEqual({ url: 'https://api.openai.com/v1/audio/transcriptions', model: 'gpt-transcribe' });
     expect(d.phrasesMax).toBe(10);
     expect(d.phrasesBytes).toBe(4000);
     expect(d.max).toEqual({ ssid: 32, pass: 64, key: 255, url: 255, model: 63, lang: 15, name: 24 });
@@ -84,6 +99,7 @@ describe("Svelte's development code switched off at build time (scripts/page.ts)
 });
 
 describe('transcription profiles (lib/profiles.ts)', () => {
+  // The firmware's default service, which is the VocaKey server
   const D = { url: 'https://default/v1', model: 'm-default' };
 
   test('the form fields of profile 0 are named as before profiles, the others after their index', () => {
@@ -101,8 +117,9 @@ describe('transcription profiles (lib/profiles.ts)', () => {
       D,
     );
     expect(p).toEqual([
-      { used: true, name: '', url: D.url, model: D.model, lang: '', key: 'sk-0', insecure: false },
-      { used: true, name: 'Groq', url: 'https://groq/v1', model: 'w3', lang: 'sv', key: 'gsk', insecure: true },
+      // On the VocaKey server (the default endpoint): the key stored beside it is not the profile's to send
+      { used: true, name: '', url: D.url, model: D.model, lang: '', key: '', insecure: false, vk: true },
+      { used: true, name: 'Groq', url: 'https://groq/v1', model: 'w3', lang: 'sv', key: 'gsk', insecure: true, vk: false },
       unused(),
       unused(),
     ]);
@@ -117,9 +134,131 @@ describe('transcription profiles (lib/profiles.ts)', () => {
     for (const v of [2, 3, 4, -1, 1.5, '1', null, undefined]) expect(inUse(v, p)).toBe(0);
   });
 
-  test('a profile is called by its name, else its server, else its number', () => {
-    expect(title({ ...added(D), name: '  Work ' }, 1)).toBe('Work');
-    expect(title({ ...added(D), url: 'http://10.0.0.2:8000/v1' }, 1)).toBe('10.0.0.2:8000');
-    expect(title({ ...added(D), url: '' }, 2)).toBe('Profile 3');
+  test('a profile is called by its name, else its server (the VocaKey server by that name), else its number', () => {
+    expect(title({ ...added(D), name: '  Work ' }, 1, D)).toBe('Work');
+    expect(title({ ...added(D), url: 'http://10.0.0.2:8000/v1' }, 1, D)).toBe('10.0.0.2:8000');
+    expect(title({ ...added(D), url: '' }, 2, D)).toBe('Profile 3');
+    expect(title(added(D), 0, D)).toBe('VocaKey server');
+    expect(title({ ...added(D), name: '   ' }, 3, D)).toBe('VocaKey server');
+    // Only the server's own endpoint, to the letter: anything else there goes by its host, as on the device
+    expect(title({ name: '', url: D.url + '/' }, 0, D)).toBe('default');
+  });
+});
+
+describe('Use VocaKey server / Use my server (lib/profiles.ts)', () => {
+  const D = { url: 'https://vocakey.test/v1/audio/transcriptions', model: 'vk-model' };
+  const MINE = { url: 'https://api.mine.test/v1/audio/transcriptions', model: 'mine-model' };
+  const own = (over: Partial<Profile> = {}): Profile => ({
+    used: true,
+    name: 'Work',
+    url: 'https://groq/v1',
+    model: 'w3',
+    lang: 'sv',
+    key: 'gsk-1',
+    insecure: true,
+    vk: false,
+    ...over,
+  });
+
+  test('the mode is the endpoint: the VocaKey server’s URL, to the letter, and nothing else', () => {
+    expect(isVocaKey(D.url, D)).toBe(true);
+    for (const url of [D.url + '/', D.url.replace('https', 'http'), D.url.toUpperCase(), MINE.url, ''])
+      expect(isVocaKey(url, D)).toBe(false);
+  });
+
+  test('a new profile, and a device that was never given a service, are on the VocaKey server', () => {
+    expect(added(D)).toEqual({ used: true, name: '', url: D.url, model: D.model, lang: '', key: '', insecure: false, vk: true });
+    expect(fromStored([{}], 4, D)[0]).toEqual(added(D));
+    expect(unused().vk).toBe(false);
+  });
+
+  test('filled from the device or a file: the endpoint says the mode', () => {
+    const stored = { used: true, name: 'N', lang: 'de' };
+    expect(moded({ ...stored, url: MINE.url, model: 'x', key: 'k', insecure: true }, D)).toEqual({
+      ...stored,
+      url: MINE.url,
+      model: 'x',
+      key: 'k',
+      insecure: true,
+      vk: false,
+    });
+    // On the VocaKey server a profile is what a save makes of it: the server's model, no key, its certificate checked
+    expect(moded({ ...stored, url: D.url, model: 'gpt-transcribe', key: 'sk-stray', insecure: true }, D)).toEqual({
+      ...stored,
+      url: D.url,
+      model: D.model,
+      key: '',
+      insecure: false,
+      vk: true,
+    });
+    const p = fromStored(
+      [
+        { url: D.url, model: D.model, lang: 'fr' },
+        { url: MINE.url, model: 'm', key: 'k', has_key: 1 },
+      ],
+      4,
+      D,
+    );
+    expect(p.map((x) => x.vk)).toEqual([true, false, false, false]);
+  });
+
+  test('Use VocaKey server: the server’s endpoint and model, no key, its certificate checked; the name and language stay', () => {
+    const p = toVocaKey(own(), D);
+    expect(p).toEqual({
+      used: true,
+      name: 'Work',
+      url: D.url,
+      model: D.model,
+      lang: 'sv',
+      key: '',
+      insecure: false,
+      vk: true,
+      own: { url: 'https://groq/v1', model: 'w3', key: 'gsk-1', insecure: true },
+    });
+    // Chosen again, nothing changes: what was kept is not replaced by the VocaKey server's own values
+    expect(toVocaKey(p, D)).toBe(p);
+  });
+
+  test('Use my server, back and forth: nothing typed is lost', () => {
+    const typed = own({ url: 'http://10.0.0.2:8000/v1', model: 'whisper-large', key: 'typed-key', insecure: false });
+    const back = toOwn(toVocaKey(typed, D), MINE);
+    expect(back).toEqual(typed);
+    expect('own' in back).toBe(false);
+    // The name and the language are the profile's in either mode: an edit made on the VocaKey server stays
+    const renamed = { ...toVocaKey(typed, D), name: 'Home', lang: 'pt' };
+    expect(toOwn(renamed, MINE)).toEqual({ ...typed, name: 'Home', lang: 'pt' });
+    // And again, with what was edited in between
+    const edited = { ...back, key: 'another-key' };
+    expect(toOwn(toVocaKey(edited, D), MINE)).toEqual(edited);
+    expect(toOwn(typed, MINE)).toBe(typed);
+  });
+
+  test('Use my server, the first time: the service it starts from, with no key', () => {
+    expect(toOwn(added(D), MINE)).toEqual({
+      used: true,
+      name: '',
+      url: MINE.url,
+      model: MINE.model,
+      lang: '',
+      key: '',
+      insecure: false,
+      vk: false,
+    });
+    // A profile the device has on the VocaKey server: a key stored beside that endpoint does not come along
+    const stored = fromStored([{ url: D.url, model: 'old', key: 'sk-stray', has_key: 1, insecure: 1, lang: 'en' }], 4, D)[0];
+    expect(toOwn(stored, MINE)).toEqual({ ...stored, vk: false, url: MINE.url, model: MINE.model });
+    expect(toOwn(stored, MINE).key).toBe('');
+  });
+
+  test('typing the VocaKey server’s endpoint into Use my server does not change the mode under the hand', () => {
+    // The mode is set when the form is filled, and then by the two buttons only
+    const p = { ...own(), url: D.url };
+    expect(p.vk).toBe(false);
+    // Loaded again, such a profile is on the VocaKey server
+    expect(moded({ ...p }, D).vk).toBe(true);
+  });
+
+  test('the languages the VocaKey server takes a code for', () => {
+    expect(VOCAKEY_LANGUAGES).toEqual(['en', 'fr', 'de', 'it', 'es', 'pt', 'el', 'nl', 'pl', 'zh', 'ja', 'ko', 'vi', 'ar']);
   });
 });

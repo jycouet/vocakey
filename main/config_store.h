@@ -43,11 +43,20 @@ extern "C" {
 #define CONFIG_PROFILES        4
 #define CONFIG_PROFILE_NAME_CAP 25
 
-/* The settings page (frontend/) reads these, and each field's limit above, from this file when it
- * is built (before every firmware build): the endpoint and model fields start with them, and their
- * reset buttons put them back. */
-#define CONFIG_DEFAULT_STT_URL   "https://api.openai.com/v1/audio/transcriptions"
-#define CONFIG_DEFAULT_STT_MODEL "gpt-transcribe"
+/* The service a device uses until it is given another: the VocaKey server (core/vkserver.h), the
+ * free one at vocakey.dev, which needs no API key and is never sent one. The model is what a
+ * request there names; the server has one model and does not look. A profile with this endpoint
+ * is what the settings page shows as "Use VocaKey server".
+ *
+ * The settings page (frontend/) reads these four, and each field's limit above, from this file
+ * when it is built (before every firmware build). */
+#define CONFIG_DEFAULT_STT_URL   "https://vocakey.dev/v1/audio/transcriptions"
+#define CONFIG_DEFAULT_STT_MODEL "cohere-transcribe-2.0-nano"
+/* What "Use my server" on the settings page starts from, and what its endpoint and model fields'
+ * reset buttons put back: OpenAI's, for a key of the person's own. The firmware's default until
+ * the VocaKey server was. Only the page, and main/secrets.h's seed, use them. */
+#define CONFIG_MY_SERVER_STT_URL   "https://api.openai.com/v1/audio/transcriptions"
+#define CONFIG_MY_SERVER_STT_MODEL "gpt-transcribe"
 
 /* What the Send button strikes. Enter is the safe default; the modified forms
  * are what chat apps (Slack, Discord, iMessage on macOS) bind to "send" so a
@@ -85,7 +94,7 @@ orient_t config_orient_from_int(int value);
 
 /* A transcription profile (core/sttprof.h): a whole Transcription section. */
 typedef struct {
-    char name[CONFIG_PROFILE_NAME_CAP]; /* optional: the screens fall back on the endpoint's host */
+    char name[CONFIG_PROFILE_NAME_CAP]; /* optional: the screens fall back on "VocaKey server", or the endpoint's host */
     char url[CONFIG_STT_URL_CAP];       /* profile 0: empty is the default (config_stt_url); others: empty is none */
     char model[CONFIG_STT_MODEL_CAP];
     char language[CONFIG_STT_LANGUAGE_CAP];
@@ -167,11 +176,13 @@ esp_err_t config_update(config_edit_fn edit, void *arg, uint32_t erase_count);
  * transcription servers that do not use bearer authentication. */
 bool config_is_provisioned(const app_config_t *cfg);
 
-/* Older NVS records predate configurable backends. Empty URL/model fields map
- * to the OpenAI defaults so firmware upgrades preserve existing behaviour (only
- * profile 0 can be such a record: another with no endpoint does not exist). An
- * unreadable URL is empty too, but is no such record: check
- * cfgread_upload_refusal(cfg->unreadable) before sending anything to it. */
+/* Profile 0's empty URL and model fields map to the defaults above, the
+ * VocaKey server's: a device that was never given a service uses that one
+ * (only profile 0 can be such a record: another with no endpoint does not
+ * exist). A key stored beside an empty endpoint is not sent there
+ * (vkserver_keyless(), main/stt_client.c). An unreadable URL is empty too, but
+ * is no such record: check cfgread_upload_refusal(cfg->unreadable) before
+ * sending anything to it. */
 const char *config_stt_url(const stt_profile_t *p);
 const char *config_stt_model(const stt_profile_t *p);
 

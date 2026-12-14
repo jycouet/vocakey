@@ -36,7 +36,8 @@ frontend job, which hands it to both firmware builds as an artifact. `main/CMake
 
 The build reads from the firmware what the page must agree with (`scripts/device.ts`):
 
-- the service defaults the reset buttons put back, and each field's limit, from `main/config_store.h`;
+- the firmware's default service (the VocaKey server), the one **Use my server** starts from and its reset buttons
+  put back, and each field's limit, from `main/config_store.h`;
 - the phrases' count and shared space, from `components/core/include/core/phrases.h`;
 - the keyboard layouts the firmware has (`keymap_layouts[]` in `components/core/keymap.c`): the build refuses to
   run while `src/lib/layouts.ts` lists others.
@@ -60,7 +61,24 @@ profiles go one after another: profile 1's fields under the names a page from be
 with no profile sends only its empty endpoint (`url2=`), which deletes a stored one; a slot the form leaves out
 entirely stays as stored. `prof`, the profile in use (from 0), goes only when it was changed on the page: the device
 switches profiles too. A success
-(`200`) replaces the page with the device's answer page. `e2e/` checks those bodies byte for byte. Run against
+(`200`) replaces the page with the device's answer page. `e2e/` checks those bodies byte for byte.
+
+**Use VocaKey server** or **Use my server**, at the top of each profile (`src/lib/profiles.ts`), stores nothing of its
+own: a profile on the VocaKey server is one whose endpoint is that server's, `CONFIG_DEFAULT_STT_URL`, which is also
+what a device with nothing stored uses. So a fresh device, and a profile added with **Add profile**, start there. Such
+a profile shows only its name and language. Its other fields go as hidden ones in the same places, and its key as one
+to delete, with every save, whatever the device has stored:
+
+```
+pname=&url=https%3A%2F%2Fvocakey.dev%2Fv1%2Faudio%2Ftranscriptions&model=cohere-transcribe-2.0-nano&lang=&clearkey=1&key=
+```
+
+and `insecure` is never sent for it. No API key is kept for the VocaKey server or sent to it (the firmware leaves it
+out too: `core/vkserver.h`). **Use my server** is the form as it always was, starting from `CONFIG_MY_SERVER_STT_URL`
+and `_MODEL` (OpenAI's), which its reset buttons put back. Going from one to the other and back keeps what was typed.
+The choice is set from the endpoint whenever the form is filled (from the device, from a file, by **Add profile**) and
+after that only by the two buttons, so the VocaKey server's address typed into **Use my server** does not take the
+fields away under the hand; the next visit opens that profile on the VocaKey server. Run against
 another checkout with `E2E_ROOT=/path/to/checkout bun run e2e` (it uses that checkout's page and mock), the same
 tests compare two versions of the page.
 
@@ -106,7 +124,10 @@ form, which **Save** sends as usual. Version 2, indented JSON, every key always 
 
 `sendKey` is one of `enter`, `cmd-enter`, `ctrl-enter`, `shift-enter` (send_key_t's order); `rotation` one of
 `upright`, `upside-down`, `auto`; `dimAfterSeconds` 0 (never), 15, 30, 60 or 300, the choices the device's Display screen has; `brightness` 0 to 8; `volume` 0 to 100.
-An empty endpoint or model on the device is written as the default it stands for. `profiles` has one entry per slot,
+An empty endpoint or model on the device is written as the default it stands for: the VocaKey server's. A profile on
+the VocaKey server is written as any other, with that server's endpoint and model and an empty `apiKey`; read, a profile
+with that endpoint is on the VocaKey server, without the key or `acceptAnyCertificate` the file may give it.
+`profiles` has one entry per slot,
 `CONFIG_PROFILES` of them, `null` where none is set up (never the first); `inUse` counts from 1, as the screens number
 them, and names one that is set up. A profile's `name` is optional, at most 24 bytes, on one line.
 

@@ -210,6 +210,37 @@ describe('home network', () => {
     expect(c.has_pass).toBe(0);
   });
 
+  // Not on the old page (E2E_ROOT), which had no such choice.
+  test.skipIf(!!process.env.E2E_ROOT)('the set-up device is on a server of its own; switched to the VocaKey server, the save deletes its key, the PIN last', async () => {
+    await unlock();
+    expect([await attr('#vk', 'aria-checked'), await attr('#my', 'aria-checked')]).toEqual(['false', 'true']);
+    expect(await value('#url')).toBe('https://api.openai.com/v1/audio/transcriptions');
+    expect(await page.$('#vh')).toBe(null);
+    await page.click('#vk');
+    expect([await attr('#vk', 'aria-checked'), await attr('#my', 'aria-checked')]).toEqual(['true', 'false']);
+    expect(await text('#vd')).toBe('Saving deletes the API key stored for this profile.');
+    expect(await page.$('#key')).toBe(null);
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      'ssid=HomeWiFi-5G&pass=correct%20horse&pname=&url=https%3A%2F%2Fvocakey.dev%2Fv1%2Faudio%2Ftranscriptions' +
+        '&model=cohere-transcribe-2.0-nano&lang=&clearkey=1&key=&url1=&url2=&url3=&layout=se-mac&sendkey=1' +
+        '&ph0=On%20my%20way!&ph1=Quote%20%22%20and%20back%5Cslash&ph2=Sounds%20good%2C%20thanks!' +
+        `&ph3=&ph4=&ph5=&ph6=&ph7=&ph8=&ph9=&orient=4&pin=${PIN}`,
+    );
+    await untilText('h1', 'Saved');
+    expect(await text('main')).toContain('The device is using the new settings now.');
+    expect((await stored(LAN)).profiles[0]).toEqual({
+      name: '',
+      url: 'https://vocakey.dev/v1/audio/transcriptions',
+      model: 'cohere-transcribe-2.0-nano',
+      lang: '',
+      key: '',
+      insecure: 0,
+      has_key: 0,
+    });
+  });
+
   test('a new network says the page will stop answering', async () => {
     await unlock();
     await retype('#ssid', 'Elsewhere');

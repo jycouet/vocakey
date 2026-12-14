@@ -1,6 +1,7 @@
 // What the page must agree on with the firmware, read from the firmware's own headers when the page is built, so
-// the two cannot drift: the service defaults the reset buttons put back, each field's limit, the phrases' count and
-// shared space, the transcription profiles' count and colours, and the keyboard layouts the firmware has. The page is built before every firmware build, so a
+// the two cannot drift: the firmware's default service (the VocaKey server), the one "Use my server" starts from and
+// its reset buttons put back, each field's limit, the phrases' count and shared space, the transcription profiles'
+// count and colours, and the keyboard layouts the firmware has. The page is built before every firmware build, so a
 // header that changes reaches it at the next one.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,8 +24,13 @@ function define(text: string, name: string, file: string): string {
 }
 
 export interface Device {
+  /** the endpoint and model a device with nothing stored uses (CONFIG_DEFAULT_STT_*): the VocaKey server's, which
+   *  "Use VocaKey server" sets a profile to */
   url: string;
   model: string;
+  /** what "Use my server" starts from, and its endpoint and model fields' reset buttons put back
+   *  (CONFIG_MY_SERVER_STT_*) */
+  mine: { url: string; model: string };
   phrasesMax: number;
   phrasesBytes: number;
   /** how many transcription profiles the device keeps (CONFIG_PROFILES) */
@@ -62,6 +68,10 @@ export function device(): Device {
   return {
     url: define(cfg, 'CONFIG_DEFAULT_STT_URL', cfgFile),
     model: define(cfg, 'CONFIG_DEFAULT_STT_MODEL', cfgFile),
+    mine: {
+      url: define(cfg, 'CONFIG_MY_SERVER_STT_URL', cfgFile),
+      model: define(cfg, 'CONFIG_MY_SERVER_STT_MODEL', cfgFile),
+    },
     phrasesMax: Number(define(ph, 'PHRASES_MAX', phFile)),
     phrasesBytes: Number(define(ph, 'PHRASES_BYTES_MAX', phFile)),
     profiles,
