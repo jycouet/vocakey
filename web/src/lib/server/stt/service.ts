@@ -118,11 +118,14 @@ const GONE = Symbol('gone');
 export interface SttServiceOptions {
 	/** Where the lines for the log go. */
 	log?: (message: string) => void;
+	/** In place of queue.ts's: for the tests. */
+	startQueue?: typeof startQueue;
 }
 
 export class SttService {
 	readonly config: SttConfig;
 	readonly #log: (message: string) => void;
+	readonly #newQueue: typeof startQueue;
 	readonly #keys: Keys;
 	/** Every job that waits or runs, in the order they arrived. */
 	readonly #jobs = new Map<string, Job>();
@@ -141,6 +144,7 @@ export class SttService {
 	constructor(config: Partial<SttConfig> = {}, options: SttServiceOptions = {}) {
 		this.config = { ...DEFAULTS, ...config };
 		this.#log = options.log ?? ((message) => console.log(message));
+		this.#newQueue = options.startQueue ?? startQueue;
 		this.#keys = new Keys(this.config.keys);
 	}
 
@@ -154,7 +158,7 @@ export class SttService {
 	}
 
 	async #startQueue(): Promise<void> {
-		const queue = await startQueue({
+		const queue = await this.#newQueue({
 			concurrency: this.config.slots,
 			run: (id) => this.#run(id),
 			// Long after any recording should be done: over twice the longest one's own length, where the engine
@@ -164,7 +168,14 @@ export class SttService {
 		});
 		// stop() came while the queue was starting and found none to stop. This one is not kept: its timers
 		// would hold the process up for good
-		if (this.#stopping) return queue.stop();
+		if (this.#stopping) {
+			try {
+				await queue.stop();
+			} catch (error) {
+				this.#stopFailed(error);
+			}
+			return;
+		}
 		this.#queue = queue;
 	}
 
@@ -177,7 +188,7 @@ export class SttService {
 	 * Stops the service, for good. Whoever waits is answered 503 now, and so is whoever is being transcribed: the
 	 * engine's close() fails its clips at once. It then waits for the engine's threads to end, which the process
 	 * must do before it exits (engine.ts): up to some seconds when one is in the middle of a model run. Every call
-	 * waits for that same end.
+	 * waits for that same end. It never rejects: a step that fails is logged, and the next is taken all the same.
 	 */
 	stop(): Promise<void> {
 		this.#stopped ??= this.#stop();
@@ -195,12 +206,26 @@ export class SttService {
 		this.#engine = undefined;
 		try {
 			await engine?.close();
-		} finally {
-			// Whether or not the engine closed. A queue that is still starting stops by itself when it has started
-			// (#startQueue)
-			await this.#starting?.catch(() => {});
-			await this.#queue?.stop();
-			this.#queue = undefined;
+		} catch (error) {
+			this.#stopFailed(error);
+		}
+		// A queue that is still starting stops by itself when it has started (#startQueue)
+		await this.#starting?.catch(() => {});
+		const queue = this.#queue;
+		this.#queue = undefined;
+		try {
+			await queue?.stop();
+		} catch (error) {
+			this.#stopFailed(error);
+		}
+	}
+
+	/** A step of the stop failed: it goes in the log, and the stop goes on. Never throws, not even for the log. */
+	#stopFailed(error: unknown): void {
+		try {
+			this.#log(`stt: the stop failed: ${firstLine(error)}`);
+		} catch {
+			// Nowhere to say it
 		}
 	}
 

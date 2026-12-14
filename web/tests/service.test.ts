@@ -1,6 +1,7 @@
 // The transcription service with the mock engine: the form, the answers, the errors, the queue and its limit.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { MockEngine, MOCK_TEXT, type MockEngineOptions } from '#lib/server/stt/mock-engine.ts';
+import { startQueue, type JobQueueOptions } from '#lib/server/stt/queue.ts';
 import { SttService, type SttConfig } from '#lib/server/stt/service.ts';
 import type { Audio, Engine, TranscribeOptions } from '#lib/server/stt/types.ts';
 import { acceptedKeys, VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
@@ -1146,19 +1147,54 @@ describe('stopping, at an awkward moment', () => {
 		expect(logs).toEqual([]);
 	});
 
-	test('when the engine will not close: the queue is stopped all the same, and the stop says so', async () => {
-		const { s, engine } = await start();
+	/** The real queue, whose stop() stops it and then fails. */
+	const failingQueue = async (options: JobQueueOptions): ReturnType<typeof startQueue> => {
+		const queue = await startQueue(options);
+		return {
+			...queue,
+			stop: async () => {
+				await queue.stop();
+				throw new Error('the queue would not close\nand a second line that is not for the log');
+			}
+		};
+	};
+
+	test('when neither the engine nor the queue will close: each says so in the log, and the stop goes on', async () => {
+		const s = new SttService({}, { log: (message) => logs.push(message), startQueue: failingQueue });
+		await s.start();
+		const engine = new MockEngine({ cost: 0 });
 		const close = engine.close.bind(engine);
 		engine.close = async () => {
 			await close();
 			throw new Error('a thread would not stop');
 		};
+		s.setEngine(engine);
 		expect(await s.queueFile()).toBe('');
-		await expect(s.stop()).rejects.toThrow('a thread would not stop');
-		service = undefined;
+		// Not a rejection: the one would hide the other, and the caller is a signal's handler
+		await s.stop();
+		expect(logs).toEqual(['stt: the stop failed: a thread would not stop', 'stt: the stop failed: the queue would not close']);
 		// (a queue that is there says '' for where it is kept)
 		expect(await s.queueFile()).toBeUndefined();
 		expect(s.health().ready).toBe(false);
+	});
+
+	test('when the queue was still starting, and will not close: it says so in the log, once', async () => {
+		const s = new SttService({}, { log: (message) => logs.push(message), startQueue: failingQueue });
+		const starting = s.start();
+		await s.stop();
+		await starting;
+		expect(logs).toEqual(['stt: the stop failed: the queue would not close']);
+		expect(await s.queueFile()).toBeUndefined();
+	});
+
+	test('a log that throws stops nothing', async () => {
+		const log = (): void => {
+			throw new Error('stdout is closed');
+		};
+		const s = new SttService({}, { log, startQueue: failingQueue });
+		await s.start();
+		await s.stop();
+		expect(await s.queueFile()).toBeUndefined();
 	});
 });
 

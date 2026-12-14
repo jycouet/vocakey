@@ -77,18 +77,28 @@ export function stopStt(): Promise<void> {
 	const running = slot[KEY];
 	if (!running) return Promise.resolve();
 	running.stopping ??= (async () => {
-		running.stop.abort();
 		try {
+			running.stop.abort();
 			await running.service.stop();
 		} catch (error) {
-			running.log(`stt: the stop failed: ${firstLine(error)}`);
+			stopFailed(running.log, error);
+		} finally {
+			// However the stop went: a start still under way is waited for (it never throws), and the service is let
+			// go of, so that a later start makes a new one
+			await running.booting;
+			if (slot[KEY] === running) delete slot[KEY];
 		}
-		// However the stop went: a start still under way is waited for (it never throws), and the service is let go
-		// of, so that a later start makes a new one
-		await running.booting;
-		if (slot[KEY] === running) delete slot[KEY];
 	})();
 	return running.stopping;
+}
+
+/** A stop that failed, in the log. Never throws: a log that does (stdout closed at shutdown) must not end the stop. */
+function stopFailed(log: (message: string) => void, error: unknown): void {
+	try {
+		log(`stt: the stop failed: ${firstLine(error)}`);
+	} catch {
+		// Nowhere to say it
+	}
 }
 
 /** An error as one short line for the log. */
@@ -127,7 +137,11 @@ async function boot(
 			const engine = await engineFor(settings, log, modules, stopped);
 			// Loading cannot be broken off: an engine that was loading when the stop came is closed now
 			if (stopped.aborted) {
-				await engine.close();
+				try {
+					await engine.close();
+				} catch (error) {
+					stopFailed(log, error);
+				}
 				return;
 			}
 			service.setEngine(engine);
