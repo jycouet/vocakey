@@ -7,3 +7,6 @@ node_modules
 
 .DS_Store
 vite.config.ts.timestamp-*
+
+# The speech model, which src/lib/server/stt/model.ts downloads (295 MB); never committed
+/.model
