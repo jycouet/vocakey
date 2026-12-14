@@ -446,7 +446,8 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   the VocaKey firmware.", and takes no place in the queue and none of its address's share. It is not free: its upload
   is still read to its end and thrown away, like every early answer's (below). `VOCAKEY_KEYS`
   (base64 keys, separated by commas) replaces the built-in key with a list, so that a new key can be taken beside the
-  old one during a change; taking the old one off the list cuts off every firmware that still carries it.
+  old one during a change; taking the old one off the list cuts off every firmware that still carries it. The firmware carries the same base64
+  (`VKSERVER_KEY_B64`, `core/vkserver.h`), and `test/host/vkkey.py` (in `make test`, so in CI) fails if the two differ.
 - **The request** is OpenAI's multipart form. `file` is a PCM WAV: the device's 16 kHz mono 16-bit, or any other
   (8/16/24/32-bit integers, 32-bit floats, any channels, 8 to 48 kHz), averaged to one channel and resampled
   (`wav.ts`). Anything else is a 400 that says what is accepted. `language` goes to the engine when it is one of the
