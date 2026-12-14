@@ -14,7 +14,7 @@
 // 4. The form: multipart with `file`, a PCM WAV (wav.ts), and optionally `language` and `response_format`. `model`,
 //    `prompt`, `temperature` and anything else are accepted and ignored (the firmware's `model` is `vocakey`: this
 //    server's own model, whatever it is). Not a WAV, a bad field, a Content-Type whose boundary could be read more
-//    than one way (BOUNDARY), or more parts than any client sends: 400. Over `maxAudioSeconds` of audio, or an
+//    than one way (boundaryOf()), or more parts than any client sends: 400. Over `maxAudioSeconds` of audio, or an
 //    upload over `maxBodyBytes`, counted as it comes: 413. Of the recording only the header is read here; the engine
 //    converts it, on its own threads.
 // 5. Is there still a place? The queue may have filled while the upload came: 503 then. If not, the job is counted
@@ -462,20 +462,31 @@ async function readBody(request: Request, max: number): Promise<Uint8Array<Array
 	return body;
 }
 
-/**
- * multipart/form-data with one parameter, its boundary: RFC 2046's characters, 1 to 70 of them, in quotes or not (with
- * a space only in quotes, and not last). The parts are counted by that boundary and the parser is given it, so the
- * two cannot read the header differently. Any other header is refused, and not guessed at: a second parameter, a
- * quote in a quoted value or a space by the `=` is where parsers part ways, and one that reads a boundary the count
- * did not would take apart a form of any number of parts.
- */
-const BOUNDARY =
-	/^multipart\/form-data;[ \t]*boundary=(?:"([\w'()+,\-./:=? ]{0,69}[\w'()+,\-./:=?])"|([\w'()+,\-./:=?]{1,70}))$/i;
+/** A boundary: RFC 2046's characters, 1 to 70 of them, in quotes or not (a space only in quotes, and not last). */
+const BOUNDARY = /^boundary=(?:"([\w'()+,\-./:=? ]{0,69}[\w'()+,\-./:=?])"|([\w'()+,\-./:=?]{1,70}))$/i;
+/** A charset, which Apache HttpClient (and so openai-java) and feign-form send beside the boundary. */
+const CHARSET = /^charset=(?:[\w.:+-]{1,40}|"[\w.:+-]{1,40}")$/i;
 
-/** The boundary of a request's Content-Type, as BOUNDARY reads it, or undefined. */
+/**
+ * The boundary of a request's Content-Type, or undefined: multipart/form-data with one boundary (BOUNDARY), and a
+ * charset at most (CHARSET), before or after it. The parts are counted by that boundary and the parser is handed it
+ * alone, so the two cannot read the header differently. Any other header is refused, and not guessed at: another
+ * parameter, a quote in a quoted value or a space by the `=` is where parsers part ways, and one that reads a
+ * boundary the count did not would take apart a form of any number of parts. No value either parameter may have
+ * holds a semicolon, so a header is cut at each, and a quoted value that held one fails as its pieces.
+ */
 function boundaryOf(type: string): string | undefined {
-	const match = BOUNDARY.exec(type);
-	return match ? (match[1] ?? match[2]) : undefined;
+	const [media, ...parameters] = type.split(';');
+	if (media.toLowerCase() !== 'multipart/form-data') return undefined;
+	let boundary: string | undefined;
+	let charset = false;
+	for (const parameter of parameters.map((text) => text.replace(/^[ \t]+/, ''))) {
+		const match = BOUNDARY.exec(parameter);
+		if (match && boundary === undefined) boundary = match[1] ?? match[2];
+		else if (CHARSET.test(parameter) && !charset) charset = true;
+		else return undefined;
+	}
+	return boundary;
 }
 
 /** How many parts a multipart body has, counted up to `limit` + 1: its boundary lines, less the closing one. */

@@ -409,8 +409,13 @@ describe('errors', () => {
 			'multipart/form-data; boundary=',
 			'multipart/form-data; boundary=""',
 			'multipart/form-data; boundary=AAA; boundary=BBB',
-			'multipart/form-data; charset=utf-8; boundary=BBB',
-			'multipart/form-data; boundary=BBB; charset=utf-8',
+			'multipart/form-data; charset=utf-8',
+			'multipart/form-data; charset=utf-8; boundary=BBB; charset=utf-8',
+			'multipart/form-data; boundary=BBB; name=x',
+			'multipart/form-data; name=x; charset=utf-8; boundary=BBB',
+			'multipart/form-data; charset=utf 8; boundary=BBB',
+			'multipart/form-data; charset="utf-8; boundary=BBB"',
+			'multipart/form-data; boundary=BBB;',
 			'multipart/form-data; boundary =BBB',
 			'multipart/form-data ; boundary=BBB',
 			'multipart/form-data, boundary=BBB',
@@ -453,10 +458,16 @@ describe('errors', () => {
 				expect(await response.json()).toEqual({ text: 'Heard.' });
 			}
 		}
-		// .NET's quotes a GUID; a space is a boundary's only in quotes; the type and the name in any case, with or
-		// without a space after the semicolon
+		// .NET's quotes a GUID; Apache HttpClient 5 (and so openai-java) puts a charset before the boundary, and
+		// HttpClient 4 and feign-form one after or before it; a space is a boundary's only in quotes; the type and the
+		// names in any case, with or without a space after the semicolon
 		const more: [string, string][] = [
 			['multipart/form-data; boundary="5b6e3f2e-8b2a-4c1e-9f0d-3a7c2b1e4d5f"', '5b6e3f2e-8b2a-4c1e-9f0d-3a7c2b1e4d5f'],
+			['multipart/form-data; charset=ISO-8859-1; boundary=gQA8Xod0dxbUn7y_NinIByKl2k7j6M', 'gQA8Xod0dxbUn7y_NinIByKl2k7j6M'],
+			['multipart/form-data; boundary=Q6Znd5Y50TwnB3LiPIMv16_OZBN4olN; charset=UTF-8', 'Q6Znd5Y50TwnB3LiPIMv16_OZBN4olN'],
+			['multipart/form-data; charset=UTF-8; boundary=19b1f6a3c2e', '19b1f6a3c2e'],
+			['multipart/form-data; charset="utf-8"; boundary="a b"', 'a b'],
+			['multipart/form-data;Boundary=abc;CHARSET=utf-8', 'abc'],
 			['multipart/form-data; boundary="a b c"', 'a b c'],
 			['Multipart/Form-Data;Boundary=abc', 'abc'],
 			['MULTIPART/FORM-DATA;\tBOUNDARY="abc"', 'abc']
