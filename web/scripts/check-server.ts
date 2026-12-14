@@ -280,7 +280,7 @@ try {
 	// What the server takes this request's address to be: only that it answers, in its shape, to anyone
 	const whoami = await ask(`${BASE}/v1/whoami`);
 	const who = whoami.status === 200 ? ((await whoami.json()) as Record<string, unknown>) : {};
-	if (Object.keys(who).join() !== 'address,counted_as,forwarded_for' || typeof who.counted_as !== 'string') {
+	if (Object.keys(who).join() !== 'address,forwarded_for') {
 		fail(`/v1/whoami: ${whoami.status} ${JSON.stringify(who)}`);
 	}
 	if (whoami.headers.get('cache-control') !== 'no-store') fail('/v1/whoami: not Cache-Control: no-store');

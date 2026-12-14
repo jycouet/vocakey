@@ -10,8 +10,8 @@ export const prerender = false;
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	const service = sttService();
 	if (!service) return notReady().response();
-	// What GET /v1/whoami shows as counted_as
-	return service.handle(request, clientAddress(getClientAddress).countedAs);
+	// The address GET /v1/whoami shows
+	return service.handle(request, clientAddress(getClientAddress).key);
 };
 
 export const fallback: RequestHandler = () => methodNotAllowed('POST');

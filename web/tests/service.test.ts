@@ -331,7 +331,7 @@ describe('errors', () => {
 describe('the queue', () => {
 	test('two at a time, the rest wait, in the order they came', async () => {
 		const order: number[] = [];
-		const { s, engine } = await start({}, { minMs: 250, onStart: (pcm) => order.push(pcm.length) });
+		const { s, engine } = await start({ slots: 2 }, { minMs: 250, onStart: (pcm) => order.push(pcm.length) });
 		// Each of a different length, to tell them apart, and each from another address
 		const lengths = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
 		const responses: Promise<Response>[] = [];
@@ -393,7 +393,7 @@ describe('the queue', () => {
 
 describe('one address', () => {
 	test('has two requests in flight at most: the third gets 429', async () => {
-		const { s, engine } = await start({}, { minMs: 80 });
+		const { s, engine } = await start({ slots: 2 }, { minMs: 80 });
 		const first = s.handle(formRequest(ONE_SECOND), '198.51.100.7');
 		const second = s.handle(formRequest(ONE_SECOND), '198.51.100.7');
 		const third = await s.handle(formRequest(ONE_SECOND), '198.51.100.7');
@@ -522,7 +522,7 @@ describe('a client that goes away', () => {
 describe('refusing early', () => {
 	// The engine here is fast; the estimate is not. A second of audio is said to cost 10 s, so a 2 s recording is
 	// expected to take 20 s, and the deadline is 50 s.
-	const config = { costSeed: 10, deadlineSeconds: 50 };
+	const config = { slots: 2, costSeed: 10, deadlineSeconds: 50 };
 	const two = (): Request => formRequest(makeWav({ seconds: 2 }));
 
 	test('a recording that would be done too late gets 503 at once, and is not queued', async () => {

@@ -59,7 +59,8 @@ export interface SttConfig {
 }
 
 export const DEFAULTS: SttConfig = {
-	slots: 2,
+	// One transcription at a time, on two threads (STT_THREADS, config.ts): one copy of the model in memory
+	slots: 1,
 	perAddress: 2,
 	deadlineSeconds: 50,
 	costSeed: 0.3,

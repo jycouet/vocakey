@@ -48,8 +48,8 @@ const abortReason = (signal: AbortSignal): unknown =>
 /**
  * Loads the model in `modelDir` (ensureModel() in model.ts puts it there) into `slots` worker threads.
  *
- * - threads: the threads one transcription may use. The default, 1, with two slots fills a two-core server.
- * - slots: how many transcriptions run at once, 2 by default. Each loads the model again: on Linux a slot holds
+ * - threads: the threads one transcription may use. The default, 2, with one slot fills a two-core server.
+ * - slots: how many transcriptions run at once, 1 by default. Each loads the model again: on Linux a slot holds
  *   about 0.3 GB once loaded, up to 0.65 GB while it transcribes 35 s of a clip, and about 0.4 GB after
  *   (scripts/stt-bench.ts measures it).
  * - worker: the script a slot's thread runs, in place of worker.ts. For the tests, which have no model.
@@ -60,8 +60,8 @@ export async function loadEngine(
 	modelDir: string,
 	options: { threads?: number; slots?: number; worker?: URL } = {}
 ): Promise<Engine> {
-	const data: WorkerData = { modelDir, threads: Math.max(1, Math.floor(options.threads ?? 1)) };
-	const count = Math.max(1, Math.floor(options.slots ?? 2));
+	const data: WorkerData = { modelDir, threads: Math.max(1, Math.floor(options.threads ?? 2)) };
+	const count = Math.max(1, Math.floor(options.slots ?? 1));
 	// (web/vite.config.ts replaces this line's address in the built server, and stops the build if it is not this one)
 	const script = options.worker ?? new URL('./worker.ts', import.meta.url);
 

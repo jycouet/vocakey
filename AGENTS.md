@@ -419,11 +419,12 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   over 120 s of audio or 4 MiB, 429 the address already has two requests in flight, 503 busy or not ready yet, 500
   the transcription failed. `GET /v1/health` says `{"ready", "running", "waiting"}`, needs no key, and tells nothing
   about anyone. `GET /v1/whoami` tells a requester the address the server takes its request to come from
-  (`address`, `counted_as`, `forwarded_for`), and nothing is kept or logged. After a deploy,
+  (`address`, which its requests are counted by, and `forwarded_for`), and nothing is kept or logged. After a deploy,
   `curl https://vocakey.dev/v1/whoami` should show your own public address: if it shows a private address or the
   proxy's, `XFF_DEPTH` is wrong, and every client is counted as one.
 - **The queue** is the owner's [bun-boss](https://github.com/khromov/bun-boss) on SQLite in memory (`queue.ts`): no
-  database server, nothing on disk. Two transcriptions at a time (`STT_SLOTS`), the rest wait in the order they came,
+  database server, nothing on disk. One transcription at a time, on two threads (`STT_SLOTS`, `STT_THREADS`), the rest
+  wait in the order they came,
   nothing is retried. A job is an id; the recording stays in the service's memory, and the job's row is deleted when
   the job ends. bun-boss's workers poll, and SQLite has no LISTEN/NOTIFY, so adding a job wakes them (`notifyWorker`):
   a job reaches an idle worker in about 2 ms, where the poll alone took a second.
@@ -436,8 +437,8 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   `LATE_START`) is not started: 503 then. The job of a client that hung up leaves the queue too, and one that is
   being transcribed is given up: the engine gets the request's signal and stops at its next step; until the engine
   has let go, that job keeps its slot and its address's place, and `/v1/health` counts it as running. A job that has
-  started and still has its client runs to its end. An IPv6 address counts by its /64, and an IPv4 address written
-  as IPv6 (`::ffff:…`, dotted or in hex) as that IPv4 address (`address.ts`).
+  started and still has its client runs to its end. The server is reached over IPv4 only, so an address counts as it
+  is given (`address.ts`); requests with none (no proxy header) count together.
 - **What a second of audio costs** (`estimate.ts`) is a moving average over the jobs that finished, from
   `STT_COST_SEED`. It decides who is let in and is made of what strangers' recordings took, so: a recording under a
   second is not a measurement (under a tenth of a second the model is not even run); one measurement counts as
@@ -468,8 +469,8 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   a file is removed), and an engine that is loading is closed when it has loaded.
 
 Its settings, all from the environment (`stt/config.ts`; a value that cannot be used stops the server at its start):
-`STT_ENGINE`, `MODEL_DIR` (`./.model`; `/data/model` in the image), `STT_SLOTS` (2: transcriptions at a time),
-`STT_THREADS` (1: the engine's threads for each), `STT_PER_IP` (2), `STT_DEADLINE_S` (50), `STT_COST_SEED` (0.3 s of
+`STT_ENGINE`, `MODEL_DIR` (`./.model`; `/data/model` in the image), `STT_SLOTS` (1: transcriptions at a time),
+`STT_THREADS` (2: the engine's threads for each), `STT_PER_IP` (2), `STT_DEADLINE_S` (50), `STT_COST_SEED` (0.3 s of
 work for a second of audio: measured, it is 0.15 on an M3 and 0.20 to 0.25 in a 2-core linux/arm64 container, so the
 seed errs towards refusing until the server has measured its own, and whenever it has measured nothing for some
 minutes), `VOCAKEY_KEYS`, and for the mock `STT_MOCK_COST` and `STT_MOCK_TEXT`. Three limits are the build's, in
@@ -518,8 +519,12 @@ What transcribes is Cohere Transcribe 2.0 Nano (Apache-2.0), on the CPU, by `onn
 - **How fast it is** on a machine, and what it takes: `cd web && bun install && bun scripts/stt-bench.ts --model-dir
   .model --text` (on the server too: it downloads the model there). It prints the seconds of computing for a second of
   audio, alone and with every slot busy, the memory, and how late a timer on the main thread was meanwhile. Measured:
-  0.15 on an M3, 0.20 to 0.25 in a 2-core linux/arm64 container with both slots busy; two slots peak at 1.0 to
-  1.3 GB of memory. If the server's own figure is far from `STT_COST_SEED`, set the seed to it.
+  0.09 on an M3 with one slot on two threads (the default), peaking at about 0.7 GB of memory. With two slots on one
+  thread each: 0.15 on an M3, 0.155 on CI's x86-64 runner, 0.20 to 0.25 in a 2-core linux/arm64 container, and 1.0 to
+  1.3 GB at the peak, since each slot loads its own copy of the model (onnxruntime-node cannot share one between
+  threads). One slot on two threads is the default for that memory, and because a lone request, the usual case on a
+  free service, is answered about 1.6 times as fast; two slots get through about a fifth more audio when busy. If the
+  server's own figure is far from `STT_COST_SEED`, set the seed to it.
 
 ## Working with the physical board
 

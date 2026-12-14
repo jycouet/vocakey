@@ -1,6 +1,6 @@
 // How fast the speech engine is on this machine, and what it takes:
 //
-//   bun web/scripts/stt-bench.ts --model-dir web/.model [--threads 1] [--slots 2] [--text] [clips.wav ...]
+//   bun web/scripts/stt-bench.ts --model-dir web/.model [--threads 2] [--slots 1] [--text] [clips.wav ...]
 //
 // Downloads the model into --model-dir if it is not there (295 MB), loads the engine, and for each clip (16 kHz mono
 // 16-bit WAV; without any, two of the test fixtures, 4.5 s and 52 s) transcribes it once alone and then once in
@@ -23,8 +23,8 @@ import { fixtureAudio, fixtures, readWav } from '../tests/stt/clips.ts';
 const { values, positionals } = parseArgs({
 	options: {
 		'model-dir': { type: 'string' },
-		threads: { type: 'string', default: '1' },
-		slots: { type: 'string', default: '2' },
+		threads: { type: 'string', default: '2' },
+		slots: { type: 'string', default: '1' },
 		language: { type: 'string' },
 		text: { type: 'boolean', default: false }
 	},
@@ -32,7 +32,7 @@ const { values, positionals } = parseArgs({
 });
 if (!values['model-dir']) {
 	console.error(
-		'usage: bun web/scripts/stt-bench.ts --model-dir DIR [--threads 1] [--slots 2] [--language en] [--text] [clips.wav ...]'
+		'usage: bun web/scripts/stt-bench.ts --model-dir DIR [--threads 2] [--slots 1] [--language en] [--text] [clips.wav ...]'
 	);
 	process.exit(2);
 }

@@ -1,19 +1,19 @@
 // The service's settings from the environment, and the key a client's address is counted by.
 import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
-import { addressKey, clientAddress } from '#lib/server/stt/address.ts';
+import { clientAddress } from '#lib/server/stt/address.ts';
 import { sttSettings } from '#lib/server/stt/config.ts';
 import { acceptedKeys, Keys, VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
 import { DEFAULTS } from '#lib/server/stt/service.ts';
 
 describe('sttSettings', () => {
-	test('the defaults: the model, two at a time, two for an address, 50 s', () => {
+	test('the defaults: the model, one at a time on two threads, two for an address, 50 s', () => {
 		expect(sttSettings({})).toEqual({
 			engine: 'onnx',
 			modelDir: path.resolve('.model'),
-			threads: 1,
+			threads: 2,
 			service: {
-				slots: 2,
+				slots: 1,
 				perAddress: 2,
 				deadlineSeconds: 50,
 				costSeed: 0.3,
@@ -37,8 +37,8 @@ describe('sttSettings', () => {
 		const settings = sttSettings({
 			STT_ENGINE: 'mock',
 			MODEL_DIR: '/data/model',
-			STT_THREADS: '2',
-			STT_SLOTS: '1',
+			STT_THREADS: '3',
+			STT_SLOTS: '2',
 			STT_PER_IP: '3',
 			STT_DEADLINE_S: '42.5',
 			STT_COST_SEED: '0.12',
@@ -48,8 +48,8 @@ describe('sttSettings', () => {
 		expect(settings).toMatchObject({
 			engine: 'mock',
 			modelDir: '/data/model',
-			threads: 2,
-			service: { slots: 1, perAddress: 3, deadlineSeconds: 42.5, costSeed: 0.12 },
+			threads: 3,
+			service: { slots: 2, perAddress: 3, deadlineSeconds: 42.5, costSeed: 0.12 },
 			mock: { cost: 0, text: 'Hello.' }
 		});
 	});
@@ -127,69 +127,18 @@ describe('the keys', () => {
 	});
 });
 
-describe('addressKey', () => {
-	test('an IPv4 address is its own key', () => {
-		expect(addressKey('203.0.113.7')).toBe('203.0.113.7');
-		expect(addressKey(' 203.0.113.7 ')).toBe('203.0.113.7');
-		expect(addressKey('::ffff:203.0.113.7')).toBe('203.0.113.7');
-		expect(addressKey('0:0:0:0:0:ffff:203.0.113.7')).toBe('203.0.113.7');
-	});
-
-	test('an IPv6 address counts by its first 64 bits', () => {
-		const key = '2001:db8:12:3400::/64';
-		expect(addressKey('2001:db8:12:3400:1:2:3:4')).toBe(key);
-		expect(addressKey('2001:0DB8:0012:3400:ffff:ffff:ffff:ffff')).toBe(key);
-		expect(addressKey('2001:db8:12:3400::9')).toBe(key);
-		expect(addressKey('[2001:db8:12:3400::9]')).toBe(key);
-		expect(addressKey('2001:db8:12:3401::9')).not.toBe(key);
-		expect(addressKey('2001:db8::1')).toBe('2001:db8:0:0::/64');
-		expect(addressKey('::1')).toBe('0:0:0:0::/64');
-		expect(addressKey('fe80::1%eth0')).toBe('fe80:0:0:0::/64');
-		expect(addressKey('64:ff9b::192.0.2.1')).toBe('64:ff9b:0:0::/64');
-	});
-
-	test('an IPv4 address written as IPv6 in hex is that IPv4 address, not one of a /64 they would all share', () => {
-		expect(addressKey('::ffff:c000:201')).toBe('192.0.2.1');
-		expect(addressKey('::FFFF:C000:0201')).toBe('192.0.2.1');
-		expect(addressKey('0:0:0:0:0:ffff:c000:201')).toBe('192.0.2.1');
-		expect(addressKey('[::ffff:cb00:7107]')).toBe('203.0.113.7');
-		expect(addressKey('::ffff:c000:202')).not.toBe(addressKey('::ffff:c000:201'));
-		// Only that form: what merely ends alike is an IPv6 address
-		expect(addressKey('2001:db8::ffff:c000:201')).toBe('2001:db8:0:0::/64');
-	});
-
-	test('an IPv4 tail on an address written out in full stands for two groups', () => {
-		expect(addressKey('2001:db8:0:0:0:0:192.0.2.1')).toBe('2001:db8:0:0::/64');
-		expect(addressKey('2001:db8:12:3400:1:2:192.0.2.1')).toBe('2001:db8:12:3400::/64');
-	});
-
-	test('what is no address shares one key', () => {
-		for (const address of ['', '  ', '1::2::3', '1:2:3', '1:2:3:4:5:6:7:8:9', 'g::1', '12345::1']) {
-			expect(addressKey(address)).toBe('unknown');
-		}
-		// An IPv4 part that is none, or not at the end; too many groups with one
-		for (const address of ['::ffff:999.0.2.1', '::ffff:1.2.3', '1.2.3.4::1', '::1.2.3.4:5', '1:2:3:4:5:6:7:1.2.3.4']) {
-			expect(addressKey(address)).toBe('unknown');
-		}
-	});
-});
-
 describe('clientAddress', () => {
-	test('the address the server was given, and the key it is counted by', () => {
-		expect(clientAddress(() => '203.0.113.7')).toEqual({ address: '203.0.113.7', countedAs: '203.0.113.7' });
-		expect(clientAddress(() => '2001:db8:12:3400:1:2:3:4')).toEqual({
-			address: '2001:db8:12:3400:1:2:3:4',
-			countedAs: '2001:db8:12:3400::/64'
-		});
-		expect(clientAddress(() => '::ffff:203.0.113.7')).toEqual({ address: '::ffff:203.0.113.7', countedAs: '203.0.113.7' });
+	test('the address the server was given, as it was given, is the key it is counted by', () => {
+		expect(clientAddress(() => '203.0.113.7')).toEqual({ address: '203.0.113.7', key: '203.0.113.7' });
+		expect(clientAddress(() => ' 203.0.113.7 ')).toEqual({ address: '203.0.113.7', key: '203.0.113.7' });
 	});
 
 	test('no address: the header the server reads is missing, or the connection has none', () => {
 		const missing = (): string => {
 			throw new Error('Address header was specified with ADDRESS_HEADER=x-forwarded-for but is absent from request');
 		};
-		expect(clientAddress(missing)).toEqual({ address: null, countedAs: 'unknown' });
-		expect(clientAddress(() => undefined as unknown as string)).toEqual({ address: null, countedAs: 'unknown' });
-		expect(clientAddress(() => '')).toEqual({ address: null, countedAs: 'unknown' });
+		expect(clientAddress(missing)).toEqual({ address: null, key: 'unknown' });
+		expect(clientAddress(() => undefined as unknown as string)).toEqual({ address: null, key: 'unknown' });
+		expect(clientAddress(() => '')).toEqual({ address: null, key: 'unknown' });
 	});
 });

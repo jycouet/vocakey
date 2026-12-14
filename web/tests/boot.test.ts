@@ -43,7 +43,7 @@ describe('startStt', () => {
 		await until(() => service.health().ready);
 		expect((await service.handle(formRequest(makeWav()), 'a')).status).toBe(200);
 		expect(logs.length).toBe(1);
-		expect(logs[0]).toMatch(/^stt: ready after [\d.]+ s: mock engine, 2 at a time$/);
+		expect(logs[0]).toMatch(/^stt: ready after [\d.]+ s: mock engine, 1 at a time$/);
 		// The mock needs neither the model nor the engine
 		expect(calls).toEqual([]);
 	});
@@ -51,7 +51,7 @@ describe('startStt', () => {
 	test('is the one service, however often it is started', async () => {
 		const first = startStt(sttSettings({ STT_ENGINE: 'mock' }), { log });
 		expect(startStt(sttSettings({ STT_ENGINE: 'mock', STT_SLOTS: '5' }), { log })).toBe(first);
-		expect(first.config.slots).toBe(2);
+		expect(first.config.slots).toBe(1);
 	});
 
 	test('the model is checked, then loaded with the settings', async () => {

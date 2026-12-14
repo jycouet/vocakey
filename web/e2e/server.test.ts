@@ -128,11 +128,10 @@ describe('the API on the built server', () => {
 		const response = await fetch(`${site.origin}/v1/whoami`, { headers: { 'x-forwarded-for': '203.0.113.5' } });
 		expect(response.status).toBe(200);
 		expect(response.headers.get('cache-control')).toBe('no-store');
-		const who = (await response.json()) as { address: string; counted_as: string; forwarded_for: string | null };
-		expect(Object.keys(who)).toEqual(['address', 'counted_as', 'forwarded_for']);
-		// This machine, as IPv4, or as IPv4 written as IPv6
+		const who = (await response.json()) as { address: string; forwarded_for: string | null };
+		expect(Object.keys(who)).toEqual(['address', 'forwarded_for']);
+		// This machine, as the connection gives it
 		expect(who.address).toMatch(/^(::ffff:)?127\.0\.0\.1$/);
-		expect(who.counted_as).toBe('127.0.0.1');
 		// Shown as it arrived, and not believed
 		expect(who.forwarded_for).toBe('203.0.113.5');
 		const plain = (await (await fetch(`${site.origin}/v1/whoami`)).json()) as { forwarded_for: string | null };
@@ -169,15 +168,15 @@ describe('the API on the built server', () => {
 		const lines = site.log().trim().split('\n');
 		expect(lines.length).toBe(2);
 		expect(lines[0]).toStartWith('Listening on ');
-		expect(lines[1]).toMatch(/^stt: ready after [\d.]+ s: mock engine, 2 at a time$/);
+		expect(lines[1]).toMatch(/^stt: ready after [\d.]+ s: mock engine, 1 at a time$/);
 	});
 });
 
 describe('the queue, one address and a client that leaves', () => {
-	// Behind a proxy, as in production; every transcription takes 600 ms
+	// Behind a proxy, as in production; two slots, and every transcription takes 600 ms
 	let site: Site;
 	beforeAll(async () => {
-		site = await serve({ ADDRESS_HEADER: 'X-Forwarded-For', XFF_DEPTH: '1', STT_MOCK_COST: '0.6' });
+		site = await serve({ ADDRESS_HEADER: 'X-Forwarded-For', XFF_DEPTH: '1', STT_SLOTS: '2', STT_MOCK_COST: '0.6' });
 		await until(async () => (await health(site)).ready);
 	});
 	afterAll(() => site.stop());
@@ -229,27 +228,15 @@ describe('the queue, one address and a client that leaves', () => {
 		// As CapRover's nginx sends it: the client's address alone
 		expect(await whoami('203.0.113.5')).toEqual({
 			address: '203.0.113.5',
-			counted_as: '203.0.113.5',
 			forwarded_for: '203.0.113.5'
 		});
 		// What the client wrote into the header itself comes first; nginx adds the address it saw after it
 		expect(await whoami('10.0.0.1, 198.51.100.9, 203.0.113.5')).toEqual({
 			address: '203.0.113.5',
-			counted_as: '203.0.113.5',
 			forwarded_for: '10.0.0.1, 198.51.100.9, 203.0.113.5'
 		});
-		// IPv6: counted by its /64
-		expect(await whoami('2001:db8:12:3400:a1b2:c3d4:e5f6:789')).toEqual({
-			address: '2001:db8:12:3400:a1b2:c3d4:e5f6:789',
-			counted_as: '2001:db8:12:3400::/64',
-			forwarded_for: '2001:db8:12:3400:a1b2:c3d4:e5f6:789'
-		});
-		expect(await whoami('192.0.2.1, 2001:db8:12:3400::7')).toMatchObject({
-			address: '2001:db8:12:3400::7',
-			counted_as: '2001:db8:12:3400::/64'
-		});
 		// The header the server is told to read is not there (the image run with no proxy): no address
-		expect(await whoami()).toEqual({ address: null, counted_as: 'unknown', forwarded_for: null });
+		expect(await whoami()).toEqual({ address: null, forwarded_for: null });
 		// It needs no key, and counts for nothing
 		expect(await health(site)).toEqual({ ready: true, running: 0, waiting: 0 });
 	});
