@@ -7,6 +7,7 @@ import {
   device,
   downloaded,
   focused,
+  inView,
   LAN,
   open,
   page,
@@ -15,6 +16,7 @@ import {
   posts,
   prop,
   retype,
+  saveInSight,
   settingsFile,
   setup,
   set,
@@ -26,6 +28,7 @@ import {
   untilVisible,
   value,
   visible,
+  WINDOWS,
 } from './harness';
 
 const savedPin = () => page.evaluate(() => localStorage.getItem('taptalk.pin'));
@@ -509,4 +512,29 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: Battery saver', () => {
     await untilText('h1', 'Saved');
     expect((await stored(LAN)).saver).toBe(1);
   });
+});
+
+// Not on the old page (E2E_ROOT), whose Save was at the end of the form and nowhere else.
+describe.skipIf(!!process.env.E2E_ROOT)('home network: Save stays in sight', () => {
+  for (const [window, width, height] of WINDOWS)
+    test(`${window}: not at the PIN step; with the settings, at the top, in the middle and at the end`, async () => {
+      await page.setViewport({ width, height });
+      await open(LAN);
+      // The PIN step has its own button, Unlock, and nothing at the window's bottom edge
+      expect(await visible('#gate')).toBe(true);
+      expect(await visible('.sv')).toBe(false);
+      expect(await visible('#sb')).toBe(false);
+      expect(await inView('#sb')).toBe(false);
+      expect(await inView('#gf .b')).toBe(true);
+      await page.type('#pi', PIN);
+      await untilVisible('#sf');
+      expect(await text('#sb')).toBe('Save');
+      await saveInSight();
+      // A PIN the device no longer takes puts the PIN step back, and the bar goes with the form
+      await device(LAN, '/__device/new-pin?pin=654321');
+      await page.click('#sb');
+      await untilVisible('#gate');
+      expect(await visible('.sv')).toBe(false);
+      expect(await inView('#sb')).toBe(false);
+    });
 });

@@ -657,10 +657,15 @@
 
       <SettingsFile limits={LIMITS} {load} onimport={fillFromFile} />
 
-      <p class="err" id="se" role="alert">{saveError}</p>
-      <button class="b" id="sb" disabled={saving} onclick={reveal}
-        >{saving ? 'Saving…' : lan ? 'Save' : 'Save and connect'}</button
-      >
+      <!-- Save, and what a save was refused for, in a bar that stays at the bottom of the window while the form goes
+           on under it (.sv in app.css): nobody has to scroll to the end to learn that the page has a Save. It is
+           still the form's last element, which is where the bar comes to rest, so the Tab order is as it was. -->
+      <div class="sv">
+        <p class="err" id="se" role="alert">{saveError}</p>
+        <button class="b" id="sb" disabled={saving} onclick={reveal}
+          >{saving ? 'Saving…' : lan ? 'Save' : 'Save and connect'}</button
+        >
+      </div>
     </form>
     <form id="ef" method="POST" action="/erase" onsubmit={erase}>
       <button class={eraseArmed ? 'b x warn' : 'b x'} id="eb" disabled={erasing}
