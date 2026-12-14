@@ -448,9 +448,9 @@ that, file by file, in CI and again inside the image:
   compresses no `.bin`: `web/scripts/compress.ts` makes the firmware's `.gz` and `.br` copies, in the image's build.
   Bun opens a file again when it sends it, so the front looks at the file at every request: its ETag (a hash of its
   content, taken again when the file has changed) and Last-Modified follow the file as it is when the request comes.
-  A copy goes only while it and its file are both as they were when the server started. Once either has changed,
-  the file goes alone until the server restarts: a file's time can be set back (`cp -p`, `rsync -a`, tar), so
-  nothing then says what a copy is a copy of. Keep the bytes in `Bun.file`: Bun answers a Range request with 206
+  A copy goes only if, unpacked when the server starts, it is the file as it is then, and only while it and its
+  file are both as they were then. Once either has changed, the file goes alone until the server restarts: a file's
+  time can be set back (`cp -p`, `rsync -a`, tar), so its time never says what a copy is a copy of. Keep the bytes in `Bun.file`: Bun answers a Range request with 206
   for a file, and with the whole body for bytes in memory. A file that cannot be read is logged by name and answered
   as one that is not there; the others are served. Every GET and HEAD under `firmware/` is the front's to answer, a
   404 included: the adapter's own lookup has whatever firmware was in `static/` when the site was built, as it was

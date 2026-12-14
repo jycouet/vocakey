@@ -20,6 +20,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 type Handler = (request: Request, server: unknown) => Response | Promise<Response>;
 
@@ -104,19 +105,23 @@ const ENCODING = { br: 'br', gz: 'gzip' } as const;
 
 /** What a file is on the disk: one written again, or another put in its place, differs in one of these. */
 const lookOf = (stat: fs.Stats): string => `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+const hashOf = (bytes: Uint8Array): string => new Bun.CryptoHasher('sha256').update(bytes).digest('hex').slice(0, 16);
+const UNPACK = { br: zlib.brotliDecompressSync, gz: zlib.gunzipSync };
 
 /**
  * The firmware folder: its files are the ones in it when the server starts. Each is hashed then, and looked at again
  * whenever it is asked for, since Bun sends the bytes that are on the disk when it answers.
  *
- * - While a file and a copy of it (the .gz or .br beside it) are both as they were at the start, the copy may go, under
- *   the tag taken then: scripts/compress.ts makes the copies from these files, in the image's build.
+ * - A copy of a file (the .gz or .br beside it) is unpacked at the start, and may go only if it is the file as it is
+ *   then: its time says nothing, since a file put in place by cp -p, rsync -a or tar keeps its own. scripts/compress.ts
+ *   makes the copies from these files, in the image's build. Such a copy goes, under the tag taken at the start, while
+ *   it and its file are both as they were then.
  * - Once the file or one of its copies has changed (its inode, size, mtime or ctime), the file goes alone until the
  *   server restarts, under a hash of what it is now. Nothing says that a copy that changed, or one beside a file that
  *   changed, is of the file as it is: a time can be set back (cp -p, rsync -a, tar), and the old file's copy under the
  *   new file's tag would keep a client on the old firmware for good.
- * - A file that cannot be looked at or read is not served, and is logged by name. A copy that cannot be looked at
- *   when the server starts is logged and not sent, and its file is.
+ * - A file that cannot be looked at or read is not served, and is logged by name. A copy that cannot be looked at,
+ *   read or unpacked at the start, or that is not the file, is logged and not sent, and its file is.
  */
 function firmwareFolder(dir: string): (name: string) => FirmwareFile | undefined {
 	let names: string[] = [];
@@ -154,7 +159,7 @@ function firmwareFolder(dir: string): (name: string) => FirmwareFile | undefined
 	};
 	/** The file's hash, read after it was looked at as `stat`. If it looks otherwise after the read, the look is ''. */
 	const hashFile = (file: string, stat: fs.Stats): { seen: string; hash: string } => {
-		const hash = new Bun.CryptoHasher('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 16);
+		const hash = hashOf(fs.readFileSync(file));
 		const after = fs.statSync(file, { throwIfNoEntry: false });
 		const seen = lookOf(stat);
 		return { seen: after && lookOf(after) === seen ? seen : '', hash };
@@ -172,7 +177,14 @@ function firmwareFolder(dir: string): (name: string) => FirmwareFile | undefined
 			const copies: [Suffix, string][] = [];
 			for (const suffix of SUFFIXES) {
 				const copied = statCopy(name, suffix);
-				if (copied) copies.push([suffix, lookOf(copied)]);
+				if (!copied) continue;
+				try {
+					const content = UNPACK[suffix](fs.readFileSync(`${file}.${suffix}`));
+					if (hashOf(content) !== known.hash) throw new Error(`not a copy of ${name} as it is`);
+					copies.push([suffix, lookOf(copied)]);
+				} catch (error) {
+					report(`${name}.${suffix}`, error);
+				}
 			}
 			unchanged.set(name, { seen: known.seen, copies });
 		} catch (error) {

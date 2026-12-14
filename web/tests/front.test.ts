@@ -440,6 +440,56 @@ describe('the firmware', () => {
 		}
 	});
 
+	test('at the start, only a copy that unpacks to the file as it is', async () => {
+		const folder = path.join(dir, 'copies');
+		fs.mkdirSync(folder);
+		const at = (name: string) => path.join(folder, name);
+		// Copies made, then another file put in place as cp -p does it, under a time before theirs
+		fs.writeFileSync(at('stale.bin'), APP);
+		fs.writeFileSync(at('stale.bin.gz'), zlib.gzipSync(APP));
+		fs.writeFileSync(at('stale.bin.br'), zlib.brotliCompressSync(APP));
+		const other = APP.map((byte) => byte ^ 0x55);
+		fs.writeFileSync(at('stale.bin'), other);
+		fs.utimesSync(at('stale.bin'), 1_600_000_000, 1_600_000_000);
+		// One copy that is no gzip, one that cannot be read, beside a good one each
+		fs.writeFileSync(at('corrupt.bin'), BOOT);
+		fs.writeFileSync(at('corrupt.bin.gz'), 'not gzip');
+		fs.writeFileSync(at('corrupt.bin.br'), zlib.brotliCompressSync(BOOT));
+		fs.writeFileSync(at('shut.bin'), BOOT);
+		fs.writeFileSync(at('shut.bin.gz'), zlib.gzipSync(BOOT));
+		fs.writeFileSync(at('shut.bin.br'), zlib.brotliCompressSync(BOOT));
+		fs.chmodSync(at('shut.bin.br'), 0);
+		// Root reads a file whatever its mode
+		const locked = process.getuid?.() !== 0;
+		const logged = spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			await restarted(folder, async (origin) => {
+				for (const encoding of ['br', 'gzip']) {
+					const response = await ask(origin, '/firmware/stale.bin', { 'accept-encoding': encoding });
+					expect([encoding, response.status, response.headers.get('content-encoding')]).toEqual([encoding, 200, null]);
+					expect(new Uint8Array(await response.arrayBuffer())).toEqual(other);
+				}
+				const corrupt = await ask(origin, '/firmware/corrupt.bin', { 'accept-encoding': 'gzip' });
+				expect([corrupt.status, corrupt.headers.get('content-encoding')]).toEqual([200, null]);
+				expect(new Uint8Array(await corrupt.arrayBuffer())).toEqual(BOOT);
+				const br = await ask(origin, '/firmware/corrupt.bin', { 'accept-encoding': 'br' });
+				expect(br.headers.get('content-encoding')).toBe('br');
+				const shut = await ask(origin, '/firmware/shut.bin', { 'accept-encoding': 'gzip, deflate, br, zstd' });
+				expect([shut.status, shut.headers.get('content-encoding')]).toEqual([200, locked ? 'gzip' : 'br']);
+				const body = Buffer.from(await shut.arrayBuffer());
+				expect(new Uint8Array(locked ? zlib.gunzipSync(body) : zlib.brotliDecompressSync(body))).toEqual(BOOT);
+			});
+			const lines = logged.mock.calls.map((call) => String(call[0]));
+			const bad = ['stale.bin.br', 'stale.bin.gz', 'corrupt.bin.gz', ...(locked ? ['shut.bin.br'] : [])];
+			for (const name of bad) {
+				expect(lines.filter((line) => line.startsWith(`firmware: ${name} is not served: `))).toHaveLength(1);
+			}
+			expect(lines).toHaveLength(bad.length);
+		} finally {
+			logged.mockRestore();
+		}
+	});
+
 	test('a folder that is not there is no firmware', async () => {
 		const options = front(adapter(), { base: '', firmwareDir: path.join(dir, 'missing') });
 		const bare = Bun.serve({ ...options, port: 0 } as Parameters<typeof Bun.serve>[0]);
