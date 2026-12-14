@@ -1,7 +1,8 @@
 /* Transcription profiles: up to STTPROF_COUNT services, each a whole Transcription section (endpoint, model,
  * language, API key, "Accept any certificate", and a name), one of them in use. The settings page writes them; the
  * device's Settings, Transcription picks the one in use, and so can the page. What of that is pure is here, so that
- * the host tests hold it: where each is stored, which exist, which is in use, and what the screens call each.
+ * the host tests hold it: where each is stored, which exist, what a load reads of one, which is in use, and what the
+ * screens call each.
  *
  * Numbered from 0 here and from 1 on the screens. Profile 0 always exists, and its NVS keys have no number in them.
  * Any other exists while it has an endpoint stored. */
@@ -25,6 +26,28 @@ const sttprof_keys_t *sttprof_keys(int k);
 
 /* Whether profile k exists: profile 0 always; another while it has an endpoint. */
 bool sttprof_used(int k, const char *url);
+
+/* Where a load puts a profile's string fields: each a buffer and its size (at least 1). */
+typedef struct {
+    char *name, *url, *model, *lang, *key;
+    size_t name_cap, url_cap, model_cap, lang_cap, key_cap;
+} sttprof_fields_t;
+
+/* Reads the string stored under `key` into out (cap bytes, terminated): empty when nothing is stored there, or
+ * nothing that fits. Returns 0, or the store's own error. (get_str() in main/config_store.c.) */
+typedef int (*sttprof_read_fn)(void *store, const char *key, char *out, size_t cap);
+
+/* Profile k's string fields out of the store, the endpoint first. A profile that does not exist (sttprof_used():
+ * any but profile 0 without an endpoint) reads back all empty, and the rest of its keys are not read at all:
+ * whatever is left under them (a name, a key, from a profile half written or half deleted, or with an endpoint that
+ * does not fit) is not the slot's, is not shown as its, and never goes to a profile made there later.
+ * *exists: sttprof_used(). Returns 0, or the first error `read` gave, and then every field is empty. */
+int sttprof_load(int k, sttprof_read_fn read, void *store, const sttprof_fields_t *into, bool *exists);
+
+/* Whether a save of a profile keeps the API key stored for it: only for a profile that existed, when the save
+ * brings no key and does not ask for the stored one to be deleted. A slot that held no profile gives its new one no
+ * key. */
+bool sttprof_keeps_key(bool existed, bool key_sent, bool clear_sent);
 
 /* The profile in use: `stored` when it names one that exists (bit k of `used`), else 0. */
 int sttprof_in_use(int stored, unsigned used);

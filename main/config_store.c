@@ -131,26 +131,41 @@ static uint32_t endpoint_tag(const char *url)
     return h != 0 ? h : 1;
 }
 
-/* Profile k from an open handle into *p (all of it zeroed first). */
+/* get_str() as sttprof_load() calls it: `store` is the open handle. */
+static int read_field(void *store, const char *key, char *out, size_t cap)
+{
+    return get_str(*(const nvs_handle_t *)store, key, out, cap);
+}
+
+/* Profile k from an open handle into *p (all of it zeroed first). One that
+ * does not exist (k > 0 with no endpoint that can be read) stays all zero,
+ * whatever else is stored under its keys: sttprof_load() reads the endpoint
+ * first, and nothing more without one. So does one whose read failed. */
 static esp_err_t load_profile_h(nvs_handle_t h, int k, stt_profile_t *p)
 {
     memset(p, 0, sizeof(*p));
-    const sttprof_keys_t *key = sttprof_keys(k);
-    esp_err_t err = get_str(h, key->name, p->name, sizeof(p->name));
-    if (err == ESP_OK) err = get_str(h, key->url, p->url, sizeof(p->url));
-    if (err == ESP_OK) err = get_str(h, key->model, p->model, sizeof(p->model));
-    if (err == ESP_OK) err = get_str(h, key->lang, p->language, sizeof(p->language));
-    if (err == ESP_OK) err = get_str(h, key->key, p->key, sizeof(p->key));
+    const sttprof_fields_t into = {
+        .name = p->name,      .name_cap = sizeof(p->name),
+        .url = p->url,        .url_cap = sizeof(p->url),
+        .model = p->model,    .model_cap = sizeof(p->model),
+        .lang = p->language,  .lang_cap = sizeof(p->language),
+        .key = p->key,        .key_cap = sizeof(p->key),
+    };
+    bool exists = false;
+    const esp_err_t err = sttprof_load(k, read_field, &h, &into, &exists);
+    if (err != ESP_OK || !exists) {
+        return err;
+    }
     /* On only for the endpoint it was turned on for, and never for the
      * VocaKey server's, whatever is stored beside it (core/vkserver.h): so
      * the settings page and the log say what a request will do. Absent means
      * off: certificates are checked. */
     uint32_t any_cert = 0;
-    (void)nvs_get_u32(h, key->cert, &any_cert);
+    (void)nvs_get_u32(h, sttprof_keys(k)->cert, &any_cert);
     const char *url = config_stt_url(p);
     const bool stored_on = any_cert != 0 && any_cert == endpoint_tag(url);
     p->insecure = vkserver_any_cert(url, stored_on);
-    return err;
+    return ESP_OK;
 }
 
 /* Whether profile k exists, from an open handle: profile 0 always; another

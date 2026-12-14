@@ -23,6 +23,43 @@ bool sttprof_used(int k, const char *url)
     return k == 0 || url[0] != '\0';
 }
 
+int sttprof_load(int k, sttprof_read_fn read, void *store, const sttprof_fields_t *into, bool *exists)
+{
+    const sttprof_keys_t *key = sttprof_keys(k);
+    /* The endpoint first: it says whether there is a profile to read the rest of */
+    const struct {
+        const char *key;
+        char *out;
+        size_t cap;
+    } field[] = {
+        {key->url, into->url, into->url_cap},       {key->name, into->name, into->name_cap},
+        {key->model, into->model, into->model_cap}, {key->lang, into->lang, into->lang_cap},
+        {key->key, into->key, into->key_cap},
+    };
+    const size_t n = sizeof(field) / sizeof(field[0]);
+    for (size_t i = 0; i < n; i++) {
+        field[i].out[0] = '\0';
+    }
+    int err = read(store, field[0].key, field[0].out, field[0].cap);
+    if (err == 0 && sttprof_used(k, into->url)) {
+        for (size_t i = 1; i < n && err == 0; i++) {
+            err = read(store, field[i].key, field[i].out, field[i].cap);
+        }
+    }
+    if (err != 0) {
+        for (size_t i = 0; i < n; i++) {
+            field[i].out[0] = '\0';
+        }
+    }
+    *exists = sttprof_used(k, into->url);
+    return err;
+}
+
+bool sttprof_keeps_key(bool existed, bool key_sent, bool clear_sent)
+{
+    return existed && !key_sent && !clear_sent;
+}
+
 int sttprof_in_use(int stored, unsigned used)
 {
     return stored > 0 && stored < STTPROF_COUNT && (used >> stored & 1u) ? stored : 0;

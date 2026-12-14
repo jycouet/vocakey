@@ -1169,8 +1169,12 @@ static esp_err_t save_form(httpd_req_t *req, save_scratch_t *sc)
             continue;
         }
         stt_profile_t *p = &sc->prof[k];
-        (void)config_load_profile(k, &sc->stored, NULL);
-        if (s->key <= 0 && s->clear <= 0) {
+        /* Only a profile that was there has a key to keep: a slot that held
+         * none reads back empty (config_load_profile), and gives the profile
+         * this save makes in it no key (core/sttprof.h). */
+        bool existed = false;
+        (void)config_load_profile(k, &sc->stored, &existed);
+        if (sttprof_keeps_key(existed, s->key > 0, s->clear > 0)) {
             memcpy(p->key, sc->stored.key, sizeof(p->key));
         }
         memset(&sc->stored, 0, sizeof(sc->stored));
