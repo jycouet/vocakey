@@ -110,10 +110,10 @@ describe.skipIf(!present)('the built server with the model', () => {
 				asked = performance.now();
 				leaving.abort();
 				expect(await left).toBe('AbortError');
-				// The server forgets the job at once
+				// The job is the server's until the engine has let go of it, at the model's next step
 				await until(async () => (await health(one)).running === 0, MINUTES);
-				// and the slot is free at the model's next step: a short clip is through long before the long one,
-				// had it gone on, would have let it start
+				// and the slot is free then: a short clip is through long before the long one, had it gone on,
+				// would have let it start
 				const next = await post(short);
 				expect(next.status).toBe(200);
 				expect(performance.now() - asked).toBeLessThan(full * 0.8);

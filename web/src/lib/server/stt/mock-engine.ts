@@ -1,7 +1,7 @@
 // An engine that transcribes nothing: it waits as long as a real one would work, then answers a fixed text. It is
 // what `bun run dev` and the tests run (STT_ENGINE=mock), so that neither needs the model. Like the real one
-// (engine.ts), it gives a clip up when the clip's signal aborts, with the signal's reason, and close() fails the
-// clips under way at once.
+// (engine.ts), it gives a clip up when the clip's signal aborts, with the signal's reason, once it has let go of the
+// clip (`letGoMs`: the real one first ends the model run it is in), and close() fails the clips under way at once.
 
 import { SAMPLE_RATE, type Engine, type TranscribeOptions } from './types.ts';
 
@@ -12,6 +12,8 @@ export interface MockEngineOptions {
 	cost?: number;
 	/** The shortest wait, in ms. */
 	minMs?: number;
+	/** How long a clip that was given up is still held, in ms, before its call fails. 0: no time at all. */
+	letGoMs?: number;
 	/** Called as each transcription starts, with what it was given: for tests. */
 	onStart?: (pcm: Float32Array, options?: TranscribeOptions) => void;
 }
@@ -22,6 +24,7 @@ export class MockEngine implements Engine {
 	readonly #text: string;
 	readonly #cost: number;
 	readonly #minMs: number;
+	readonly #letGoMs: number;
 	readonly #onStart?: MockEngineOptions['onStart'];
 	/** Transcriptions under way now, and the most there have been at once. */
 	running = 0;
@@ -33,6 +36,7 @@ export class MockEngine implements Engine {
 		this.#text = options.text ?? MOCK_TEXT;
 		this.#cost = options.cost ?? 0.05;
 		this.#minMs = options.minMs ?? 0;
+		this.#letGoMs = options.letGoMs ?? 0;
 		this.#onStart = options.onStart;
 	}
 
@@ -58,8 +62,15 @@ export class MockEngine implements Engine {
 				if (error === undefined) resolve();
 				else reject(error);
 			};
-			const aborted = (): void => end(signal?.reason ?? new DOMException('The transcription was aborted', 'AbortError'));
-			const timer = setTimeout(end, ms);
+			const aborted = (): void => {
+				const reason = signal?.reason ?? new DOMException('The transcription was aborted', 'AbortError');
+				if (this.#letGoMs <= 0) return end(reason);
+				// Given up, but not let go of yet: the clip ends when it would have, if that is sooner
+				clearTimeout(timer);
+				timer = setTimeout(() => end(reason), Math.min(this.#letGoMs, Math.max(0, until - performance.now())));
+			};
+			const until = performance.now() + ms;
+			let timer = setTimeout(end, ms);
 			this.#waits.add(end);
 			if (signal?.aborted) aborted();
 			else signal?.addEventListener('abort', aborted, { once: true });

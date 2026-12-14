@@ -18,8 +18,10 @@
 // 6. Into the queue (queue.ts). The request waits for its own job. If its deadline passes while the job still
 //    waits, it answers 503 and the job leaves the queue; if the client goes away, the job leaves too, and one that
 //    is being transcribed is given up: the engine gets the request's signal, and stops at its next step. Either
-//    way no work is done for an answer nobody will read. A job that has started and still has its client runs to
-//    its end, past its deadline if need be.
+//    way no work is done for an answer nobody will read. A job that is given up is still a job, in its slot and
+//    counted for its address, until the engine has let go of it (some seconds at most, engine.ts): the next job
+//    starts when the slot is really free. A job that has started and still has its client runs to its end, past
+//    its deadline if need be.
 //
 // Nothing of a request is kept. The recording lives in this module's memory until its job ends; the transcript goes
 // into the response and nowhere else; an address is remembered only while it has a request in flight. The log gets
@@ -249,7 +251,7 @@ export class SttService {
 			return failed().response();
 		} finally {
 			// A transcription whose request is over (its client went away) is given up by the engine: its address
-			// stays counted for the moment that takes
+			// stays counted for as long as that takes, as the job itself does (#run)
 			if (mine.job?.state === 'running') mine.job.onEnd = release;
 			else release();
 		}
@@ -371,7 +373,9 @@ export class SttService {
 
 		let outcome: Outcome;
 		try {
-			// With the request's signal: the engine gives the clip up when the client has gone
+			// With the request's signal: the engine gives the clip up when the client has gone, and says so here
+			// only when its thread has let go of the clip. Until then this job keeps its slot: the next job's work
+			// is then its own, and not the wait for a thread that is still busy
 			const options = { signal: job.signal, ...(job.language ? { language: job.language } : {}) };
 			const text = await engine.transcribe(pcm, options);
 			const work = (performance.now() - job.started) / 1000;

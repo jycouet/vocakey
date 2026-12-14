@@ -91,7 +91,7 @@ describe.skipIf(!present)('the engine, with the model', () => {
 		expect(await engine.transcribe(noise)).toBe('');
 	});
 
-	test('a clip whose client has gone fails at once, and gives its slot up long before it would have ended', async () => {
+	test('a clip whose client has gone is given up long before it would have ended, and fails when its slot is free', async () => {
 		const one = await loadEngine(modelDir as string, { slots: 1 });
 		try {
 			const short = fixtureAudio(clips.find((clip) => clip.name === 'en-samantha')!);
@@ -104,6 +104,9 @@ describe.skipIf(!present)('the engine, with the model', () => {
 			let started = performance.now();
 			await one.transcribe(long, { language: 'en' });
 			const whole = performance.now() - started;
+			started = performance.now();
+			expect(await one.transcribe(short, { language: 'en' })).toContain('Anna');
+			const alone = performance.now() - started;
 
 			// Again, and the client goes while the encoder is on the first piece. A short clip waits for the slot.
 			const client = new AbortController();
@@ -115,14 +118,15 @@ describe.skipIf(!present)('the engine, with the model', () => {
 			const next = one.transcribe(short, { language: 'en' });
 			setTimeout(() => client.abort(), 200);
 			const error = await gone;
+			const heard = performance.now() - started;
 			expect(error).toBe(client.signal.reason);
 			expect((error as Error).name).toBe('AbortError');
-			// the caller hears at once, not when the encoder is done
-			expect(performance.now() - started).toBeLessThan(200 + whole / 10);
-			// the slot is free after the piece the encoder was on, of the clip's four: the short clip's text comes
-			// in a fraction of the time the whole clip took
+			// the caller hears when the encoder is through with the piece it was on, of the clip's four
+			expect(heard).toBeLessThan(0.6 * whole);
+			// and the slot is free then: the short clip, which was waiting for it, takes its own time from there,
+			// and not the rest of a model run on top
 			expect(await next).toContain('Anna');
-			expect(performance.now() - started).toBeLessThan(0.6 * whole);
+			expect(performance.now() - started - heard).toBeLessThan(1.5 * alone + 300);
 		} finally {
 			await one.close();
 		}

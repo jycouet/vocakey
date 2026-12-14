@@ -6,17 +6,23 @@
 // A call that finds every slot busy waits its turn, first come first served; the server's own queue decides how
 // many may wait.
 //
-// A model run cannot be broken off (see worker.ts), so a clip whose client has gone (its signal aborts) fails at
-// once for the caller, while its slot is free again when the worker has given the clip up: at its next decoder
-// step, or when the encoder is through with the piece it is on.
+// A model run cannot be broken off (see worker.ts), so a clip whose client has gone (its signal aborts) is given up
+// by its worker at the next decoder step, or when the encoder is through with the piece it is on: some seconds at
+// most. Its call fails then and not before, so that whoever hears of it can count on the slot: the server's queue
+// hands out its next job when a transcription has ended, and a job handed out while the worker was still busy would
+// wait here unseen, with that wait taken for its work. A clip that still waits for a slot holds none, and fails at
+// once.
 
 import { Worker } from 'node:worker_threads';
 import { LANGUAGES, type Engine, type TranscribeOptions } from './types.ts';
-import type { Answer, Request, WorkerData } from './worker.ts';
+import type { Answer, Request } from './slot.ts';
+import type { WorkerData } from './worker.ts';
 
 interface Clip {
 	pcm: Float32Array;
 	language: string | null;
+	/** the caller's: aborted when the clip is to be given up */
+	signal?: AbortSignal;
 	resolve: (text: string) => void;
 	reject: (error: unknown) => void;
 	/** while a worker has it: tells that worker to give it up */
@@ -44,12 +50,18 @@ const abortReason = (signal: AbortSignal): unknown =>
  * - slots: how many transcriptions run at once, 2 by default. Each loads the model again: on Linux a slot holds
  *   about 0.3 GB once loaded, up to 0.65 GB while it transcribes 35 s of a clip, and about 0.4 GB after
  *   (scripts/stt-bench.ts measures it).
+ * - worker: the script a slot's thread runs, in place of worker.ts. For the tests, which have no model.
  *
  * Throws when the model cannot be loaded.
  */
-export async function loadEngine(modelDir: string, options: { threads?: number; slots?: number } = {}): Promise<Engine> {
+export async function loadEngine(
+	modelDir: string,
+	options: { threads?: number; slots?: number; worker?: URL } = {}
+): Promise<Engine> {
 	const data: WorkerData = { modelDir, threads: Math.max(1, Math.floor(options.threads ?? 1)) };
 	const count = Math.max(1, Math.floor(options.slots ?? 2));
+	// (web/vite.config.ts replaces this line's address in the built server, and stops the build if it is not this one)
+	const script = options.worker ?? new URL('./worker.ts', import.meta.url);
 
 	const slots = new Set<Slot>();
 	const idle: Slot[] = [];
@@ -84,7 +96,7 @@ export async function loadEngine(modelDir: string, options: { threads?: number; 
 	/** Starts a worker and waits for its model. Resolves with the slot, not yet in use. */
 	function start(): Promise<Slot> {
 		return new Promise((resolve, reject) => {
-			const worker = new Worker(new URL('./worker.ts', import.meta.url), { workerData: data });
+			const worker = new Worker(script, { workerData: data });
 			const slot: Slot = { worker };
 			let loaded = false;
 			worker.on('message', (answer: Answer) => {
@@ -99,7 +111,11 @@ export async function loadEngine(modelDir: string, options: { threads?: number; 
 				} else {
 					const clip = slot.clip;
 					if (!clip) return;
-					if (answer.type === 'text') clip.resolve(answer.text);
+					// A clip that was given up fails as that, whatever its worker made of it: the error it stopped
+					// with, or the text, if the clip was through before the worker heard. The caller hears of it
+					// after this, with the slot free
+					if (clip.signal?.aborted) clip.reject(abortReason(clip.signal));
+					else if (answer.type === 'text') clip.resolve(answer.text);
 					else clip.reject(new Error(`transcription failed: ${answer.message}`));
 					if (!closed) free(slot);
 				}
@@ -161,15 +177,17 @@ export async function loadEngine(modelDir: string, options: { threads?: number; 
 				const clip: Clip = {
 					pcm,
 					language,
+					signal,
 					resolve: (text) => (settled(), resolve(text)),
 					reject: (error) => (settled(), reject(error))
 				};
-				// The client has gone. A clip still waiting leaves the queue; one in a slot is given up by its
-				// worker, whose answer then frees the slot. The caller hears of it now, either way.
+				// The client has gone. A clip still waiting leaves the queue, and the caller hears of it now. One
+				// in a slot is given up by its worker, and the caller hears when the worker has answered and the
+				// slot is free.
 				const aborted = () => {
 					const at = waiting.indexOf(clip);
-					if (at >= 0) waiting.splice(at, 1);
-					else clip.abandon?.();
+					if (at < 0) return clip.abandon?.();
+					waiting.splice(at, 1);
 					clip.reject(abortReason(signal as AbortSignal));
 				};
 				signal?.addEventListener('abort', aborted, { once: true });

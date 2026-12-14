@@ -1,0 +1,193 @@
+// The engine's slots, without the model: who gets which clip, a clip whose client has gone, a thread that dies, the
+// stop. The threads run the engine's own loop (slot.ts) around a transcriber that only waits (stand-in-worker.ts),
+// so this runs with every `bun run test`. engine.test.ts does the same with the model, when it is there.
+
+import { afterEach, describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import { loadEngine } from '../../src/lib/server/stt/engine.ts';
+import { serveSlot, type Answer, type Request } from '../../src/lib/server/stt/slot.ts';
+import type { Engine } from '../../src/lib/server/stt/types.ts';
+import { STAND_IN_WORKER, standIn, standInText, type StandIn } from './stand-in-worker.ts';
+
+const dirs: string[] = [];
+const engines: Engine[] = [];
+afterEach(async () => {
+	for (const engine of engines.splice(0)) await engine.close();
+	for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+async function load(settings: StandIn = {}, slots = 2): Promise<Engine> {
+	const dir = standIn(settings);
+	dirs.push(dir);
+	const engine = await loadEngine(dir, { slots, worker: STAND_IN_WORKER });
+	engines.push(engine);
+	return engine;
+}
+
+/** A clip of this many seconds; the stand-in takes ten steps of 5 ms for each. */
+const clip = (seconds: number): Float32Array => new Float32Array(Math.round(seconds * 16000));
+/** How a call ended: its text, or what it failed with. */
+const outcome = (call: Promise<string>): Promise<unknown> =>
+	call.then(
+		(text) => text,
+		(error: unknown) => error
+	);
+
+describe('the slots', () => {
+	test('each takes a clip at a time, and the rest wait in the order they came', async () => {
+		const engine = await load();
+		const lengths = [1, 1.1, 0.2, 0.3, 0.4];
+		const texts = await Promise.all(lengths.map((seconds) => engine.transcribe(clip(seconds), { language: 'de' })));
+		const threads = texts.map((text) => Number(text.at(-1)));
+		expect(texts).toEqual(lengths.map((seconds, i) => standInText(Math.round(seconds * 16000), 'de', threads[i])));
+		// The first two got a thread each; the third the one that was free first, which is the first's
+		expect(new Set(threads.slice(0, 2)).size).toBe(2);
+		expect(threads[2]).toBe(threads[0]);
+	});
+
+	test('a language that is not one of the model\'s is left to it', async () => {
+		const engine = await load({}, 1);
+		expect(await engine.transcribe(clip(0.1), { language: ' FR ' })).toBe(standInText(1600, 'fr', 0));
+		expect(await engine.transcribe(clip(0.1), { language: 'tlh' })).toBe(standInText(1600, null, 0));
+		expect(await engine.transcribe(clip(0.1))).toBe(standInText(1600, null, 0));
+	});
+
+	test('a clip aborted before its turn never starts, and one aborted before the call is refused', async () => {
+		const engine = await load({}, 1);
+		const client = new AbortController();
+		const first = engine.transcribe(clip(1));
+		const waiting = outcome(engine.transcribe(clip(2), { signal: client.signal }));
+		const after = engine.transcribe(clip(0.5));
+		// the reason the caller gave is what its call fails with
+		const reason = new Error('the client has gone');
+		const asked = performance.now();
+		client.abort(reason);
+		expect(await waiting).toBe(reason);
+		// at once: it held no thread
+		expect(performance.now() - asked).toBeLessThan(20);
+		expect(await outcome(engine.transcribe(clip(1), { signal: client.signal }))).toBe(reason);
+		// the others are transcribed as if it had never been there
+		expect(await first).toBe(standInText(16000, null, 0));
+		expect(await after).toBe(standInText(8000, null, 0));
+	});
+
+	test('a clip given up while a thread has it fails when the thread has let go of it, and the slot is free then', async () => {
+		// Steps of 150 ms, one for each second: the thread cannot be asked to stop while it is in one
+		const engine = await load({ stepsPerSecond: 1, stepMs: 150 }, 1);
+		const client = new AbortController();
+		const asked = performance.now();
+		const gone = outcome(engine.transcribe(clip(4), { signal: client.signal }));
+		const next = engine.transcribe(clip(1));
+		setTimeout(() => client.abort(), 30);
+		const error = await gone;
+		const heard = performance.now() - asked;
+		expect(error).toBe(client.signal.reason);
+		expect((error as Error).name).toBe('AbortError');
+		// Not at once, while the thread is still in its step, and not after all four: when the first is done
+		expect(heard).toBeGreaterThan(140);
+		expect(heard).toBeLessThan(290);
+		// Whoever hears of it can count on the slot: the next clip, one step long, is through a step later
+		expect(await next).toBe(standInText(16000, null, 0));
+		expect(performance.now() - asked - heard).toBeLessThan(290);
+	});
+
+	test('a clip given up in its last step fails all the same, though the thread had its text', async () => {
+		const engine = await load({ stepsPerSecond: 1, stepMs: 100 }, 1);
+		const client = new AbortController();
+		const gone = outcome(engine.transcribe(clip(1), { signal: client.signal }));
+		setTimeout(() => client.abort(), 30);
+		expect(await gone).toBe(client.signal.reason);
+		expect(await engine.transcribe(clip(0.1))).toBe(standInText(1600, null, 0));
+	});
+
+	test('a closed engine refuses: the clips in progress and waiting fail, and so does one that comes after', async () => {
+		const engine = await load({}, 1);
+		const pending = [engine.transcribe(clip(1)), engine.transcribe(clip(1))].map(outcome);
+		await engine.close();
+		for (const error of await Promise.all(pending)) expect((error as Error).message).toBe('the speech engine is closed');
+		expect(engine.transcribe(clip(1))).rejects.toThrow('closed');
+		// and closing again is the same close
+		await engine.close();
+	});
+
+	test('a thread that dies: its clip fails, and another takes its place', async () => {
+		// The first thread dies of its first clip; the one that replaces it is the second to start
+		const engine = await load({ dieOnClip: [0] }, 1);
+		const lost = await outcome(engine.transcribe(clip(1)));
+		expect((lost as Error).message).toStartWith('transcription failed: ');
+		expect(await engine.transcribe(clip(0.2))).toBe(standInText(3200, null, 1));
+	});
+
+	test('a model that does not load: there is no engine', async () => {
+		const dir = standIn({ failLoad: [1] });
+		dirs.push(dir);
+		expect(loadEngine(dir, { slots: 2, worker: STAND_IN_WORKER })).rejects.toThrow('speech model: no model here');
+	});
+});
+
+describe('a slot\'s thread', () => {
+	/** serveSlot() on a line of the test's own: what the thread said, and a way to tell it things. */
+	function thread(transcriber: Parameters<typeof serveSlot>[1]) {
+		const said: Answer[] = [];
+		let tell: (request: Request) => void = () => {};
+		const served = serveSlot(
+			{
+				on: (_, listener) => {
+					tell = listener;
+				},
+				postMessage: (answer) => void said.push(answer)
+			},
+			transcriber
+		);
+		return { said, tell: (request: Request) => tell(request), served };
+	}
+
+	test('says ready, answers each clip, and says stopped when told to stop', async () => {
+		const { said, tell, served } = thread(async () => ({
+			transcribe: async (pcm, language) => `${pcm.length} ${language}`,
+			close: async () => {}
+		}));
+		await served;
+		tell({ type: 'clip', id: 0, pcm: clip(0.1), language: 'en' });
+		await Bun.sleep(1);
+		tell({ type: 'stop' });
+		await Bun.sleep(1);
+		expect(said).toEqual([{ type: 'ready' }, { type: 'text', text: '1600 en' }, { type: 'stopped' }]);
+	});
+
+	test('a model that does not load is said, with the reason', async () => {
+		const { said, served } = thread(async () => {
+			throw new Error('no such file');
+		});
+		await served;
+		expect(said).toEqual([{ type: 'failed', message: 'no such file' }]);
+	});
+
+	test('gives the clip in progress up when told to, and only that one', async () => {
+		let asked: (() => boolean) | undefined;
+		let end: (() => void) | undefined;
+		const { said, tell, served } = thread(async () => ({
+			transcribe: (_pcm, _language, stopped) =>
+				new Promise<string>((resolve, reject) => {
+					asked = stopped;
+					end = () => (stopped() ? reject(new Error('stopped')) : resolve('text'));
+				}),
+			close: async () => {}
+		}));
+		await served;
+		tell({ type: 'clip', id: 7, pcm: clip(1), language: null });
+		// An abort for a clip that is done names another: nothing is given up
+		tell({ type: 'abort', id: 6 });
+		expect(asked!()).toBe(false);
+		tell({ type: 'abort', id: 7 });
+		expect(asked!()).toBe(true);
+		end!();
+		await Bun.sleep(1);
+		// The next clip starts afresh
+		tell({ type: 'clip', id: 8, pcm: clip(1), language: null });
+		expect(asked!()).toBe(false);
+		end!();
+		await Bun.sleep(1);
+		expect(said).toEqual([{ type: 'ready' }, { type: 'error', message: 'stopped' }, { type: 'text', text: 'text' }]);
+	});
+});

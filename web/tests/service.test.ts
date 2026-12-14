@@ -379,6 +379,40 @@ describe('a client that goes away', () => {
 		expect(started).toEqual([16000, 48000, 64000]);
 	});
 
+	test('while its recording is transcribed: the job keeps its slot and its address until the engine has let go', async () => {
+		// The engine takes 300 ms to let go of a clip, as the real one does that is in the middle of a model run
+		const started: number[] = [];
+		const { s, engine } = await start(
+			{ slots: 1, perAddress: 1, costSeed: 0.05 },
+			{ cost: 0.05, letGoMs: 300, onStart: () => started.push(performance.now()) }
+		);
+		const leaving = new AbortController();
+		const left = s.handle(formRequest(makeWav({ seconds: 20 }), {}, { signal: leaving.signal }), 'a');
+		await until(() => engine.running === 1);
+		const gone = performance.now();
+		leaving.abort();
+		// The client is answered at once (nobody reads it)
+		expect((await left).status).toBe(499);
+		expect(performance.now() - gone).toBeLessThan(100);
+		// but the job is still there, and so is its address's place
+		expect(s.health()).toEqual({ ready: true, running: 1, waiting: 0 });
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(429);
+		// The next job waits in the queue, where it is seen, and starts when the engine has let go
+		const next = s.handle(formRequest(ONE_SECOND), 'b');
+		await until(() => s.health().waiting === 1);
+		expect(s.health().running).toBe(1);
+		expect((await next).status).toBe(200);
+		expect(started.length).toBe(2);
+		expect(started[1] - gone).toBeGreaterThan(280);
+		expect(engine.peak).toBe(1);
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
+		// What the next job took is its own 50 ms, not the wait before it
+		s.summarise();
+		expect(logs[0]).toContain('2 transcribed');
+		expect(Number(logs[0].match(/and took ([\d.]+) s/)?.[1])).toBeLessThanOrEqual(0.1);
+		expect(logs[0]).toContain('0 failed, 1 left');
+	});
+
 	test('before it has sent its form', async () => {
 		const { s, engine } = await start();
 		const leaving = new AbortController();
