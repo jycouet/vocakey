@@ -741,6 +741,61 @@ describe("the queue's limit", () => {
 	});
 });
 
+describe('uploads at once', () => {
+	const busy = {
+		status: 503,
+		message: 'VocaKey server is busy. Try again soon.',
+		type: 'server_error',
+		code: 'server_busy'
+	};
+
+	test('past them: 503 before the upload is read, with the queue empty, and it is still read to its end', async () => {
+		const { s, engine } = await start({ maxUploads: 2 });
+		// Two uploads under way, each from an address of its own, and neither has come yet
+		const { promise: rest, resolve: send } = Promise.withResolvers<void>();
+		const two = [s.handle(slowRequest(ONE_SECOND, rest), 'a'), s.handle(slowRequest(ONE_SECOND, rest), 'b')];
+		await Bun.sleep(20);
+		// A third address, whose share is untouched, and a queue with every place free
+		const upload = formRequest(ONE_SECOND);
+		const refused = await s.handle(upload, 'c');
+		expect(await errorOf(refused)).toEqual(busy);
+		expect(refused.headers.get('retry-after')).toBe('5');
+		// Read to its end and thrown away, so that the client is not cut off while it sends
+		expect(upload.bodyUsed).toBe(true);
+		expect(s.health()).toEqual({ ready: true, running: 0, waiting: 0 });
+		expect(engine.peak).toBe(0);
+
+		send();
+		for (const response of await Promise.all(two)) expect(response.status).toBe(200);
+		// Once they are in, an upload is read again
+		expect((await s.handle(formRequest(ONE_SECOND), 'c')).status).toBe(200);
+		// The two transcriptions and the last, one line each; the refusal leaves none
+		expect(logs.length).toBe(3);
+		for (const line of logs) expect(line).toMatch(TRANSCRIBED);
+	});
+
+	test('an upload is counted only while it is read: one that waits in the queue, or fails, is not', async () => {
+		const { s, engine } = await startHeld({ maxUploads: 1 });
+		// One being transcribed and one waiting: neither is an upload any more
+		const two = [s.handle(formRequest(ONE_SECOND), 'a')];
+		await until(() => s.health().running === 1);
+		two.push(s.handle(formRequest(ONE_SECOND), 'b'));
+		await until(() => s.health().waiting === 1);
+		// An upload that is not a WAV, one too large, and one whose client left while it came
+		expect((await s.handle(formRequest(new TextEncoder().encode('not audio')), 'c')).status).toBe(400);
+		expect((await s.handle(formRequest(makeWav({ seconds: 130 })), 'c')).status).toBe(413);
+		const leaving = new AbortController();
+		leaving.abort();
+		expect((await s.handle(formRequest(ONE_SECOND, {}, { signal: leaving.signal }), 'c')).status).toBe(499);
+		// Each let go of its count when it was answered: this one is read, and waits
+		const third = s.handle(formRequest(ONE_SECOND), 'c');
+		await until(() => s.health().waiting === 2);
+		engine.open();
+		for (const response of await Promise.all([...two, third])) expect(response.status).toBe(200);
+		expect(engine.started).toBe(3);
+	});
+});
+
 describe('the log', () => {
 	test('gets a line for each transcription, and nothing else of any request', async () => {
 		const transcript = 'Meet me at the old bridge at nine.';

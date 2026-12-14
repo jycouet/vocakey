@@ -9,8 +9,8 @@
 //    every early answer's is (handle()), for a minute at most.
 // 1. Not ready (the model is still loading): 503.
 // 2. Its address already has `perAddress` requests in flight, uploading, waiting or being transcribed: 429.
-// 3. The queue is full, `queueMax` recordings waiting and every slot at work: 503, at once, with the upload left
-//    unparsed.
+// 3. The queue is full, `queueMax` recordings waiting and every slot at work, or `maxUploads` uploads are being read
+//    already, from every address together: 503, at once, with the upload left unparsed.
 // 4. The form: multipart with `file`, a PCM WAV (wav.ts), and optionally `language` and `response_format`. `model`,
 //    `prompt`, `temperature` and anything else are accepted and ignored (the firmware's `model` is `vocakey`: this
 //    server's own model, whatever it is). Not a WAV, a bad field, or more parts than
@@ -52,6 +52,8 @@ export interface SttConfig {
 	maxBodyBytes: number;
 	/** An answer that was ready before its upload had come waits this many seconds at most for the rest of it. */
 	drainSeconds: number;
+	/** Uploads read at once, from every address together. */
+	maxUploads: number;
 	/** The keys a request may carry, decoded (key.ts). */
 	keys: Uint8Array[];
 }
@@ -68,6 +70,10 @@ export const DEFAULTS: SttConfig = {
 	maxBodyBytes: 4 * 1024 * 1024,
 	// As long as a device waits for its answer at all (STT_TIMEOUT_MS)
 	drainSeconds: 60,
+	// An upload of 4 MiB takes about 14 MiB at its peak, while it is read and taken apart (measured on Bun 1.4.5):
+	// 32 of them are under half a GB, in the process that also serves the site. More than the queue's 21 places, so
+	// that a burst at an idle server can fill them
+	maxUploads: 32,
 	keys: acceptedKeys(undefined)
 };
 
@@ -115,6 +121,8 @@ export class SttService {
 	readonly #jobs = new Map<string, Job>();
 	/** Requests in flight, by address. An address with none is not in it. */
 	readonly #held = new Map<string, number>();
+	/** Uploads being read now, from every address together. */
+	#reading = 0;
 	#queue: JobQueue | undefined;
 	#engine: Engine | undefined;
 	/** stop() was called: what still runs is answered 503, not 500. */
@@ -254,9 +262,12 @@ export class SttService {
 
 	async #transcribe(request: Request, arrived: number, mine: { job?: Job }): Promise<Response> {
 		const queue = this.#queue!;
-		// Before the upload is read: a queue that is full already answers at once, and the upload is not looked at
-		if (this.#full()) throw busy();
-		const { audio, seconds, format, language } = await this.#take(request);
+		// Before the upload is read: a queue that is full already answers at once, and the upload is not looked at.
+		// So does a server that is reading as many uploads as it may: until it is a job, an upload takes memory in the
+		// process that also serves the site, and an address's share alone would let many addresses take any amount
+		if (this.#full() || this.#reading >= this.config.maxUploads) throw busy();
+		this.#reading++;
+		const { audio, seconds, format, language } = await this.#take(request).finally(() => this.#reading--);
 		// An upload takes its time, and the service may have been stopped meanwhile: its queue takes no more jobs
 		if (this.#stopping) throw busy();
 
