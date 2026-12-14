@@ -512,7 +512,11 @@ each script's header says how to run it. Whenever `og.png` changes, render
 The picture the home page shows where the 3D device goes, until the 3D has
 drawn it, is rendered the same way, from `/placeholder/` by
 `web/scripts/placeholder.mjs`: render it again whenever the device's model, its
-materials, its first pose or the screen's Ready picture changes.
+materials, its first pose or the screen's Ready picture changes. The promo
+video, `web/static/media/vocakey-promo.mp4`, is filmed from the site's `/promo/`
+page by `web/scripts/promo-video.mjs`: film it again whenever its words
+(`copy.text.promo` in `web/src/lib/copy.ts`), its timing (`web/src/lib/promo.ts`)
+or what it shows changes.
 
 The site's docs pages (`/docs/`) are `docs/getting-started.md`, `boards.md`
 (the Hardware page), `what-is-saved.md` (the Security page) and

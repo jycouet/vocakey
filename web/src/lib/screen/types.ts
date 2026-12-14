@@ -46,6 +46,14 @@ export interface ScreenPlayer {
 	 * '#lib/screen/frames.ts' without a player, so prerendered markup can use them.
 	 */
 	still(scene: ScreenScene): string;
+	/**
+	 * Loads every scene's still and, without reduced motion, its frames now, not as the story comes near them.
+	 * Resolves once all are in, so that the screen comes on from the first scene's still and each scene plays from its
+	 * first frame the moment the chapter asks for it; rejects, naming the scenes, if a still or the frames of any could
+	 * not be loaded. For a capture that must not depend on how fast files arrive (routes/promo/): the page itself never
+	 * calls it.
+	 */
+	preload(): Promise<void>;
 	dispose(): void;
 }
 

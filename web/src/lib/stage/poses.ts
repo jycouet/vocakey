@@ -107,8 +107,13 @@ export function chapterStage(index: number, out: StageState): StageState {
 	return out;
 }
 
-/** Frame-rate independent exponential approach of `from` to `to`, `rate` per second. */
+/**
+ * Frame-rate independent exponential approach of `from` to `to`, `rate` per second. No time, no change: exactly
+ * `from` (the formula can differ from it in the last bit), so that a frame drawn with no time passing (StageHandle.draw)
+ * leaves the state as it found it, and a capture that draws every frame and one that skips some agree.
+ */
 export function damp(from: number, to: number, rate: number, dt: number): number {
+	if (!(dt > 0)) return from;
 	return to + (from - to) * Math.exp(-rate * dt);
 }
 

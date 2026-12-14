@@ -8,6 +8,7 @@
 
 import type { ChapterId } from '#lib/story.ts';
 import type { DocSlug } from '#lib/docs.ts';
+import type { BeatId } from '#lib/promo.ts';
 
 interface Words {
 	title: string;
@@ -129,6 +130,12 @@ export interface SiteCopy {
 	};
 	/** The docs links take their names from docs.pages. */
 	footer: { github: string; credit: string };
+	/**
+	 * The promo video (routes/promo/; when each beat comes is in #lib/promo.ts), per beat: a headline of two lines at
+	 * most, as the story's, and one short line under it. Each is on screen for about three seconds, so very simple
+	 * words, and few. The last beat also shows the site's address, from site.ts.
+	 */
+	promo: Record<BeatId, { headline: string; body: string }>;
 }
 
 /**
@@ -329,6 +336,17 @@ const text: SiteCopy = {
 	footer: {
 		github: FIXED.footerGithub,
 		credit: 'Based on TapTalk Keyboard by João Ferreira'
+	},
+	promo: {
+		hello: { headline: 'Meet\nVocaKey.', body: 'A little keyboard you talk to.' },
+		talk: { headline: 'Hold\nto talk.', body: 'Say what you want to write.' },
+		type: { headline: 'Let go.\nIt types.', body: 'Your words show up in any app.' },
+		send: { headline: 'Send it.', body: 'Send presses Enter for you.' },
+		undo: { headline: 'Made a\nmistake?', body: 'Undo takes it back.' },
+		usb: { headline: 'Plug it in.', body: 'It works like any keyboard.' },
+		pair: { headline: 'Or go\nwireless.', body: 'Pair it once over Bluetooth.' },
+		open: { headline: 'Free and\nopen source.', body: 'It runs on a $30 board.' },
+		get: { headline: FIXED.hero, body: 'Install it from your browser.' }
 	}
 };
 
