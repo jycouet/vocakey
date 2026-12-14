@@ -239,6 +239,17 @@ describe('encodingFor', () => {
 		expect(encodingFor('*', both)).toBe('br');
 		expect(encodingFor('br;q=0, gzip', both)).toBe('gzip');
 	});
+	test('a weight that is none counts as a refusal, and nothing is sent at no weight', () => {
+		// "br;q=-1" once made gzip, at no weight at all, the higher of the two
+		expect(encodingFor('br;q=-1', both)).toBeUndefined();
+		expect(encodingFor('br;q=-1', { br: true, gzip: false })).toBeUndefined();
+		expect(encodingFor('gzip;q=-0.5, br;q=x', both)).toBeUndefined();
+		expect(encodingFor('br;q=-1, gzip;q=0.1', both)).toBe('gzip');
+		expect(encodingFor('gzip;q=abc, br', both)).toBe('br');
+		// Over 1 is 1
+		expect(encodingFor('gzip;q=5, br;q=1', both)).toBe('br');
+	});
+
 	test('only what there is, and what the client takes', () => {
 		expect(encodingFor('br, gzip', { br: false, gzip: true })).toBe('gzip');
 		expect(encodingFor('br', { br: false, gzip: true })).toBeUndefined();

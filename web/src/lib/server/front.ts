@@ -139,7 +139,11 @@ export function encodingFor(accept: string | null, has: { br: boolean; gzip: boo
 		let weight = 1;
 		for (const param of params) {
 			const [name, value] = param.split('=');
-			if (name.trim() === 'q') weight = Number.parseFloat(value) || 0;
+			if (name.trim() !== 'q') continue;
+			// From 0 to 1. Anything else is not a weight, and counts as a refusal: a negative one would make a
+			// coding the client did not name at all, at weight 0, the higher of the two
+			const q = Number.parseFloat(value);
+			weight = q > 0 ? Math.min(q, 1) : 0;
 		}
 		weights.set(coding.trim(), weight);
 	}
