@@ -12,6 +12,7 @@
 import type { Stored } from './device';
 import { host } from './endpoint';
 import { tidy, used, utf8 } from './phrases';
+import { atVocaKey, isVocaKey } from './profiles';
 
 export const FORMAT = 'vocakey-settings';
 export const VERSION = 2;
@@ -107,7 +108,7 @@ export interface Limits {
   phrasesMax: number;
   phrasesBytes: number;
   layouts: string[];
-  /** the endpoint and model a device with nothing stored uses */
+  /** the endpoint and model a device with nothing stored uses: the VocaKey server's */
   url: string;
   model: string;
 }
@@ -140,18 +141,25 @@ export function toFile(c: Stored, limits: Limits, now: Date): SettingsFile | str
   const rotation = Object.keys(ROTATIONS).find((k) => ROTATIONS[k] == (c.orient || 0)) || 'upright';
   // Profile 0's empty endpoint or model is what a device that was never given one stores: it means the default, which
   // the file spells out. Another profile without an endpoint is not set up.
-  const profiles = list.map((x, k): FileProfile | null =>
-    k > 0 && !x.url
-      ? null
-      : {
-          name: x.name || '',
-          endpoint: x.url || limits.url,
-          model: x.model || limits.model,
-          language: x.lang || '',
-          apiKey: x.key!,
-          acceptAnyCertificate: !!x.insecure,
-        },
-  );
+  //
+  // A profile on the VocaKey server (its endpoint that server's, which the page shows as "Use VocaKey server") is
+  // written as a save from the page leaves it: that server's model and no key, whatever is stored beside the
+  // endpoint. Neither is ever sent to that server, and a key the page keeps out of sight there is not written into
+  // a file where nobody would look for it. Any endpoint at that server's host is written with its certificate
+  // checked, as the device checks it whatever is stored.
+  const profiles = list.map((x, k): FileProfile | null => {
+    if (k > 0 && !x.url) return null;
+    const endpoint = x.url || limits.url;
+    const vk = isVocaKey(endpoint, limits);
+    return {
+      name: x.name || '',
+      endpoint,
+      model: vk ? limits.model : x.model || limits.model,
+      language: x.lang || '',
+      apiKey: vk ? '' : x.key!,
+      acceptAnyCertificate: !!x.insecure && !atVocaKey(endpoint, limits),
+    };
+  });
   const inUse = typeof c.prof == 'number' && profiles[c.prof] ? c.prof : 0;
   return {
     format: FORMAT,

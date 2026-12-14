@@ -1585,6 +1585,34 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Use VocaKey server or Use my s
     expect((await stored(AP)).profiles[0]).toEqual({ name: '', url: VK_URL, model: VK_MODEL, lang: '', key: '', insecure: 0, has_key: 0 });
   });
 
+  test('exported, a profile on the VocaKey server is that server’s endpoint and model with no key, whatever is stored beside it', async () => {
+    // Profile 1: a key and another model beside the VocaKey server's endpoint. Profile 2: the same host spelled
+    // otherwise, so Use my server, whose key and model are its own to keep
+    const OTHER = 'https://VOCAKEY.DEV/v1/audio/transcriptions';
+    await saveDirect(
+      `ssid=Net&pname=&url=${encodeURIComponent(VK_URL)}&model=whisper-1&lang=nl&key=sk-hidden` +
+        `&pname1=Caps&url1=${encodeURIComponent(OTHER)}&model1=m-1&lang1=&key1=sk-shown&insecure1=1&layout=us&ph0=&orient=0`,
+    );
+    await load();
+    expect(await onVocaKey()).toBe(true);
+    await catchDownloads();
+    await page.click('#xe');
+    await page.click('#xo');
+    await untilText('#xd', SAVED_FILE);
+    const [file] = await downloaded();
+    expect(file.text).not.toContain('sk-hidden');
+    expect(file.text).not.toContain('whisper-1');
+    expect(JSON.parse(file.text).transcription).toEqual({
+      inUse: 1,
+      profiles: [
+        { name: '', endpoint: VK_URL, model: VK_MODEL, language: 'nl', apiKey: '', acceptAnyCertificate: false },
+        { name: 'Caps', endpoint: OTHER, model: 'm-1', language: '', apiKey: 'sk-shown', acceptAnyCertificate: false },
+        null,
+        null,
+      ],
+    });
+  });
+
   test('an endpoint at the VocaKey server typed into Use my server has no certificate switch, however it is spelled, and sends none', async () => {
     await load();
     await page.type('#ssid', 'Net');

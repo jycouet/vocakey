@@ -132,8 +132,11 @@ form, which **Save** sends as usual. Version 2, indented JSON, every key always 
 `sendKey` is one of `enter`, `cmd-enter`, `ctrl-enter`, `shift-enter` (send_key_t's order); `rotation` one of
 `upright`, `upside-down`, `auto`; `dimAfterSeconds` 0 (never), 15, 30, 60 or 300, the choices the device's Display screen has; `brightness` 0 to 8; `volume` 0 to 100.
 An empty endpoint or model on the device is written as the default it stands for: the VocaKey server's. A profile on
-the VocaKey server is written as any other, with that server's endpoint and model and an empty `apiKey`; read, a profile
-with that endpoint is on the VocaKey server, without the key or `acceptAnyCertificate` the file may give it.
+the VocaKey server is written as any other, with that server's endpoint and model, an empty `apiKey` and
+`acceptAnyCertificate` false, whatever the device has stored beside that endpoint: a key the page keeps out of sight
+is not written into a file. Read, a profile with that endpoint is on the VocaKey server, without the key or
+`acceptAnyCertificate` the file may give it. Any other endpoint at that server's host is written and read as it is,
+but with `acceptAnyCertificate` false.
 `profiles` has one entry per slot,
 `CONFIG_PROFILES` of them, `null` where none is set up (never the first); `inUse` counts from 1, as the screens number
 them, and names one that is set up. A profile's `name` is optional, at most 24 bytes, on one line.
