@@ -37,8 +37,8 @@ Firmware for the **Waveshare [ESP32-S3-Touch-AMOLED-1.8](https://www.waveshare.c
 (affiliate link) — a 1.8" round-cornered
 AMOLED with touch, a microphone, and USB wired straight to the ESP32-S3.
 
-Waveshare ships **two different boards under this one name**. This firmware
-runs on **V2** only.
+Waveshare first sold this board as **V1**. It sells only **V2** now, and this
+firmware runs on V2 only.
 
 | | Display | Touch | This firmware |
 |---|---|---|---|
@@ -70,6 +70,9 @@ optional language, and an optional bearer key.
 - Point it at a compatible provider.
 - Point it at your own server on your LAN; a local server can omit the key,
   and one with a self-signed certificate works with **Accept any certificate**.
+- Keep up to four of them as **profiles** and switch between them on the
+  device: a cloud service and your own server, say, or the same service in two
+  languages.
 
 The ESP32 records and sends the audio, then behaves as a keyboard. It does not
 run a general-purpose speech-to-text model itself. See
@@ -95,6 +98,17 @@ it raises its own Wi-Fi network and shows a QR code.
 3. The device saves the settings and joins your network. It does not reboot:
    on this board a software reset powers it off.
 
+**Transcription profiles.** The **Transcription** section of the page holds up
+to four profiles, numbered 1 to 4, each a whole service: a name (optional), the
+endpoint, the model, the language, the API key and **Accept any certificate**.
+Tap a number's tab to see or change that profile, **Add profile** on an empty
+one, **Use this profile** to make it the one in use, and **Remove profile** to
+delete one that is not in use; Save applies it all. On the device,
+**Settings → Transcription** lists the profiles by name (or by the endpoint's
+host, when one has no name) and a tap puts one in use, from the next dictation
+on. While a profile other than 1 is in use, the main screen shows its number on
+a small disc in its colour, left of the Wi-Fi icon.
+
 Once it is on your network, the same settings page is served at the device's
 address. Open **Settings → Wi-Fi** on the device (the gear button at the left
 under the big one, then the first card) to see that address and the six-digit
@@ -115,11 +129,11 @@ they do on the device, rather than on Save.
 **Settings file.** Under **Settings file**, near the bottom of the page,
 **Export settings** saves everything the device has stored to a file named for
 it, `vocakey-XXXX-settings.json`: the Wi-Fi network and its password, the
-transcription service with its API key, the keyboard layout, the Send key, the
+transcription profiles with their API keys and the one in use, the keyboard layout, the Send key, the
 phrases, Update firmware without asking, and what is set on the device itself
 (Display, Sound and the Bluetooth switch). It asks first, because the file
-holds the Wi-Fi password and the API key as plain text: keep it as you would
-keep the key. **Import settings** fills the page in from a file; nothing
+holds the Wi-Fi password and the API keys as plain text: keep it as you would
+keep the keys. **Import settings** fills the page in from a file; nothing
 changes on the device until you tap **Save**, which applies it as any save
 does (after the dictation under way, if there is one). The file can come from
 another VocaKey, to set a new one up like an old one. The PIN is not in it,
@@ -205,11 +219,11 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   tone: that is where a computer is paired. With a computer paired but out of
   range it only says "No computer connected".
 - **Settings on the device:** the gear button at the left under the big one opens Settings — Wi-Fi,
-  Bluetooth, the keyboard layout, the Send key, Display (brightness, Always On,
-  how soon the screen dims, rotation), Battery saver, Sound (the tones' volume,
-  or silent) and About (firmware, battery, network, how long the device has
-  been running and what last restarted it). A swipe from the left edge goes
-  back.
+  Bluetooth, Transcription (which profile is in use), the keyboard layout, the
+  Send key, Display (brightness, Always On, how soon the screen dims, rotation),
+  Battery saver, Sound (the tones' volume, or silent) and About (firmware,
+  battery, network, how long the device has been running and what last
+  restarted it). A swipe from the left edge goes back.
   Whatever needs typing (the Wi-Fi password, the endpoint, the model, the
   language, the API key) is on the settings page.
 - **Always On:** left alone for the time set in Display → Dim after (15
@@ -245,7 +259,7 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   the board's accelerometer to pick between the two.
 
 > [!WARNING]
-> The endpoint and API key are stored **unencrypted**. Sixty seconds with the
+> The endpoints and API keys (every profile's) are stored **unencrypted**. Sixty seconds with the
 > board and a USB cable is enough to read them back. Use a dedicated, limited
 > key where your service requires one, and erase it before the board leaves your
 > hands.
@@ -484,10 +498,13 @@ drawn it, is rendered the same way, from `/placeholder/` by
 `web/scripts/placeholder.mjs`: render it again whenever the device's model, its
 materials, its first pose or the screen's Ready picture changes.
 
-The site's docs pages (`/docs/`) are `docs/getting-started.md`, `hardware.md`,
-`security.md` and `custom-endpoints.md`, rendered at build time: the Markdown in
-`docs/` stays the one source. A link that does not resolve fails the build, and
-`npm run check:links` checks every link in the built site.
+The site's docs pages (`/docs/`) are `docs/getting-started.md`, `boards.md`
+(the Hardware page), `what-is-saved.md` (the Security page) and
+`custom-endpoints.md`, rendered at build time: the Markdown in `docs/` stays the
+one source. They are written for people who use the device. `docs/hardware.md`
+and `docs/security.md` are the developer's references, on GitHub only. A link
+that does not resolve fails the build, and `npm run check:links` checks every
+link in the built site.
 
 The 3D device's screen plays real captures of the firmware:
 `tools/video/scenes/site-*.scene`, `dictation.scene` and `undo.scene`, captured
@@ -595,10 +612,15 @@ web/               the website and browser installer (SvelteKit), published to
 
 - [docs/getting-started.md](docs/getting-started.md) — from a new board to
   your first dictation: install, set up, connect, talk, update
-- [docs/hardware.md](docs/hardware.md) — the board, the pin map, which code
-  drives which chip, the boot order, internal RAM, and reflashing
-- [docs/security.md](docs/security.md) — where the key lives, who can read it,
-  and the threat model stated plainly
+- [docs/boards.md](docs/boards.md) — the board VocaKey runs on, in a few
+  lines (the site's Hardware page)
+- [docs/what-is-saved.md](docs/what-is-saved.md) — what the device saves, and
+  what to do if you lose it or give it away (the site's Security page)
+- [docs/hardware.md](docs/hardware.md) — for developers: the board, the pin
+  map, which code drives which chip, the boot order, internal RAM, and
+  reflashing
+- [docs/security.md](docs/security.md) — for developers: where the key lives,
+  who can read it, and the threat model stated plainly
 - [docs/custom-endpoints.md](docs/custom-endpoints.md) — the request the device
   sends, and when HTTP is acceptable
 - [docs/streaming-transcription.md](docs/streaming-transcription.md) — a design
