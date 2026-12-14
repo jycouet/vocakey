@@ -4,6 +4,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { FIRMWARE_NAME } from '#lib/server/front.ts';
 
 const WEB = path.resolve(import.meta.dir, '..');
 const roots: string[] = [];
@@ -55,6 +56,10 @@ describe('check-links', () => {
 				'docs/h%61rdware/',
 				// A file of a page's, which is served under its own name
 				'docs/hardware/__data.json',
+				// Firmware, which CI adds after the build: not looked for
+				'/firmware/app.bin',
+				'firmware/vocakey-1.2+3.bin',
+				'/firmware/app%2ebin',
 				'https://vocakey.dev/docs/hardware/',
 				'https://example.com/'
 			]
@@ -63,7 +68,7 @@ describe('check-links', () => {
 			'docs/hardware/index.html': `<h2 id="top">Top</h2>${a('../../')}${a('../../favicon.ico')}`,
 			'docs/hardware/__data.json': '{}'
 		});
-		expect(out).toContain('check-links: 10 links on 2 pages resolve (1 to other sites, not fetched)');
+		expect(out).toContain('check-links: 13 links on 2 pages resolve (1 to other sites, not fetched)');
 		expect(code).toBe(0);
 	});
 
@@ -126,5 +131,27 @@ describe('check-links', () => {
 		expect(code).toBe(1);
 		for (const ref of refs) expect(out).toContain(`index.html: ${ref}: no such file`);
 		expect(out).toContain('docs/hardware/index.html: %2e%2e%2f%2e%2e%2f%2e%2e%2f%2e%2e%2fsecret.txt: no such file');
+	});
+
+	test('fails a link into firmware/ with a name the server does not serve there', () => {
+		const refs = [
+			'firmware/..%2f..%2fsecret.txt',
+			'/firmware/sub%2fapp.bin',
+			'/firmware/sub/app.bin',
+			'firmware//app.bin',
+			'/firmware/.hidden',
+			'/firmware/app.bin.gz',
+			'/firmware/%zz',
+			'/firmware/'
+		];
+		const { code, out } = checkLinks({ 'index.html': refs.map(a).join(''), 'docs/hardware/index.html': '' });
+		expect(code).toBe(1);
+		expect(out).toContain(`check-links: ${refs.length} broken of ${refs.length} links on 2 pages`);
+		for (const ref of refs) expect(out).toContain(`index.html: ${ref}: not a name the server serves from firmware/`);
+	});
+
+	test("holds firmware names to the server's own rule (front.ts)", () => {
+		const script = fs.readFileSync(path.join(WEB, 'scripts/check-links.mjs'), 'utf8');
+		expect(script).toContain(`const FIRMWARE_NAME = ${FIRMWARE_NAME};`);
 	});
 });

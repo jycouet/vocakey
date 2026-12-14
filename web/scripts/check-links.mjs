@@ -11,7 +11,7 @@
 // of its headings' (the docs' own ids: src/lib/server/headings.js). Other sites are not fetched, and a link to one
 // starts with its scheme: one with none that starts with // (or /\, \\, \/) fails, whatever its host. An empty
 // address fails, as does a javascript: or vbscript: one anywhere, or a data: link. The firmware is CI's to add, after
-// the build, so firmware/ is not checked.
+// the build, so a link into firmware/ is not looked for, but must have a name the server would serve there.
 //
 // The docs' own links are checked as the docs are rendered (src/lib/server/docs.ts); this checks what came out.
 
@@ -72,6 +72,12 @@ function onDisk(rel) {
 const pages = [...new Set(SERVED.flatMap((dir) => walk(dir)))].filter((f) => f.endsWith('.html'));
 const html = new Map(pages.map((f) => [f, fs.readFileSync(onDisk(f), 'utf8')]));
 const ids = new Map([...html].map(([f, s]) => [f, new Set([...s.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]))]));
+
+/**
+ * The names src/lib/server/front.ts serves from firmware/ (none of the .gz and .br copies): its FIRMWARE_NAME, copied
+ * because front.ts is TypeScript and this imports plain JavaScript only. tests/check-links.test.ts holds the two equal.
+ */
+const FIRMWARE_NAME = /^[\w+-][\w.+-]*$/;
 
 /** An attribute's value as the browser reads it: its character references decoded. */
 const decode = decodeEntities;
@@ -188,7 +194,19 @@ function check(attr, ref, scheme, pageUrl) {
 		url = new URL(ref, pageUrl);
 	}
 
-	if (url.pathname.startsWith(`${BASE}firmware/`)) return undefined;
+	const firmware = `${BASE}firmware/`;
+	if (url.pathname.startsWith(firmware)) {
+		// CI adds the firmware after the build, so it is not looked for, but front.ts must be able to serve its name:
+		// decoded (or as written, if it cannot be), a plain one
+		let name = url.pathname.slice(firmware.length);
+		try {
+			name = decodeURIComponent(name);
+		} catch {
+			// as written, as front.ts looks it up
+		}
+		if (FIRMWARE_NAME.test(name) && !/\.(br|gz)$/.test(name)) return undefined;
+		return `${ref}: not a name the server serves from firmware/ (${url.pathname})`;
+	}
 	const target = fileFor(url.pathname);
 	if (!target) return `${ref}: no such file (${url.pathname})`;
 	const hash = decodeURIComponent(url.hash.slice(1));
