@@ -280,6 +280,7 @@ describe('the settings file, read back', () => {
       [(f) => (f.display.batterySaver = 1), 'display.batterySaver must be true or false'],
       [(f) => (f.display.batterySaver = 'on'), 'display.batterySaver must be true or false'],
       [(f) => (f.display.batterySaver = null), 'display.batterySaver must be true or false'],
+      [(f) => delete f.display.batterySaver, 'display.batterySaver must be true or false'],
       [(f) => (f.display.dimAfterSeconds = 301), 'display.dimAfterSeconds must be a whole number from 0 to 300'],
       [(f) => (f.display.dimAfterSeconds = 10), 'display.dimAfterSeconds must be one of 0, 15, 30, 60, 300 (0 is never)'],
       [(f) => (f.display.dimAfterSeconds = 299), 'display.dimAfterSeconds must be one of 0, 15, 30, 60, 300 (0 is never)'],
@@ -343,18 +344,11 @@ describe('the settings file, read back', () => {
     expect('file' in r).toBe(true);
   });
 
-  test('Battery saver: on or off as the file says; a file from before the setting has none, and says nothing', () => {
+  test('Battery saver: on or off as the file says', () => {
     for (const on of [true, false]) {
       const r = read((f) => (f.display.batterySaver = on));
       expect('file' in r && r.file.saver).toBe(on);
     }
-    // Written by a page that did not know the setting: everything else is taken, with no note, and the form (so
-    // the device) keeps the setting it has
-    const r = read((f) => delete f.display.batterySaver);
-    if (!('file' in r)) throw new Error(r.error);
-    expect(r.file.saver).toBe(null);
-    expect(r.file.prefs).toEqual({ bright: 4, aon: 0, dim: 60, beep: 40, ble: 1 });
-    expect(r.notes).toEqual([]);
   });
 
   test('the dimming times are the Display screen’s own', () => {

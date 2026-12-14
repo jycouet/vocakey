@@ -91,8 +91,8 @@ export interface Imported {
   /** the profile in use, from 0 */
   inUse: number;
   unasked: boolean;
-  /** Battery saver; null: the file has none (written before the setting existed), and the device keeps its own */
-  saver: boolean | null;
+  /** Battery saver */
+  saver: boolean;
   layout: string | null;
   sendkey: string | null;
   orient: string | null;
@@ -283,8 +283,7 @@ export function readFile(
       profiles,
       inUse,
       unasked: bool(up, 'updates.withoutAsking'),
-      // The one key a file may lack: files written before the setting existed do. Present, it is checked as any other
-      saver: di.batterySaver === undefined ? null : bool(di, 'display.batterySaver'),
+      saver: bool(di, 'display.batterySaver'),
       layout: known(limits.layouts.includes(layout), 'keyboard layout', layout) ? layout : null,
       sendkey: known(SEND_KEYS.includes(sendKey), 'Send key', sendKey) ? String(SEND_KEYS.indexOf(sendKey)) : null,
       orient: known(Object.prototype.hasOwnProperty.call(ROTATIONS, rotation), 'rotation', rotation) ? String(ROTATIONS[rotation]) : null,

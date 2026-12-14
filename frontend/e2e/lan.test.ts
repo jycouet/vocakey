@@ -446,7 +446,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: the settings file', () =>
       'ssid=Cabin&pass=pine%20cones&pname=&url=https%3A%2F%2Fstt.example.com%2Fv1%2Faudio%2Ftranscriptions' +
         '&model=whisper-1&lang=de&key=sk-file-1&url1=&url2=&url3=&prof=0&insecure=1&unasked=0&layout=de&sendkey=2' +
         '&ph0=Bis%20gleich!&ph1=Danke%20%26%20tsch%C3%BCss&ph2=&ph3=&ph4=&ph5=&ph6=&ph7=&ph8=&ph9=' +
-        `&orient=1&bright=2&aon=0&dim=0&beep=0&ble=0&pin=${PIN}`,
+        `&orient=1&saver=0&bright=2&aon=0&dim=0&beep=0&ble=0&pin=${PIN}`,
     );
     await untilText('h1', 'Saved');
     expect(await text('main')).toContain('The device is joining the new Wi-Fi network');

@@ -608,7 +608,7 @@ withFile('hotspot: the settings file', () => {
         '&prof=0&insecure=1&unasked=0&layout=de&sendkey=2' +
         '&ph0=Bis%20gleich!&ph1=Danke%20%26%20tsch%C3%BCss&' +
         EMPTY_PHRASES.replace('ph0=&ph1=&', '') +
-        '&orient=1&bright=2&aon=0&dim=0&beep=0&ble=0',
+        '&orient=1&saver=0&bright=2&aon=0&dim=0&beep=0&ble=0',
     );
     await untilText('h1', 'Saved');
     const c = await stored(AP);
@@ -705,7 +705,7 @@ withFile('hotspot: the settings file', () => {
     ]);
     expect(await text('#xr')).toBe('');
     await page.click('#sb');
-    expect(await posted('/save')).toEndWith('&orient=1&bright=2&aon=0&dim=0&beep=0&ble=1');
+    expect(await posted('/save')).toEndWith('&orient=1&saver=0&bright=2&aon=0&dim=0&beep=0&ble=1');
     await untilText('h1', 'Saved');
   });
 
@@ -760,7 +760,7 @@ withFile('hotspot: the settings file', () => {
     const FILLED = 'Filled in from VocaKey-1A2B. Check the settings, then tap Save.';
     // The device's own preferences as they are (the mock's defaults), so that only what this test is about is said
     const same = (f: any) => {
-      f.display = { rotation: 'upside-down', brightness: 6, alwaysOn: true, dimAfterSeconds: 30 };
+      f.display = { rotation: 'upside-down', brightness: 6, alwaysOn: true, dimAfterSeconds: 30, batterySaver: false };
       f.sound = { volume: 65 };
       f.bluetooth = { on: true };
     };
@@ -1783,7 +1783,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Battery saver', () => {
     expect((await stored(AP)).saver).toBe(1);
   });
 
-  test('the settings file: written as on or off, and set by a file that has it', async () => {
+  test('the settings file: written as on or off, and set by a file', async () => {
     await saveDirect(SET_UP_BODY + '&saver=1');
     await load();
     await catchDownloads();
@@ -1819,59 +1819,27 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Battery saver', () => {
     expect((await stored(AP)).saver).toBe(1);
   });
 
-  test('a file without the setting, imported over one that has it or over an edit, leaves the device its own', async () => {
+  test('a file imported over a switch thrown by hand: the file’s holds, and the save sends it', async () => {
     await saveDirect(SET_UP_BODY); // the device has it off
     await load();
-    const notes = () => until('the notes', `document.querySelectorAll('#xm p').length > 0`);
-    // File A switches it on; then file B, from before the setting, replaces A before anything is saved
-    await chooseFile(settingsFile((f) => (f.display.batterySaver = true)));
-    await notes();
+    await page.click('#bsv'); // on, here
     expect(await prop<boolean>('#bsv', 'checked')).toBe(true);
-    await chooseFile(settingsFile());
-    await notes();
-    expect(await prop<boolean>('#bsv', 'checked')).toBe(false); // as the device has it
-    await page.click('#sb');
-    expect(await posted('/save')).toBe(
-      'ssid=Cabin&pass=pine%20cones&pname=&url=https%3A%2F%2Fstt.example.com%2Fv1%2Faudio%2Ftranscriptions' +
-        '&model=whisper-1&lang=de&key=sk-file-1&url1=&url2=&url3=&prof=0&insecure=1&unasked=0&layout=de&sendkey=2' +
-        '&ph0=Bis%20gleich!&ph1=Danke%20%26%20tsch%C3%BCss&' +
-        EMPTY_PHRASES.replace('ph0=&ph1=&', '') +
-        '&orient=1&bright=2&aon=0&dim=0&beep=0&ble=0',
-    );
-    await untilText('h1', 'Saved');
-    expect((await stored(AP)).saver).toBe(0);
-    // The same over a switch thrown by hand, on a device that has it on
-    await saveDirect(SET_UP_BODY + '&saver=1');
-    await load();
-    await page.click('#bsv'); // off, here
-    expect(await prop<boolean>('#bsv', 'checked')).toBe(false);
-    await chooseFile(settingsFile());
-    await notes();
-    expect(await prop<boolean>('#bsv', 'checked')).toBe(true);
-    posts.length = 0;
-    await page.click('#sb');
-    const body = await posted('/save');
-    expect(body).toEndWith('&orient=1&bright=2&aon=0&dim=0&beep=0&ble=0');
-    expect(body).not.toContain('saver');
-    await untilText('h1', 'Saved');
-    expect((await stored(AP)).saver).toBe(1);
-  });
-
-  test('a settings file from before the setting imports as ever, and leaves it as it is', async () => {
-    await saveDirect(SET_UP_BODY + '&saver=1');
-    await load();
-    // settingsFile() is such a file: its display has no batterySaver
-    expect(JSON.parse(settingsFile()).display.batterySaver).toBeUndefined();
     await chooseFile(settingsFile());
     await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
-    expect(await text('#xr')).toBe('');
-    expect(await prop<boolean>('#bsv', 'checked')).toBe(true); // as the device has it
-    posts.length = 0;
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(false); // as the file has it
     await page.click('#sb');
-    const body = await posted('/save');
-    expect(body).toEndWith('&orient=1&bright=2&aon=0&dim=0&beep=0&ble=0');
-    expect(body).not.toContain('saver');
+    expect(await posted('/save')).toEndWith('&orient=1&saver=0&bright=2&aon=0&dim=0&beep=0&ble=0');
     await untilText('h1', 'Saved');
-    expect((await stored(AP)).saver).toBe(1);
+    expect((await stored(AP)).saver).toBe(0);
+  });
+
+  test('a settings file without the setting is refused, as one without any other key is', async () => {
+    await saveDirect(SET_UP_BODY + '&saver=1');
+    await load();
+    await chooseFile(settingsFile((f) => (f.display = { ...f.display, batterySaver: undefined })));
+    await untilText('#xr', 'This file cannot be imported: display.batterySaver must be true or false.');
+    expect(await value('#ssid')).toBe('Net');
+    expect(await page.$$('#xm p')).toEqual([]);
+    expect(await prop<boolean>('#bsv', 'checked')).toBe(true); // as the device has it
   });
 });

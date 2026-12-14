@@ -162,12 +162,11 @@ hidden fields carry them in the save, `bright`, `aon`, `dim`, `beep` and `ble`, 
 leaves the device's preferences alone; the device takes all five or refuses the save. `tests/settingsfile.test.ts`
 covers the reading; `e2e/` the dialog, the download, the paste and the exact bodies.
 
-`display.batterySaver` (Battery saver: the chip may sleep while the screen is dark) is the one key a file may lack:
-files written before the setting existed do, and still import, with the setting left as the device has it. Present,
-it must be `true` or `false`. It has a switch on the page, under Display, which is not a named field: like "Update
-firmware without asking", the page sends it (`saver=1` or `saver=0`, after `orient`) only when it was changed
-there or came from a file, and a save without it leaves the device's own alone, because the device has the same
-switch (Settings → Battery saver).
+A file must hold every key of its version: one that lacks any is refused, `display.batterySaver` (Battery saver: the
+chip may sleep while the screen is dark) included. That one has a switch on the page, under Display, which is not a
+named field: like "Update firmware without asking", the page sends it (`saver=1` or `saver=0`, after `orient`) only
+when it was changed there or came from a file, and a save without it leaves the device's own alone, because the
+device has the same switch (Settings → Battery saver).
 
 The file never holds the Bluetooth pairings, and the page neither asks the device for them nor sends any. A file
 written by an earlier build of this page may have `identity` and `pairings` in `bluetooth`: reading it ignores them,

@@ -290,15 +290,8 @@
     if (f.orient != null) orient = f.orient;
     unasked = f.unasked;
     unaskedChanged = true;
-    // A file from before the setting existed has none: the device keeps its own. So the switch goes back to what the
-    // device has and is not sent, whatever a file imported before this one, or a hand, had made of it
-    if (f.saver != null) {
-      saver = f.saver;
-      saverChanged = true;
-    } else {
-      saver = !!stored?.saver;
-      saverChanged = false;
-    }
+    saver = f.saver;
+    saverChanged = true;
     phrases = phrases.map((_, i) => f.phrases[i] || '');
     phraseCount = f.phrases.length;
     phrasesLoaded = true;
