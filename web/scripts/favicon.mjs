@@ -4,9 +4,9 @@
 //
 // Playwright is not one of the site's dependencies (see og.mjs), so install it without saving, once:
 //
-//   cd web && npm i --no-save playwright && npx playwright install chromium
+//   cd web && bun add --no-save playwright && bunx playwright install chromium
 //
-// Then, with no server needed:
+// Then, with no server needed (on Node, which is what Playwright supports):
 //
 //   node scripts/favicon.mjs [out.ico]
 import { chromium } from 'playwright';

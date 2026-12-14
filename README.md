@@ -489,14 +489,16 @@ it.
 
 The website and its browser installer are a SvelteKit app in `web/`. CI builds
 it and publishes it to [vocakey.dev](https://vocakey.dev/) with the firmware
-beside it, as an nginx image (`web/Dockerfile`) that CapRover runs: the four parts
-`web/static/manifest.json` names, each written at its own offset so the
-settings survive an update ([what a flash writes](docs/hardware.md#usb-the-console-and-reflashing)),
-and the same as one merged image for other flashers. Needs Node 22.17 or later,
-or Node 24+.
+beside it, as a Bun server in an image (`web/Dockerfile`) that CapRover runs: the
+four parts `web/static/manifest.json` names, each written at its own offset so
+the settings survive an update ([what a flash writes](docs/hardware.md#usb-the-console-and-reflashing)),
+and the same as one merged image for other flashers. The same server answers
+the free transcription API, `POST /v1/audio/transcriptions`
+([AGENTS.md](AGENTS.md#the-transcription-api) has how it works). Needs
+[Bun](https://bun.sh), the version `web/package.json` pins.
 
 ```sh
-cd web && npm ci && npm run dev
+cd web && bun install && bun run dev
 ```
 
 After `tools/release.sh`, the local site's installer flashes the firmware it built.
@@ -517,7 +519,7 @@ The site's docs pages (`/docs/`) are `docs/getting-started.md`, `boards.md`
 `custom-endpoints.md`, rendered at build time: the Markdown in `docs/` stays the
 one source. They are written for people who use the device. `docs/hardware.md`
 and `docs/security.md` are the developer's references, on GitHub only. A link
-that does not resolve fails the build, and `npm run check:links` checks every
+that does not resolve fails the build, and `bun run check:links` checks every
 link in the built site.
 
 The 3D device's screen plays real captures of the firmware:
@@ -621,8 +623,9 @@ tools/             idf.sh (docker build), flash.sh (native esptool; BUILD_DIR
 frontend/          the settings page: Svelte 5, bundled by Bun; built into
                    main/settings_page.html, which the firmware embeds
 sdkconfig.bringup  the bring-up build's overrides
-web/               the website and browser installer (SvelteKit), published to
-                   vocakey.dev by CapRover (Dockerfile, nginx.conf)
+web/               the website and browser installer (SvelteKit) and the free
+                   transcription API: a Bun server, published to vocakey.dev
+                   by CapRover (Dockerfile)
 ```
 
 ## Docs

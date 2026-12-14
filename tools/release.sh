@@ -3,8 +3,8 @@
 #
 # CI is the source of truth (.github/workflows/deploy.yml); this exists so
 # you can inspect the exact bytes before they are published. The four parts the
-# installer writes land where web/static/manifest.json points, so `npm run dev`
-# (or `npm run build` and `npm run preview`) in web/ serves them, and the site's
+# installer writes land where web/static/manifest.json points, so `bun run dev`
+# (or `bun run build` and `bun run preview`) in web/ serves them, and the site's
 # installer flashes them, keeping the settings unless you tick Erase device.
 # Beside them, the merged image: the same in one file, for other flashers.
 set -euo pipefail
@@ -74,4 +74,4 @@ python3 tools/web_firmware.py check "${SITE}" --merged "${MERGED}"
 echo
 ls -l "${SITE}/firmware"
 echo "ESP Web Tools reads ${SITE}/manifest.json"
-echo "to install it from the browser: cd web && npm run dev, then open the page it prints"
+echo "to install it from the browser: cd web && bun run dev, then open the page it prints"

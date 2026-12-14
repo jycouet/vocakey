@@ -1,8 +1,9 @@
-// Every link in the built site resolves: `npm run check:links`, after `npm run build`, with the same BASE_PATH.
+// Every link in the built site resolves: `bun run check:links`, after `bun run build`, with the same BASE_PATH.
 //
-// For every page in build/: each href, src, srcset, poster and manifest, and each share tag's address
-// (content=SITE…), that stays on the site must name a file in build/ (a folder: its index.html), and an anchor must be
-// an id on the page it names. A link into the repository on GitHub (REPO/blob/main/…, REPO/tree/main/…) must name a
+// The Bun server's build has the pages in build/prerendered/ and everything else it serves as a file in build/client/
+// (adapter-bun), each with its .br and .gz copies, which are not files of the site. For every page: each href, src,
+// srcset, poster and manifest, and each share tag's address (content=SITE…), that stays on the site must name a file
+// in one of the two (a folder: its index.html), and an anchor must be an id on the page it names. A link into the repository on GitHub (REPO/blob/main/…, REPO/tree/main/…) must name a
 // file or folder that exists in this checkout, outside its submodules (GitHub shows those as links to their own
 // repositories), and an anchor into a Markdown file must be one of its headings' (the docs' own ids:
 // src/lib/server/headings.js). Other sites are not fetched. An empty address fails, as does a javascript: or vbscript:
@@ -17,6 +18,8 @@ import { anchorsIn, decodeEntities } from '#lib/server/headings.js';
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BUILD = path.join(WEB, 'build');
+/** Where a path on the site may be a file: a page, or an asset. */
+const SERVED = [path.join(BUILD, 'prerendered'), path.join(BUILD, 'client')];
 const ROOT = path.resolve(WEB, '..');
 const BASE = `${process.env.BASE_PATH ?? ''}/`;
 // The site's and the repository's addresses, from the one place they are kept
@@ -38,8 +41,8 @@ if (!SITE || !REPO) {
 	console.error('check-links: SITE or REPO not found in src/lib/site.ts');
 	process.exit(1);
 }
-if (!fs.existsSync(path.join(BUILD, 'index.html'))) {
-	console.error('check-links: no build/index.html; run npm run build first');
+if (!fs.existsSync(path.join(SERVED[0], 'index.html'))) {
+	console.error('check-links: no build/prerendered/index.html; run bun run build first');
 	process.exit(1);
 }
 
@@ -51,8 +54,11 @@ function walk(dir, rel = '') {
 	});
 }
 
-const pages = walk(BUILD).filter((f) => f.endsWith('.html'));
-const html = new Map(pages.map((f) => [f, fs.readFileSync(path.join(BUILD, f), 'utf8')]));
+/** The file on disk for a path from the site's root, or undefined. */
+const onDisk = (rel) => SERVED.map((dir) => path.join(dir, rel)).find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
+
+const pages = [...new Set(SERVED.flatMap((dir) => walk(dir)))].filter((f) => f.endsWith('.html'));
+const html = new Map(pages.map((f) => [f, fs.readFileSync(onDisk(f), 'utf8')]));
 const ids = new Map([...html].map(([f, s]) => [f, new Set([...s.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]))]));
 
 /** An attribute's value as the browser reads it: its character references decoded. */
@@ -86,8 +92,9 @@ function fileFor(pathname) {
 	if (!pathname.startsWith(BASE)) return undefined;
 	let rel = decodeURIComponent(pathname.slice(BASE.length));
 	if (rel === '' || rel.endsWith('/')) rel += 'index.html';
-	if (fs.existsSync(path.join(BUILD, rel)) && fs.statSync(path.join(BUILD, rel)).isFile()) return rel;
-	return undefined;
+	// The compressed copies are how a file is sent, not files to link to
+	if (/\.(br|gz)$/.test(rel)) return undefined;
+	return onDisk(rel) ? rel : undefined;
 }
 
 const errors = [];
@@ -95,7 +102,7 @@ let checked = 0;
 let external = 0;
 
 for (const [page, source] of html) {
-	// Where the page is served: build/docs/hardware/index.html at BASE + docs/hardware/
+	// Where the page is served: build/prerendered/docs/hardware/index.html at BASE + docs/hardware/
 	const dir = page === 'index.html' ? '' : page.replace(/index\.html$/, '');
 	const pageUrl = new URL(`http://site${BASE}${dir}`);
 	/** [attribute, address] */
