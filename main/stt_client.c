@@ -8,6 +8,7 @@
 #include "core/multipart.h"
 #include "core/sttresp.h"
 #include "core/textnorm.h"
+#include "core/vkserver.h"
 #include "esp_check.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -310,7 +311,11 @@ static void stt_task(void *arg)
         return;
     }
 
-    if (s_key[0]) {
+    /* Never to the VocaKey server, which takes none: the settings page
+     * deletes a profile's key when it switches the profile there, but one
+     * can be stored beside that endpoint all the same (a settings file, a
+     * page from older firmware, main/secrets.h). */
+    if (s_key[0] && !vkserver_keyless(s_url)) {
         char auth[CONFIG_API_KEY_CAP + 16]; /* "Bearer " + key + NUL */
         snprintf(auth, sizeof(auth), "Bearer %s", s_key);
         esp_http_client_set_header(c, "Authorization", auth);
@@ -380,9 +385,14 @@ static void stt_task(void *arg)
         char body[192] = {0};
         const int n = esp_http_client_read_response(c, body, sizeof(body) - 1);
         ESP_LOGE(TAG, "HTTP %d: %.*s", status, n > 0 ? n : 0, body);
+        /* One line on the main screen (ui_record.h), so short. The VocaKey
+         * server answers 429 when this address already has two requests with
+         * it, and 503 when it is busy or not ready: neither is about an
+         * account, which it does not have. */
         switch (status) {
         case 401: fail("API key rejected"); break;
-        case 429: fail("Rate limited or out of credit"); break;
+        case 429: fail(vkserver_is(s_url) ? "Busy - one at a time" : "Rate limited or out of credit"); break;
+        case 503: fail("Server busy - try again"); break;
         case 413: fail("Recording too long"); break;
         default:  snprintf(s_error, sizeof(s_error), "Server error %d", status);
                   report(EV_STT_FAIL);
