@@ -416,36 +416,36 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   `service.ts`.
 - **The answers.** Errors are OpenAI's `{"error": {"message", "type", "code"}}`, and each message is one short
   sentence, for the device's screen. The device maps the status: 401 no key, 400 a request that cannot be used, 413
-  over 120 s of audio or 4 MiB, 429 the address already has two requests in flight, 503 busy or not ready yet, 500
-  the transcription failed. `GET /v1/health` says `{"ready", "running", "waiting"}`, needs no key, and tells nothing
-  about anyone. `GET /v1/whoami` tells a requester the address the server takes its request to come from
-  (`address`, which its requests are counted by, and `forwarded_for`), and nothing is kept or logged. After a deploy,
-  `curl https://vocakey.dev/v1/whoami` should show your own public address: if it shows a private address or the
-  proxy's, `XFF_DEPTH` is wrong, and every client is counted as one.
+  over 120 s of audio or 4 MiB, 429 the address already has two requests in flight, 503 busy (the queue is full) or
+  not ready yet, 500 the transcription failed. `GET /v1/health` says `{"ready", "running", "waiting"}`, needs no key,
+  and tells nothing about anyone. `GET /v1/whoami` tells a requester the address the server takes its request to
+  come from (`address`, which its requests are counted by, and `forwarded_for`), and nothing is kept or logged.
+  After a deploy, `curl https://vocakey.dev/v1/whoami` should show your own public address: if it shows a private
+  address or the proxy's, `XFF_DEPTH` is wrong, and every client is counted as one.
 - **The queue** is the owner's [bun-boss](https://github.com/khromov/bun-boss) on SQLite in memory (`queue.ts`): no
-  database server, nothing on disk. One transcription at a time, on two threads (`STT_SLOTS`, `STT_THREADS`), the rest
-  wait in the order they came,
-  nothing is retried. A job is an id; the recording stays in the service's memory, and the job's row is deleted when
-  the job ends. bun-boss's workers poll, and SQLite has no LISTEN/NOTIFY, so adding a job wakes them (`notifyWorker`):
-  a job reaches an idle worker in about 2 ms, where the poll alone took a second.
-- **Refusing early.** The device stops waiting after 60 s (`STT_TIMEOUT_MS`, `main/stt_client.c`). So the server
-  works out when a recording would be done, from the jobs ahead of it and what a second of audio costs, and answers
-  503 at once if that is past `STT_DEADLINE_S` from when the request arrived. A request is counted in the same step
-  as it is let in, with nothing awaited between (`#transcribe`): requests that arrive together must not all be let
-  in on one count. A job whose deadline passes while it still waits is answered 503 then and leaves the queue. One
-  whose turn comes so late that it would be done clearly after its deadline (by more than a tenth of it,
-  `LATE_START`) is not started: 503 then. The job of a client that hung up leaves the queue too, and one that is
-  being transcribed is given up: the engine gets the request's signal and stops at its next step; until the engine
-  has let go, that job keeps its slot and its address's place, and `/v1/health` counts it as running. A job that has
-  started and still has its client runs to its end. The server is reached over IPv4 only, so an address counts as it
-  is given (`address.ts`); requests with none (no proxy header) count together.
-- **What a second of audio costs** (`estimate.ts`) is a moving average over the jobs that finished, from
-  `STT_COST_SEED`. It decides who is let in and is made of what strangers' recordings took, so: a recording under a
-  second is not a measurement (under a tenth of a second the model is not even run); one measurement counts as
-  twice the estimate at most and half of it at least; and while nothing is measured the estimate goes back towards
-  the seed, half the way every minute, since an estimate that refuses everything gets no measurement to correct it
-  (a seed that itself lets nothing in stops the server at its start, `config.ts`). Do not take any of the three
-  away: each was a way to switch early refusal off, or to leave an idle server answering 503.
+  database server, nothing on disk. One transcription at a time, on two threads (`STT_SLOTS`, `STT_THREADS`), up to 20
+  more wait in the order they came (`STT_QUEUE_MAX`, below), nothing is retried. A job is an id; the recording stays
+  in the service's memory, and the job's row is deleted when the job ends. bun-boss's workers poll, and SQLite has
+  no LISTEN/NOTIFY, so adding a job wakes them (`notifyWorker`): a job reaches an idle worker in about 2 ms, where
+  the poll alone took a second.
+- **The queue's limit** is a count, by the owner's decision: 20 recordings may wait (`STT_QUEUE_MAX`; 0 is no waiting
+  at all), not counting the one being transcribed, and a request that finds the queue full gets 503 at once, "VocaKey
+  server is busy. Try again soon.", before its upload is looked at. Nothing else is weighed: not how long the
+  recordings are, nor how fast the server is. So the server sets no time on a wait, and the device stops waiting
+  after 60 s (`STT_TIMEOUT_MS`, `main/stt_client.c`): **with long recordings, the last ones in a full queue can wait
+  longer than that, and then time out on the device.** At the speeds measured (0.09 to 0.25 s of work for a second of
+  audio, below), twenty dictations of 10 s ahead are 18 to 50 s of work; twenty of a minute each are two to five
+  minutes. The server once worked out when each recording would be done, from what a second of audio cost, and
+  refused by a deadline; the owner took that out for this count (PR #39): do not bring it back. A request is counted
+  in the same step as it is let in, with nothing awaited between (`#transcribe`, once its upload is in): requests
+  that arrive together must not all be let in on one count, and of a burst of 30 one is transcribed, 20 wait and 9
+  get 503. What is counted is every job against the slots and the places together (`#full()`), not the waiting ones
+  alone: a job waits for some milliseconds even when a slot is free for it. The job of a client that hung up leaves
+  the queue and frees its place, and one that is being transcribed is given up: the engine gets the request's signal
+  and stops at its next step; until the engine has let go, that job keeps its slot and its address's place, and
+  `/v1/health` counts it as running. A job that has started and still has its client runs to its end. The server is
+  reached over IPv4 only, so an address counts as it is given (`address.ts`); requests with none (no proxy header)
+  count together.
 - **Early answers still read the upload**, to its end, and throw it away. Bun closes the connection under a client
   that is still sending, and a device, which reads the answer only once it has sent everything, would see a broken
   connection in place of the status (so would nginx: a 502). Keep `drain()` in `service.ts`. It waits 60 s at most
@@ -470,15 +470,16 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
 
 Its settings, all from the environment (`stt/config.ts`; a value that cannot be used stops the server at its start):
 `STT_ENGINE`, `MODEL_DIR` (`./.model`; `/data/model` in the image), `STT_SLOTS` (1: transcriptions at a time),
-`STT_THREADS` (2: the engine's threads for each), `STT_PER_IP` (2), `STT_DEADLINE_S` (50), `STT_COST_SEED` (0.3 s of
-work for a second of audio: measured, it is 0.15 on an M3 and 0.20 to 0.25 in a 2-core linux/arm64 container, so the
-seed errs towards refusing until the server has measured its own, and whenever it has measured nothing for some
-minutes), `VOCAKEY_KEYS`, and for the mock `STT_MOCK_COST` and `STT_MOCK_TEXT`. Three limits are the build's, in
-`web/vite.config.ts`: Bun reads 8 MiB of a body at most (the API's own limit, 4 MiB, answers in OpenAI's shape below
-that, at the byte that passes it), it gives a silent connection 120 s (Bun's default, 10 s, would cut a transcription
-off: raise `CONNECTION_IDLE_TIMEOUT` with `STT_DEADLINE_S`), and SvelteKit's check of a form's origin is off
+`STT_THREADS` (2: the engine's threads for each), `STT_QUEUE_MAX` (20: recordings that may wait for a slot),
+`STT_PER_IP` (2), `VOCAKEY_KEYS`, and for the mock `STT_MOCK_COST` and `STT_MOCK_TEXT`. `STT_DEADLINE_S` and
+`STT_COST_SEED` were the estimate's and are gone: left in an environment, they are not read. Three limits are the
+build's, in `web/vite.config.ts`: Bun reads 8 MiB of a body at most (the API's own limit, 4 MiB, answers in OpenAI's
+shape below that, at the byte that passes it); it gives a silent connection 120 s, twice what a device waits (Bun's
+default is 10 s; `CONNECTION_IDLE_TIMEOUT` sets another); and SvelteKit's check of a form's origin is off
 (`csrf.trustedOrigins: ['*']`), because a device sends no `Origin` and the site has no login, cookies or form actions
-for that check to protect. Do not add any without turning it back on for them.
+for that check to protect. Do not add any without turning it back on for them. The 120 s end an upload that has
+stalled and a connection kept open after its answer. They do not end a wait for a transcription, in the queue or
+under way (measured on Bun 1.4.5): that ends when the client hangs up, or the proxy in front does.
 
 ### The speech engine
 
@@ -523,8 +524,8 @@ What transcribes is Cohere Transcribe 2.0 Nano (Apache-2.0), on the CPU, by `onn
   thread each: 0.15 on an M3, 0.155 on CI's x86-64 runner, 0.20 to 0.25 in a 2-core linux/arm64 container, and 1.0 to
   1.3 GB at the peak, since each slot loads its own copy of the model (onnxruntime-node cannot share one between
   threads). One slot on two threads is the default for that memory, and because a lone request, the usual case on a
-  free service, is answered about 1.6 times as fast; two slots get through about a fifth more audio when busy. If the
-  server's own figure is far from `STT_COST_SEED`, set the seed to it.
+  free service, is answered about 1.6 times as fast; two slots get through about a fifth more audio when busy.
+  Nothing in the server goes by that figure: it says how long a full queue takes (the queue's limit, above).
 
 ## Working with the physical board
 

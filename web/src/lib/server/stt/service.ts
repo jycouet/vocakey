@@ -1,6 +1,6 @@
 // POST /v1/audio/transcriptions: OpenAI's transcription request, answered by the engine on this server. Free, and
-// best effort: a few transcriptions at a time (`slots`), the rest in a queue, and a request that would wait too long
-// is refused at once.
+// best effort: a few transcriptions at a time (`slots`), a fixed number of recordings waiting in a queue
+// (`queueMax`), and a request that finds the queue full is refused at once.
 //
 // What a request goes through, in order:
 // 0. The key every VocaKey firmware carries (key.ts: a speed bump, not a secret), as `Authorization: Bearer`. Without
@@ -9,31 +9,30 @@
 //    every early answer's is (handle()), for a minute at most.
 // 1. Not ready (the model is still loading): 503.
 // 2. Its address already has `perAddress` requests in flight, uploading, waiting or being transcribed: 429.
-// 3. The queue is so long that even an empty recording would be late: 503, with the upload left unparsed.
+// 3. The queue is full, `queueMax` recordings waiting and every slot at work: 503, at once, with the upload left
+//    unparsed.
 // 4. The form: multipart with `file`, a PCM WAV (wav.ts), and optionally `language` and `response_format`. `model`,
 //    `prompt`, `temperature` and anything else are accepted and ignored. Not a WAV, a bad field, or more parts than
 //    any client sends: 400. Over `maxAudioSeconds` of audio, or an upload over `maxBodyBytes`, counted as it comes:
 //    413. Of the recording only the header is read here; the engine converts it, on its own threads.
-// 5. Would it be done in time? A client stops waiting after a fixed time (the device after 60 s), so the server
-//    estimates when this recording would be done, from the jobs ahead of it and what a second of audio costs
-//    (estimate.ts), counted from when the request arrived. Later than `deadlineSeconds`: 503, at once. If not, it is
-//    counted in that same step, so that no two requests are let in on the same count.
-// 6. Into the queue (queue.ts). The request waits for its own job. If its deadline passes while the job still
-//    waits, it answers 503 and the job leaves the queue; if the client goes away, the job leaves too, and one that
-//    is being transcribed is given up: the engine gets the request's signal, and stops at its next step. Either
-//    way no work is done for an answer nobody will read. A job that is given up is still a job, in its slot and
-//    counted for its address, until the engine has let go of it (some seconds at most, engine.ts): the next job
-//    starts when the slot is really free.
-// 7. Its turn comes. If it has waited for longer than was expected, so that it would now be done clearly after its
-//    deadline (LATE_START), it is not started: 503. A job that has started and still has its client runs to its
-//    end, past its deadline if need be.
+// 5. Is there still a place? The queue may have filled while the upload came: 503 then. If not, the job is counted
+//    in that same step, with nothing awaited between the look and the count: requests whose uploads end together
+//    are let in one by one, and a burst gets the places there are and no more.
+// 6. Into the queue (queue.ts). The request waits for its own job, for as long as the jobs ahead of it take: the
+//    limit is on how many wait, and the server sets no time on the wait. A client does (the device stops waiting
+//    after 60 s), so behind a full queue of long recordings a recording can still be waiting when its client gives
+//    up. If the client goes away, the job leaves the queue and its place is free; one that is being transcribed is
+//    given up: the engine gets the request's signal, and stops at its next step. Either way no work is done for
+//    an answer nobody will read. A job that is given up is still a job, in its slot and counted for its address,
+//    until the engine has let go of it (some seconds at most, engine.ts): the next job starts when the slot is
+//    really free.
+// 7. Its turn comes, and it is transcribed. A job that has started and still has its client runs to its end.
 //
 // Nothing of a request is kept. The recording lives in this module's memory until its job ends; the transcript goes
 // into the response and nowhere else; an address is remembered only while it has a request in flight. The log gets
 // counts and timings, summed over all requests, and never an address, a recording, a transcript or a header.
 
 import { ApiError, badRequest, busy, failed, noKey, notReady, tooLarge, tooLong, tooMany } from './errors.ts';
-import { CostEstimator, finishIn } from './estimate.ts';
 import { acceptedKeys, Keys } from './key.ts';
 import { startQueue, type JobQueue } from './queue.ts';
 import { LANGUAGES, type Engine, type WavClip } from './types.ts';
@@ -42,12 +41,10 @@ import { parseWav, wavSeconds, WavError, type WavFormat } from './wav.ts';
 export interface SttConfig {
 	/** Transcriptions at a time. */
 	slots: number;
+	/** Recordings that may wait for a slot, not counting those being transcribed. 0: none waits. */
+	queueMax: number;
 	/** Requests one address may have in flight. */
 	perAddress: number;
-	/** A request must be answered this many seconds after it arrived, or is refused. */
-	deadlineSeconds: number;
-	/** Seconds of work for one second of audio: until it is measured, and again when it has not been for a while. */
-	costSeed: number;
 	/** The longest recording, in seconds of audio. */
 	maxAudioSeconds: number;
 	/** The largest upload, in bytes: the whole form, of which the recording is nearly all. */
@@ -61,9 +58,10 @@ export interface SttConfig {
 export const DEFAULTS: SttConfig = {
 	// One transcription at a time, on two threads (STT_THREADS, config.ts): one copy of the model in memory
 	slots: 1,
+	// The owner's figure. It is a count, and says nothing of how long the wait is: 20 short dictations are through
+	// in well under a minute, 20 long ones are not (AGENTS.md has the speeds)
+	queueMax: 20,
 	perAddress: 2,
-	deadlineSeconds: 50,
-	costSeed: 0.3,
 	maxAudioSeconds: 120,
 	// 120 s of 16 kHz mono 16-bit PCM is 3.84 MB
 	maxBodyBytes: 4 * 1024 * 1024,
@@ -80,14 +78,6 @@ const FORMATS = ['json', 'text', 'verbose_json'] as const;
 const MAX_FORM_PARTS = 32;
 type Format = (typeof FORMATS)[number];
 
-/**
- * A job whose turn has come is started if it is expected to be done by its deadline, or later by this share of the
- * deadline at most. The estimate is only an estimate, and the deadline is set short of what a client really waits
- * (50 s of the device's 60), so a job that looks a little late is still worth its work, and one that looks later
- * than that is not: its client would be gone before the answer.
- */
-const LATE_START = 0.1;
-
 /** How often the log gets its line of counts, when there is anything to count. */
 const SUMMARY_MS = 5 * 60 * 1000;
 
@@ -103,7 +93,6 @@ interface Job {
 	state: 'waiting' | 'running' | 'done';
 	/** performance.now() at each */
 	arrived: number;
-	deadline: number;
 	started: number;
 	/** The request's: aborted when the client has gone. */
 	signal: AbortSignal;
@@ -136,7 +125,6 @@ export interface SttServiceOptions {
 export class SttService {
 	readonly config: SttConfig;
 	readonly #log: (message: string) => void;
-	readonly #cost: CostEstimator;
 	readonly #keys: Keys;
 	/** Every job that waits or runs, in the order they arrived. */
 	readonly #jobs = new Map<string, Job>();
@@ -155,7 +143,6 @@ export class SttService {
 	constructor(config: Partial<SttConfig> = {}, options: SttServiceOptions = {}) {
 		this.config = { ...DEFAULTS, ...config };
 		this.#log = options.log ?? ((message) => console.log(message));
-		this.#cost = new CostEstimator(this.config.costSeed);
 		this.#keys = new Keys(this.config.keys);
 	}
 
@@ -172,8 +159,9 @@ export class SttService {
 		const queue = await startQueue({
 			concurrency: this.config.slots,
 			run: (id) => this.#run(id),
-			// Long after any job that was let in should be done
-			expireSeconds: Math.ceil(this.config.deadlineSeconds * 2 + 30),
+			// Long after any recording should be done: over twice the longest one's own length, where the engine
+			// takes a quarter of it at the slowest it was measured
+			expireSeconds: Math.ceil(this.config.maxAudioSeconds * 2 + 30),
 			onError: (error) => this.#log(`stt: queue: ${firstLine(error)}`)
 		});
 		// stop() came while the queue was starting and found none to stop. This one is not kept: its timers
@@ -226,11 +214,6 @@ export class SttService {
 			else if (job.state === 'waiting') waiting++;
 		}
 		return { ready: this.#engine !== undefined && this.#queue !== undefined, running, waiting };
-	}
-
-	/** Seconds of work for one second of audio, as estimated now. */
-	get cost(): number {
-		return this.#cost.cost;
 	}
 
 	/** Where the queue is kept: '' for memory. For the tests. */
@@ -310,16 +293,16 @@ export class SttService {
 
 	async #transcribe(request: Request, arrived: number, mine: { job?: Job }): Promise<Response> {
 		const queue = this.#queue!;
-		// Before the upload is read: is the queue so long that even an empty recording would be late?
-		this.#admit(arrived, 0);
+		// Before the upload is read: a queue that is full already answers at once, and the upload is not looked at
+		if (this.#full()) throw busy();
 		const { audio, seconds, format, language } = await this.#take(request);
 		// An upload takes its time, and the service may have been stopped meanwhile: its queue takes no more jobs
 		if (this.#stopping) throw busy();
 
-		// With its real length, and in one step with being counted (below, with nothing awaited between): requests
-		// whose uploads end at the same moment would otherwise all be let in on the same count, each as if it were
-		// the only one
-		this.#admit(arrived, this.#cost.work(seconds));
+		// Again, now that the upload is here, and in one step with being counted (below, with nothing awaited
+		// between): requests whose uploads end at the same moment would otherwise all be let in on the same count,
+		// each as if the last place were its own
+		if (this.#full()) throw busy();
 		const { promise, resolve } = Promise.withResolvers<Outcome>();
 		const job: Job = {
 			id: crypto.randomUUID(),
@@ -328,7 +311,6 @@ export class SttService {
 			seconds,
 			state: 'waiting',
 			arrived,
-			deadline: arrived + this.config.deadlineSeconds * 1000,
 			started: 0,
 			signal: request.signal,
 			finish: resolve
@@ -341,25 +323,16 @@ export class SttService {
 		const onAbort = (): void => leave(GONE);
 		if (signal.aborted) onAbort();
 		else signal.addEventListener('abort', onAbort, { once: true });
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const late = new Promise<'late'>((done) => {
-			timer = setTimeout(() => done('late'), Math.max(0, job.deadline - performance.now()));
-		});
 
 		try {
 			await queue.add(job.id);
-			let outcome = await Promise.race([promise, gone, late]);
-			if (outcome === 'late') {
-				// Past its deadline and not even started: it leaves (below). One under way is waited for
-				if (job.state === 'waiting') throw busy();
-				outcome = await Promise.race([promise, gone]);
-			}
+			// For as long as its turn takes to come: the client is the one that gives up waiting, not the server
+			const outcome = await Promise.race([promise, gone]);
 			// The engine gives a clip up on the same signal: whichever of the two was told first, the client is gone
 			if (outcome === GONE || signal.aborted) throw GONE;
 			if (outcome instanceof ApiError) throw outcome;
 			return answer(format, outcome.text, language, seconds);
 		} finally {
-			clearTimeout(timer);
 			signal.removeEventListener('abort', onAbort);
 			if (job.state === 'waiting') {
 				this.#end(job);
@@ -393,18 +366,15 @@ export class SttService {
 		return { audio: { bytes, wav }, seconds, format, language };
 	}
 
-	/** Refuses (503) a job with this much work if it would not be done by its deadline. */
-	#admit(arrived: number, work: number): void {
-		const now = performance.now();
-		const running: number[] = [];
-		const waiting: number[] = [];
-		for (const job of this.#jobs.values()) {
-			const whole = this.#cost.work(job.seconds);
-			if (job.state === 'running') running.push(whole - (now - job.started) / 1000);
-			else if (job.state === 'waiting') waiting.push(whole);
-		}
-		const done = (now - arrived) / 1000 + finishIn(this.config.slots, running, waiting, work);
-		if (done > this.config.deadlineSeconds) throw busy(Math.min(60, done - this.config.deadlineSeconds));
+	/**
+	 * Whether there is no place for one more job: every slot is taken, and `queueMax` jobs wait. Every job is counted,
+	 * against the slots and the places together, and not the waiting ones against the places alone: a job waits from
+	 * the moment it is let in until a worker has it, some milliseconds later, even when a slot is free for it. Counted
+	 * apart, a burst at an idle server would get one place fewer than there are, and with no places at all nothing
+	 * would ever be let in.
+	 */
+	#full(): boolean {
+		return this.#jobs.size >= this.config.slots + this.config.queueMax;
 	}
 
 	/** The queue's worker: a job's turn has come. Never throws. */
@@ -413,20 +383,14 @@ export class SttService {
 		// Gone from the queue meanwhile: its request answered already, or left
 		if (!job || job.state !== 'waiting') return;
 		const engine = this.#engine;
-		const now = performance.now();
 		const audio = job.audio;
-		// It was let in because it was expected to be done in time. It waited since: the jobs before it may have
-		// taken longer than expected, and a second of audio may be known to cost more by now. If it can no longer
-		// make it, no work is done for it, and its client hears now and not when it has given up
-		const done = now + this.#cost.work(job.seconds) * 1000;
-		const tooLate = now >= job.deadline || done > job.deadline + LATE_START * this.config.deadlineSeconds * 1000;
-		if (!engine || !audio || tooLate) {
+		if (!engine || !audio) {
 			this.#end(job);
 			job.finish(busy());
 			return;
 		}
 		job.state = 'running';
-		job.started = now;
+		job.started = performance.now();
 		job.audio = undefined;
 
 		let outcome: Outcome;
@@ -436,13 +400,10 @@ export class SttService {
 			// is then its own, and not the wait for a thread that is still busy
 			const options = { signal: job.signal, ...(job.language ? { language: job.language } : {}) };
 			const text = await engine.transcribe(audio, options);
-			const work = (performance.now() - job.started) / 1000;
-			// (the estimate takes no measurement from a recording too short to give one: estimate.ts)
-			this.#cost.observe(job.seconds, work);
 			this.#counts.done++;
 			this.#counts.audioSeconds += job.seconds;
 			this.#counts.waitSeconds += (job.started - job.arrived) / 1000;
-			this.#counts.workSeconds += work;
+			this.#counts.workSeconds += (performance.now() - job.started) / 1000;
 			outcome = { text };
 		} catch (error) {
 			// Given up, because the client went away or the server is stopping: not a failure, and nothing to log
@@ -473,8 +434,7 @@ export class SttService {
 		this.#log(
 			`stt: ${c.done} transcribed (${Math.round(c.audioSeconds)} s of audio; each waited ${each(c.waitSeconds)} s ` +
 				`and took ${each(c.workSeconds)} s), ${c.busy} busy, ${c.limited} over their share, ${c.refused} refused, ` +
-				`${c.failed} failed, ${c.gone} left, ${c.noKey} without the key; ` +
-				`${this.#cost.cost.toFixed(3)} s of work per second of audio`
+				`${c.failed} failed, ${c.gone} left, ${c.noKey} without the key`
 		);
 	}
 }

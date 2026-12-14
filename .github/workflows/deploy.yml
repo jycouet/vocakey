@@ -233,10 +233,10 @@ jobs:
         run: bun run check
 
       # The transcription API's parts, with the mock engine: the WAV reader,
-      # the queue, the estimate and the refusals, the service's start. And the
-      # speech engine's own, as far as they need no model: its features, its
-      # tokens, the model's download against a server of the test's own. The
-      # tests that run the model are skipped here (the engine job runs them).
+      # the queue and its limit, the service's start. And the speech engine's
+      # own, as far as they need no model: its features, its tokens, the
+      # model's download against a server of the test's own. The tests that
+      # run the model are skipped here (the engine job runs them).
       - name: Unit tests
         run: bun run test
 
@@ -259,7 +259,7 @@ jobs:
 
       # The API over HTTP on the built server, with the mock engine: the
       # device's own form, the errors, two at a time, one address's share, a
-      # client that hangs up.
+      # client that hangs up, a burst that fills the queue.
       - name: The API on the built server
         run: bun test e2e --timeout 30000
 

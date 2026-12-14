@@ -16,7 +16,7 @@
 // - A page answers 304 to its own ETag, and HEAD without a body. A path that is nothing answers 404.
 // - The firmware manifest.json names, when it is in the build: sent whole, no-cache, and compressed when there are
 //   copies. With --firmware (the image) every part must be there, with both copies.
-// - The server's settings in the build: an idle timeout long enough for a transcription, a body limit over a recording.
+// - The server's settings in the build: an idle timeout longer than a device waits, a body limit over a recording.
 // - The API: /v1/health and /v1/whoami; a WAV posted as a form with no Origin header gets its transcript, with the
 //   key (the first of VOCAKEY_KEYS if that is set, as the server reads it, else the built-in one) and a 401 without;
 //   a file that is no WAV gets a 400 in OpenAI's shape.
@@ -39,7 +39,10 @@ const NEED_FIRMWARE = flag('--firmware');
 const TEXT = /\.(html|css|js|mjs|json|svg|txt|xml|md|webmanifest)$/;
 /** Files the build makes .br and .gz copies of: SvelteKit's own list (builder.compress). */
 const COPIED = /\.(html|js|mjs|json|css|svg|xml|wasm|txt|md|mdx)$/;
-/** The longest a transcription may keep a connection silent, in seconds: STT_DEADLINE_S and as long again. */
+/**
+ * The least the build may give a silent connection, in seconds: well over the 60 s a device waits for anything
+ * (STT_TIMEOUT_MS), so that it is never the server that hangs up on an upload that has stalled (vite.config.ts).
+ */
 const MIN_IDLE_S = 100;
 /** A recording is 3.84 MB at most; the API itself refuses over 4 MiB. */
 const MIN_BODY_BYTES = 4 * 1024 * 1024;
@@ -177,7 +180,7 @@ try {
 	const handoff = fs.readFileSync(path.join(BUILD, 'adapter-bun.js'), 'utf8');
 	const settings = JSON.parse(handoff.match(/^export const server_options = (.*);$/m)?.[1] ?? '{}');
 	if (!(settings.idleTimeout >= MIN_IDLE_S)) {
-		fail(`the build's idleTimeout is ${settings.idleTimeout}: under ${MIN_IDLE_S} s Bun cuts a transcription off`);
+		fail(`the build's idleTimeout is ${settings.idleTimeout}: under ${MIN_IDLE_S} s Bun may hang up on a slow upload`);
 	}
 	if (!(settings.maxRequestBodySize >= MIN_BODY_BYTES)) {
 		fail(`the build's maxRequestBodySize is ${settings.maxRequestBodySize}: less than a recording`);

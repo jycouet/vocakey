@@ -46,8 +46,7 @@ describe.skipIf(!present)('the built server with the model', () => {
 	let long: Uint8Array<ArrayBuffer>;
 	beforeAll(async () => {
 		long = wavOf(fixtureAudio(clips.find((clip) => clip.name === 'en-long')!));
-		// The estimate must not refuse the long clip on a slow machine: this is not what is tested here
-		site = await serve({ STT_ENGINE: 'onnx', MODEL_DIR: modelDir as string, STT_COST_SEED: '0.2' }, MINUTES);
+		site = await serve({ STT_ENGINE: 'onnx', MODEL_DIR: modelDir as string }, MINUTES);
 		await until(async () => (await health(site)).ready, 3 * MINUTES);
 	}, 4 * MINUTES);
 	afterAll(async () => {
@@ -86,7 +85,7 @@ describe.skipIf(!present)('the built server with the model', () => {
 		'a client that hangs up: the engine gives its clip up, long before the clip would be done',
 		async () => {
 			// One slot, so that the next clip can only start when the one given up has let go of it
-			const one = await serve({ STT_ENGINE: 'onnx', MODEL_DIR: modelDir as string, STT_SLOTS: '1', STT_COST_SEED: '0.2' }, MINUTES);
+			const one = await serve({ STT_ENGINE: 'onnx', MODEL_DIR: modelDir as string, STT_SLOTS: '1' }, MINUTES);
 			try {
 				await until(async () => (await health(one)).ready, 3 * MINUTES);
 				const short = new Uint8Array(fs.readFileSync(path.join(FIXTURES, 'en-samantha.wav')));

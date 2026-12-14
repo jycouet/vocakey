@@ -49,8 +49,10 @@ export async function startQueue(options: JobQueueOptions): Promise<JobQueue> {
 	await boss.createQueue(QUEUE, {
 		retryLimit: 0,
 		expireInSeconds: options.expireSeconds ?? 120,
-		// A job nobody took or deleted (there should be none) goes after this long
-		retentionSeconds: 600,
+		// A job that has waited this long loses its row, and would never start. The service sets no time on a
+		// wait (service.ts), so this is far beyond any there can be: a day. A row nobody took or deleted (there
+		// should be none) goes then too
+		retentionSeconds: 24 * 60 * 60,
 		deleteAfterSeconds: 60
 	});
 

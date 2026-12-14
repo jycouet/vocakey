@@ -262,26 +262,89 @@ describe('the queue, one address and a client that leaves', () => {
 	});
 });
 
-describe('refusing early, on the built server', () => {
-	test('a recording that would take too long gets 503 at once', async () => {
-		// A second of audio is said to cost 20 s; the deadline is 50 s
-		const site = await serve({ STT_COST_SEED: '20', STT_DEADLINE_S: '50' });
+describe("the queue's limit, on the built server", () => {
+	const busy = { error: { message: 'VocaKey server is busy. Try again soon.', type: 'server_error', code: 'server_busy' } };
+
+	test('a burst of 30 at once: one is transcribed, 20 wait, and 9 get 503 at once', async () => {
+		// Behind a proxy, as in production, and with the defaults: one slot, 20 places to wait in. A transcription
+		// takes 10 s here, far longer than a burst takes to arrive: whatever is answered before that waited for none
+		const site = await serve({ ADDRESS_HEADER: 'X-Forwarded-For', XFF_DEPTH: '1', STT_MOCK_COST: '10' });
 		try {
 			await until(async () => (await health(site)).ready);
-			const asked = performance.now();
-			const refused = await fetch(site.api, { method: 'POST', headers: AUTH, body: form(makeWav({ seconds: 3 })) });
-			expect(performance.now() - asked).toBeLessThan(1000);
-			expect(refused.status).toBe(503);
-			expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
-			expect(await refused.json()).toEqual({
-				error: { message: 'VocaKey server is busy. Try again soon.', type: 'server_error', code: 'server_busy' }
+			const post = (n: number, wav: Uint8Array<ArrayBuffer>, signal?: AbortSignal): Promise<Response> =>
+				fetch(site.api, {
+					method: 'POST',
+					body: form(wav),
+					signal,
+					// Each from an address of its own
+					headers: { ...AUTH, 'x-forwarded-for': `198.51.100.${n}` }
+				});
+			const leaving = new AbortController();
+			const refused: { body: unknown; retryAfter: number }[] = [];
+			const others: number[] = [];
+			const all = Array.from({ length: 30 }, (_, i) =>
+				post(i + 1, ONE_SECOND, leaving.signal).then(
+					async (response) => {
+						if (response.status !== 503) return void others.push(response.status);
+						refused.push({ body: await response.json(), retryAfter: Number(response.headers.get('retry-after')) });
+					},
+					// Hung up, below
+					() => {}
+				)
+			);
+			await until(async () => {
+				const now = await health(site);
+				return refused.length === 9 && now.running === 1 && now.waiting === 20;
+			}, 8000);
+			// And it stays so: the other 21 are in, and none of them is answered yet
+			await Bun.sleep(100);
+			expect(await health(site)).toEqual({ ready: true, running: 1, waiting: 20 });
+			expect(refused.length).toBe(9);
+			expect(others).toEqual([]);
+			for (const answer of refused) {
+				expect(answer.body).toEqual(busy);
+				expect(answer.retryAfter).toBeGreaterThan(0);
+			}
+
+			// The 21 hang up: the queue is empty, and a recording is taken again
+			leaving.abort();
+			await Promise.all(all);
+			await until(async () => {
+				const now = await health(site);
+				return now.running === 0 && now.waiting === 0;
 			});
-			expect((await fetch(site.api, { method: 'POST', headers: AUTH, body: form(ONE_SECOND) })).status).toBe(200);
+			expect((await post(40, makeWav({ seconds: 0.05 }))).status).toBe(200);
+			expect(others).toEqual([]);
+			expect(site.log().trim().split('\n').length).toBe(2);
 		} finally {
 			await site.stop();
 		}
 	});
 
+	test('STT_QUEUE_MAX=0: nobody waits, and a recording is taken again when the slot is free', async () => {
+		// A second of audio takes 3 s: room to ask twice while the first is at work
+		const site = await serve({ STT_QUEUE_MAX: '0', STT_MOCK_COST: '3' });
+		try {
+			await until(async () => (await health(site)).ready);
+			const post = (wav: Uint8Array<ArrayBuffer>): Promise<Response> =>
+				fetch(site.api, { method: 'POST', headers: AUTH, body: form(wav) });
+			const first = post(ONE_SECOND);
+			await until(async () => (await health(site)).running === 1);
+			const refused = await post(ONE_SECOND);
+			expect(refused.status).toBe(503);
+			expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
+			expect(await refused.json()).toEqual(busy);
+			// At once: the one ahead of it is still at work
+			expect(await health(site)).toEqual({ ready: true, running: 1, waiting: 0 });
+			expect((await first).status).toBe(200);
+			expect((await post(makeWav({ seconds: 0.05 }))).status).toBe(200);
+		} finally {
+			await site.stop();
+		}
+	});
+});
+
+describe('the settings, on the built server', () => {
 	test('VOCAKEY_KEYS: the keys it names are taken, and the built-in one no longer', async () => {
 		const [first, second] = ['a key for the change', 'the one after it'];
 		const site = await serve({ VOCAKEY_KEYS: `${btoa(first)},${btoa(second)}` });
@@ -302,13 +365,18 @@ describe('refusing early, on the built server', () => {
 	});
 
 	test('a setting that cannot be used stops the server at its start', async () => {
-		const child = Bun.spawn(['bun', path.join(BUILD, 'index.js')], {
-			env: { ...process.env, STT_ENGINE: 'mock', STT_SLOTS: 'many', PORT: '0', HOST: '127.0.0.1' },
-			stdout: 'pipe',
-			stderr: 'pipe'
-		});
-		const [code, errors] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-		expect(code).not.toBe(0);
-		expect(errors).toContain('STT_SLOTS=many');
+		for (const [name, value] of [
+			['STT_SLOTS', 'many'],
+			['STT_QUEUE_MAX', '-1']
+		]) {
+			const child = Bun.spawn(['bun', path.join(BUILD, 'index.js')], {
+				env: { ...process.env, STT_ENGINE: 'mock', [name]: value, PORT: '0', HOST: '127.0.0.1' },
+				stdout: 'pipe',
+				stderr: 'pipe'
+			});
+			const [code, errors] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+			expect(code).not.toBe(0);
+			expect(errors).toContain(`${name}=${value}`);
+		}
 	});
 });

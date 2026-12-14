@@ -7,16 +7,15 @@ import { acceptedKeys, Keys, VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
 import { DEFAULTS } from '#lib/server/stt/service.ts';
 
 describe('sttSettings', () => {
-	test('the defaults: the model, one at a time on two threads, two for an address, 50 s', () => {
+	test('the defaults: the model, one at a time on two threads, 20 waiting, two for an address', () => {
 		expect(sttSettings({})).toEqual({
 			engine: 'onnx',
 			modelDir: path.resolve('.model'),
 			threads: 2,
 			service: {
 				slots: 1,
+				queueMax: 20,
 				perAddress: 2,
-				deadlineSeconds: 50,
-				costSeed: 0.3,
 				maxAudioSeconds: 120,
 				maxBodyBytes: 4 * 1024 * 1024,
 				drainSeconds: 60,
@@ -39,9 +38,8 @@ describe('sttSettings', () => {
 			MODEL_DIR: '/data/model',
 			STT_THREADS: '3',
 			STT_SLOTS: '2',
+			STT_QUEUE_MAX: '7',
 			STT_PER_IP: '3',
-			STT_DEADLINE_S: '42.5',
-			STT_COST_SEED: '0.12',
 			STT_MOCK_COST: '0',
 			STT_MOCK_TEXT: 'Hello.'
 		});
@@ -49,7 +47,7 @@ describe('sttSettings', () => {
 			engine: 'mock',
 			modelDir: '/data/model',
 			threads: 3,
-			service: { slots: 2, perAddress: 3, deadlineSeconds: 42.5, costSeed: 0.12 },
+			service: { slots: 2, queueMax: 7, perAddress: 3 },
 			mock: { cost: 0, text: 'Hello.' }
 		});
 	});
@@ -61,26 +59,39 @@ describe('sttSettings', () => {
 			['STT_SLOTS', '1.5'],
 			['STT_THREADS', 'two'],
 			['STT_PER_IP', '-1'],
-			['STT_DEADLINE_S', '0'],
-			['STT_COST_SEED', 'NaN'],
+			['STT_QUEUE_MAX', '-1'],
+			['STT_QUEUE_MAX', 'NaN'],
 			['STT_MOCK_COST', '-1']
 		];
 		for (const [name, value] of bad) expect(() => sttSettings({ [name]: value })).toThrow(`${name}=${value}`);
 	});
 
-	test('a seed at which no recording at all would be done in time is refused', () => {
-		// The estimate starts at the seed and goes back to it: such a server would answer 503 to everything, for good
-		expect(() => sttSettings({ STT_COST_SEED: '50' })).toThrow(
-			'STT_COST_SEED=50: at that cost no recording would be done within STT_DEADLINE_S=50'
-		);
-		expect(() => sttSettings({ STT_COST_SEED: '2', STT_DEADLINE_S: '1.5' })).toThrow('STT_COST_SEED=2');
-		expect(() => sttSettings({ STT_DEADLINE_S: '0.25' })).toThrow('STT_DEADLINE_S=0.25');
-		// Short of that it is the operator's to choose: at 20, recordings over 2.5 s are refused, and that is said
-		expect(sttSettings({ STT_COST_SEED: '20' }).service.costSeed).toBe(20);
+	test('STT_QUEUE_MAX: how many recordings may wait, and 0 for none', () => {
+		expect(sttSettings({}).service.queueMax).toBe(20);
+		expect(sttSettings({ STT_QUEUE_MAX: '5' }).service.queueMax).toBe(5);
+		expect(sttSettings({ STT_QUEUE_MAX: ' 100 ' }).service.queueMax).toBe(100);
+		// No waiting at all: a recording is taken only when a slot is free
+		expect(sttSettings({ STT_QUEUE_MAX: '0' }).service.queueMax).toBe(0);
+		for (const bad of ['-1', '2.5', 'many', 'Infinity', '20 recordings']) {
+			expect(() => sttSettings({ STT_QUEUE_MAX: bad })).toThrow(
+				`STT_QUEUE_MAX=${bad}: expected a whole number of at least 0`
+			);
+		}
+		// The slots and an address's share are settings of their own, and stay what they are beside it
+		expect(sttSettings({ STT_QUEUE_MAX: '0' }).service).toMatchObject({ slots: 1, perAddress: 2 });
+		expect(sttSettings({ STT_QUEUE_MAX: '3', STT_SLOTS: '2', STT_PER_IP: '1' }).service).toMatchObject({
+			slots: 2,
+			queueMax: 3,
+			perAddress: 1
+		});
+	});
+
+	test('the estimate\'s settings are gone: what is left of them in an environment is not read', () => {
+		expect(sttSettings({ STT_COST_SEED: '50', STT_DEADLINE_S: '0' })).toEqual(sttSettings({}));
 	});
 
 	test('an empty value is the default', () => {
-		expect(sttSettings({ STT_SLOTS: '', STT_ENGINE: ' ', MODEL_DIR: '' })).toEqual(sttSettings({}));
+		expect(sttSettings({ STT_SLOTS: '', STT_QUEUE_MAX: ' ', STT_ENGINE: ' ', MODEL_DIR: '' })).toEqual(sttSettings({}));
 	});
 });
 

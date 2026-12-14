@@ -15,9 +15,13 @@ const base = (process.env.BASE_PATH ?? '') as '' | `/${string}`;
 // ceiling on what a request can make the server hold. The adapter's default, 512 KiB, is less than one recording.
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
-// Bun closes a connection on which nothing has moved for this many seconds, a request that waits for its answer
-// included, and by default that is 10 s. A transcription is answered within STT_DEADLINE_S (50 s) or refused, and
-// one that started late may take as long again. A higher STT_DEADLINE_S needs a higher CONNECTION_IDLE_TIMEOUT.
+// Bun closes a connection on which nothing has moved for this many seconds: an upload that has stalled, or a
+// connection kept open after its answer. Its default is 10 s; this is twice what a device waits for anything (60 s,
+// STT_TIMEOUT_MS, main/stt_client.c), so that on a slow upload it is the device that gives up, never the server.
+// It is not what ends a wait for a transcription. Measured on Bun 1.4.5, on macOS and on the image's Linux, with 4 s
+// here (CONNECTION_IDLE_TIMEOUT=4): an upload that stalls is cut off after 4 s, and a request whose upload is in,
+// waiting in the queue or being transcribed, is answered after 15 s all the same. That wait ends when the client
+// hangs up, or the proxy in front of the server does; the server sets no time on it (src/lib/server/stt/service.ts).
 const IDLE_TIMEOUT_S = 120;
 
 // ESP Web Tools' last step after a successful install, the reset that should start the new firmware, leaves this board
