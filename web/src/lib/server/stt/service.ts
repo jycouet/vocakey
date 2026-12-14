@@ -259,8 +259,14 @@ export class SttService {
 
 	async #transcribe(request: Request, arrived: number, mine: { job?: Job }): Promise<Response> {
 		const queue = this.#queue!;
-		const { audio, seconds, format, language } = await this.#take(request, arrived);
+		// Before the upload is read: is the queue so long that even an empty recording would be late?
+		this.#admit(arrived, 0);
+		const { audio, seconds, format, language } = await this.#take(request);
 
+		// With its real length, and in one step with being counted (below, with nothing awaited between): requests
+		// whose uploads end at the same moment would otherwise all be let in on the same count, each as if it were
+		// the only one
+		this.#admit(arrived, this.#cost.work(seconds));
 		const { promise, resolve } = Promise.withResolvers<Outcome>();
 		const job: Job = {
 			id: crypto.randomUUID(),
@@ -310,18 +316,12 @@ export class SttService {
 	}
 
 	/**
-	 * Reads a request's upload and decides whether it is let in: its recording, or an error. Only the WAV file's
-	 * header is read here. The recording is converted by the engine, on the thread that transcribes it, when the
-	 * job's turn has come: that is work (wav.ts), and this thread also serves the website.
+	 * Reads a request's upload: its recording, or an error. Only the WAV file's header is read here. The recording
+	 * is converted by the engine, on the thread that transcribes it, when the job's turn has come: that is work
+	 * (wav.ts), and this thread also serves the website.
 	 */
-	async #take(
-		request: Request,
-		arrived: number
-	): Promise<{ audio: WavClip; seconds: number; format: Format; language: string | undefined }> {
+	async #take(request: Request): Promise<{ audio: WavClip; seconds: number; format: Format; language: string | undefined }> {
 		const config = this.config;
-		// Before the upload is read
-		this.#admit(arrived, 0);
-
 		const { file, format, language } = await readForm(request, config.maxBodyBytes);
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		let wav: WavFormat;
@@ -335,9 +335,6 @@ export class SttService {
 		if (seconds > config.maxAudioSeconds) throw tooLong(config.maxAudioSeconds);
 		if (wav.frames === 0) throw badRequest('The recording is empty.', 'empty_audio');
 		if (request.signal.aborted) throw GONE;
-
-		// With its real length
-		this.#admit(arrived, this.#cost.work(seconds));
 		return { audio: { bytes, wav }, seconds, format, language };
 	}
 

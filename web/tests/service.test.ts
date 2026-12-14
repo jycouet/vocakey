@@ -518,6 +518,15 @@ describe('refusing early', () => {
 		expect(engine.peak).toBe(2);
 	});
 
+	test('requests that come at the same moment are counted one by one: none is let in on the same count as another', async () => {
+		// Each is expected to take 30 s, so two can make the 50 s deadline, a slot each, and no third
+		const { s, engine } = await start(config, { minMs: 200 });
+		const three = makeWav({ seconds: 3 });
+		const responses = await Promise.all(Array.from({ length: 10 }, (_, i) => s.handle(formRequest(three), `client-${i}`)));
+		expect(responses.map((response) => response.status).sort()).toEqual([200, 200, ...new Array<number>(8).fill(503)]);
+		expect(engine.peak).toBe(2);
+	});
+
 	test('a recording too long for the deadline by itself is refused even when nothing else runs', async () => {
 		const { s, engine } = await start(config);
 		// 6 s x 10 = 60 s
