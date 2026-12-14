@@ -850,58 +850,131 @@ describe("the queue's limit", () => {
 	});
 });
 
-describe('uploads at once', () => {
+/**
+ * An upload the test sends a piece at a time, with no Content-Length: send() a piece, end() it, or leave(): the
+ * client goes away, as Bun has it, with the request's signal aborted and its body ended in an error.
+ */
+function piecewise(type: string): {
+	request: Request;
+	send: (bytes: Uint8Array) => void;
+	end: () => void;
+	leave: () => void;
+} {
+	let controller!: ReadableStreamDefaultController<Uint8Array>;
+	const leaving = new AbortController();
+	const stream = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) });
+	const headers = { ...AUTH, 'content-type': type };
+	const request = new Request(API, { method: 'POST', body: stream, signal: leaving.signal, headers, duplex: 'half' } as RequestInit);
+	return {
+		request,
+		send: (bytes) => controller.enqueue(bytes),
+		end: () => controller.close(),
+		leave: () => {
+			leaving.abort();
+			controller.error(new Error('the client went away'));
+		}
+	};
+}
+
+describe('the uploads being read', () => {
 	const busy = {
 		status: 503,
 		message: 'VocaKey server is busy. Try again soon.',
 		type: 'server_error',
 		code: 'server_busy'
 	};
+	/** The device's form, small: a hundredth of a second of audio. */
+	const small = deviceBody(makeWav({ seconds: 0.01 }));
+	/** Not a form that can be read: had it been looked at, the answer would be 400. */
+	const noForm = (): Request =>
+		new Request(API, { method: 'POST', body: 'no form at all', headers: { ...AUTH, 'content-type': 'multipart/form-data; boundary=x' } });
 
-	test('past them: 503 before the upload is read, with the queue empty, and it is still read to its end', async () => {
-		const { s, engine } = await start({ maxUploads: 2 });
-		// Two uploads under way, each from an address of its own, and neither has come yet
-		const { promise: rest, resolve: send } = Promise.withResolvers<void>();
-		const two = [s.handle(slowRequest(ONE_SECOND, rest), 'a'), s.handle(slowRequest(ONE_SECOND, rest), 'b')];
-		await Bun.sleep(20);
-		// A third address, whose share is untouched, and a queue with every place free
-		const upload = formRequest(ONE_SECOND);
+	test('hold so many bytes at most: past them 503, before the upload is read or as it comes', async () => {
+		const size = small.body.length;
+		// Room for one whole form and 200 bytes more
+		const { s, engine } = await start({ maxUploadBytes: size + 200 });
+		// Two uploads under way, each from an address of its own: 300 bytes of one, all but 100 of the other's form.
+		// Each holds what has come of it, and no more
+		const a = piecewise(small.contentType);
+		const b = piecewise(small.contentType);
+		const answers = [s.handle(a.request, 'a'), s.handle(b.request, 'b')];
+		a.send(small.body.slice(0, 300));
+		b.send(small.body.slice(0, size - 100));
+		await until(() => s.uploadBytes() === size + 200);
+
+		// At the budget: a third address, whose share is untouched, and a queue with every place free, is answered at
+		// once, and its upload read to its end and thrown away, so that the client is not cut off while it sends
+		const upload = noForm();
 		const refused = await s.handle(upload, 'c');
 		expect(await errorOf(refused)).toEqual(busy);
 		expect(refused.headers.get('retry-after')).toBe('5');
-		// Read to its end and thrown away, so that the client is not cut off while it sends
 		expect(upload.bodyUsed).toBe(true);
 		expect(s.health()).toEqual({ ready: true, running: 0, waiting: 0 });
-		expect(engine.peak).toBe(0);
 
-		send();
-		for (const response of await Promise.all(two)) expect(response.status).toBe(200);
-		// Once they are in, an upload is read again
-		expect((await s.handle(formRequest(ONE_SECOND), 'c')).status).toBe(200);
-		// The two transcriptions and the last, one line each; the refusal leaves none
-		expect(logs.length).toBe(3);
-		for (const line of logs) expect(line).toMatch(TRANSCRIBED);
+		// One more byte of the first would take them past it: that upload is answered so (once the rest of it has
+		// come and been thrown away), and lets go of what it had
+		a.send(new Uint8Array(1));
+		await until(() => s.uploadBytes() === size - 100);
+		a.send(new Uint8Array(1000));
+		a.end();
+		expect(await errorOf(await answers[0])).toEqual(busy);
+		expect(s.uploadBytes()).toBe(size - 100);
+		// and the rest of the second fits
+		b.send(small.body.slice(size - 100));
+		b.end();
+		expect((await answers[1]).status).toBe(200);
+		expect(s.uploadBytes()).toBe(0);
+		expect(engine.peak).toBe(1);
+		// The one transcription, its line; the refusals leave none
+		expect(logs.length).toBe(1);
+		expect(logs[0]).toMatch(TRANSCRIBED);
 	});
 
-	test('an upload is counted only while it is read: one that waits in the queue, or fails, is not', async () => {
-		const { s, engine } = await startHeld({ maxUploads: 1 });
-		// One being transcribed and one waiting: neither is an upload any more
-		const two = [s.handle(formRequest(ONE_SECOND), 'a')];
+	test('a slow upload holds what has come of it, and nobody else is turned away', async () => {
+		// The production budget, and 32 uploads that have sent a little and go no further
+		const { s } = await start({ perAddress: 32 });
+		const slow = Array.from({ length: 32 }, () => piecewise(small.contentType));
+		const answers = slow.map((upload) => s.handle(upload.request, 'slow'));
+		for (const upload of slow) upload.send(small.body.slice(0, 100));
+		await until(() => s.uploadBytes() === 32 * 100);
+		expect((await s.handle(formRequest(ONE_SECOND), 'another')).status).toBe(200);
+		for (const upload of slow) upload.leave();
+		for (const response of await Promise.all(answers)) expect(response.status).toBe(499);
+		expect(s.uploadBytes()).toBe(0);
+	});
+
+	test('what an upload holds is let go of however it ends', async () => {
+		const { s, engine } = await startHeld({ maxBodyBytes: 20_000 });
+		const nothingHeld = (): void => expect(s.uploadBytes()).toBe(0);
+		// Read, and a job: being transcribed, and waiting. The job holds its recording, and the uploads nothing
+		const two = [s.handle(formRequest(makeWav({ seconds: 0.2 })), 'a')];
 		await until(() => s.health().running === 1);
-		two.push(s.handle(formRequest(ONE_SECOND), 'b'));
+		two.push(s.handle(formRequest(makeWav({ seconds: 0.2 })), 'b'));
 		await until(() => s.health().waiting === 1);
-		// An upload that is not a WAV, one too large, and one whose client left while it came
+		nothingHeld();
+		// Not a WAV: 400
 		expect((await s.handle(formRequest(new TextEncoder().encode('not audio')), 'c')).status).toBe(400);
-		expect((await s.handle(formRequest(makeWav({ seconds: 130 })), 'c')).status).toBe(413);
-		const leaving = new AbortController();
-		leaving.abort();
-		expect((await s.handle(formRequest(ONE_SECOND, {}, { signal: leaving.signal }), 'c')).status).toBe(499);
-		// Each let go of its count when it was answered: this one is read, and waits
-		const third = s.handle(formRequest(ONE_SECOND), 'c');
-		await until(() => s.health().waiting === 2);
+		nothingHeld();
+		// Too large by the bytes that came, with no Content-Length to say so: 413 once 20,000 have passed
+		const large = piecewise(small.contentType);
+		const tooLarge = s.handle(large.request, 'c');
+		large.send(new Uint8Array(15_000));
+		await until(() => s.uploadBytes() === 15_000);
+		large.send(new Uint8Array(15_000));
+		large.end();
+		expect((await errorOf(await tooLarge)).code).toBe('audio_too_large');
+		nothingHeld();
+		// A client that hangs up halfway through its upload
+		const leaving = piecewise(small.contentType);
+		const left = s.handle(leaving.request, 'c');
+		leaving.send(small.body.slice(0, 300));
+		await until(() => s.uploadBytes() === 300);
+		leaving.leave();
+		expect((await left).status).toBe(499);
+		nothingHeld();
 		engine.open();
-		for (const response of await Promise.all([...two, third])) expect(response.status).toBe(200);
-		expect(engine.started).toBe(3);
+		for (const response of await Promise.all(two)) expect(response.status).toBe(200);
+		nothingHeld();
 	});
 });
 

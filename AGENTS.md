@@ -503,7 +503,7 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
 - **The answers.** Errors are OpenAI's `{"error": {"message", "type", "code"}}`, and each message is one short
   sentence, for the device's screen. The device maps the status: 401 no key, 400 a request that cannot be used, 413
   over 120 s of audio or 4 MiB, 429 the address already has two requests in flight, 503 busy (the queue is full, or
-  32 uploads are being read) or not ready yet, 500 the transcription failed. `GET /v1/health` says
+  the uploads being read hold 64 MiB) or not ready yet, 500 the transcription failed. `GET /v1/health` says
   `{"ready", "running", "waiting"}`, needs no key,
   and tells nothing about anyone. `GET /v1/whoami` tells a requester the address the server takes its request to
   come from (`address`, which its requests are counted by, and `forwarded_for`), and nothing is kept or logged.
@@ -533,12 +533,15 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   `/v1/health` counts it as running. A job that has started and still has its client runs to its end. The server is
   reached over IPv4 only, so an address counts as it is given (`address.ts`); requests with none (no proxy header)
   count together.
-- **Uploads at once.** 32 uploads at most are read at a time, from every address together (`maxUploads`,
-  `service.ts`), whatever the queue holds. Until it is a job, an upload of 4 MiB takes about 14 MiB at its peak, while
-  it is read and taken apart (measured on Bun 1.4.5), in the process that also serves the site; an address's share
-  alone would let many addresses take as much as they liked. A request past the 32 gets the full queue's 503 at once,
-  and its upload is thrown away as every early answer's is. They are more than the queue's 21 places, so that a burst
-  at an idle server still fills them.
+- **Uploads in memory.** The uploads being read, from every address together, hold 64 MiB at most
+  (`maxUploadBytes`, `service.ts`), whatever the queue holds: until it is a job, an upload takes about 3.5 times its
+  size at its peak, while it is read and taken apart (measured on Bun 1.4.5), so 64 MiB, 16 recordings of 4 MiB at
+  once, take some 220 MiB, in the process that also serves the site. An address's share alone would let many
+  addresses take as much as they liked. What is counted is the bytes that have come, piece by piece, and not the
+  number of uploads or what they say their length is: a slow upload holds next to nothing, and turns nobody away (a
+  count of uploads did, in PR #48's first version: 32 that sent a byte every few seconds took every place). A request
+  that finds the 64 MiB held gets the full queue's 503 at once, and one whose next piece would pass them gets it then;
+  either upload is thrown away as every early answer's is, and what it held is let go of when it is answered.
 - **Early answers still read the upload**, to its end, and throw it away. Bun closes the connection under a client
   that is still sending, and a device, which reads the answer only once it has sent everything, would see a broken
   connection in place of the status (so would nginx: a 502). Keep `drain()` in `service.ts`. It waits 60 s at most

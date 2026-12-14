@@ -9,8 +9,9 @@
 //    every early answer's is (handle()), for a minute at most.
 // 1. Not ready (the model is still loading): 503.
 // 2. Its address already has `perAddress` requests in flight, uploading, waiting or being transcribed: 429.
-// 3. The queue is full, `queueMax` recordings waiting and every slot at work, or `maxUploads` uploads are being read
-//    already, from every address together: 503, at once, with the upload left unparsed.
+// 3. The queue is full, `queueMax` recordings waiting and every slot at work, or the uploads being read hold
+//    `maxUploadBytes` already, from every address together: 503, at once, with the upload left unparsed. An upload
+//    that would take them past it as it comes gets the same 503 then.
 // 4. The form: multipart with `file`, a PCM WAV (wav.ts), and optionally `language` and `response_format`. `model`,
 //    `prompt`, `temperature` and anything else are accepted and ignored (the firmware's `model` is `vocakey`: this
 //    server's own model, whatever it is). Not a WAV, a bad field, a Content-Type whose boundary could be read more
@@ -53,8 +54,8 @@ export interface SttConfig {
 	maxBodyBytes: number;
 	/** An answer that was ready before its upload had come waits this many seconds at most for the rest of it. */
 	drainSeconds: number;
-	/** Uploads read at once, from every address together. */
-	maxUploads: number;
+	/** Bytes of the uploads being read, held in memory at once, from every address together. */
+	maxUploadBytes: number;
 	/** The keys a request may carry, decoded (key.ts). */
 	keys: Uint8Array[];
 }
@@ -71,10 +72,10 @@ export const DEFAULTS: SttConfig = {
 	maxBodyBytes: 4 * 1024 * 1024,
 	// As long as a device waits for its answer at all (STT_TIMEOUT_MS)
 	drainSeconds: 60,
-	// An upload of 4 MiB takes about 14 MiB at its peak, while it is read and taken apart (measured on Bun 1.4.5):
-	// 32 of them are under half a GB, in the process that also serves the site. More than the queue's 21 places, so
-	// that a burst at an idle server can fill them
-	maxUploads: 32,
+	// An upload takes about 3.5 times its size at its peak, while it is read and taken apart (measured on Bun
+	// 1.4.5): 64 MiB of them, 16 recordings of 4 MiB at once, take some 220 MiB, in the process that also serves the
+	// site. Counted as they come, so a slow upload holds next to none of it
+	maxUploadBytes: 64 * 1024 * 1024,
 	keys: acceptedKeys(undefined)
 };
 
@@ -122,8 +123,8 @@ export class SttService {
 	readonly #jobs = new Map<string, Job>();
 	/** Requests in flight, by address. An address with none is not in it. */
 	readonly #held = new Map<string, number>();
-	/** Uploads being read now, from every address together. */
-	#reading = 0;
+	/** Bytes of the uploads being read now, from every address together: what has come of each. */
+	#uploadBytes = 0;
 	#queue: JobQueue | undefined;
 	#engine: Engine | undefined;
 	/** stop() was called: what still runs is answered 503, not 500. */
@@ -209,6 +210,11 @@ export class SttService {
 		return { ready: this.#engine !== undefined && this.#queue !== undefined, running, waiting };
 	}
 
+	/** Bytes of the uploads being read now. For the tests. */
+	uploadBytes(): number {
+		return this.#uploadBytes;
+	}
+
 	/** Where the queue is kept: '' for memory. For the tests. */
 	async queueFile(): Promise<string | undefined> {
 		return this.#queue?.file();
@@ -268,11 +274,20 @@ export class SttService {
 	async #transcribe(request: Request, arrived: number, mine: { job?: Job }): Promise<Response> {
 		const queue = this.#queue!;
 		// Before the upload is read: a queue that is full already answers at once, and the upload is not looked at.
-		// So does a server that is reading as many uploads as it may: until it is a job, an upload takes memory in the
+		// So does a server whose uploads hold all the memory they may: until it is a job, an upload takes memory in the
 		// process that also serves the site, and an address's share alone would let many addresses take any amount
-		if (this.#full() || this.#reading >= this.config.maxUploads) throw busy();
-		this.#reading++;
-		const { audio, seconds, format, language } = await this.#take(request).finally(() => this.#reading--);
+		const budget = this.config.maxUploadBytes;
+		if (this.#full() || this.#uploadBytes >= budget) throw busy();
+		const upload = { bytes: 0 };
+		/** Counts a piece of the upload as it comes, or answers 503 for one that would take the uploads past it. */
+		const hold = (bytes: number): void => {
+			if (this.#uploadBytes + bytes > budget) throw busy();
+			this.#uploadBytes += bytes;
+			upload.bytes += bytes;
+		};
+		const { audio, seconds, format, language } = await this.#take(request, hold).finally(() => {
+			this.#uploadBytes -= upload.bytes;
+		});
 		// An upload takes its time, and the service may have been stopped meanwhile: its queue takes no more jobs
 		if (this.#stopping) throw busy();
 
@@ -324,10 +339,11 @@ export class SttService {
 	 * (wav.ts), and this thread also serves the website.
 	 */
 	async #take(
-		request: Request
+		request: Request,
+		hold: (bytes: number) => void
 	): Promise<{ audio: WavClip; seconds: number; format: Format; language: string | undefined }> {
 		const config = this.config;
-		const { file, format, language } = await readForm(request, config.maxBodyBytes);
+		const { file, format, language } = await readForm(request, config.maxBodyBytes, hold);
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		let wav: WavFormat;
 		try {
@@ -432,9 +448,13 @@ async function drain(request: Request, ms: number): Promise<void> {
  * A request's body, whole, if it is no more than `max` bytes. It is counted as it comes: a body that says nothing
  * of its length (a chunked upload) is refused at the byte that makes it too large, and not once all of it is in
  * memory, which could be twice the limit (Bun itself stops at 8 MiB). What has come by then is let go of; the rest
- * is for drain() to throw away.
+ * is for drain() to throw away. Each piece is also counted by `hold`, which throws to refuse it.
  */
-async function readBody(request: Request, max: number): Promise<Uint8Array<ArrayBuffer>> {
+async function readBody(
+	request: Request,
+	max: number,
+	hold: (bytes: number) => void
+): Promise<Uint8Array<ArrayBuffer>> {
 	const chunks: Uint8Array[] = [];
 	let size = 0;
 	const reader = request.body?.getReader();
@@ -444,6 +464,7 @@ async function readBody(request: Request, max: number): Promise<Uint8Array<Array
 			if (done) break;
 			size += value.byteLength;
 			if (size > max) throw tooLarge(max);
+			hold(value.byteLength);
 			chunks.push(value);
 		}
 	} catch (error) {
@@ -499,10 +520,11 @@ function countParts(body: Uint8Array, boundary: string, limit: number): number {
 	return lines - 1;
 }
 
-/** The form's fields, checked. The upload is read here, whole. */
+/** The form's fields, checked. The upload is read here, whole, and each piece of it counted by `hold`. */
 async function readForm(
 	request: Request,
-	maxBodyBytes: number
+	maxBodyBytes: number,
+	hold: (bytes: number) => void
 ): Promise<{ file: Blob; format: Format; language: string | undefined }> {
 	const type = request.headers.get('content-type') ?? '';
 	if (!type.toLowerCase().startsWith('multipart/form-data')) {
@@ -515,7 +537,7 @@ async function readForm(
 	if (length !== null && Number(length) > maxBodyBytes) throw tooLarge(maxBodyBytes);
 	// And by what really comes. The limit is on the whole upload, whatever is in it: fields that nobody reads
 	// take the server's memory like the recording does
-	const body = await readBody(request, maxBodyBytes);
+	const body = await readBody(request, maxBodyBytes, hold);
 	// Before the form is taken apart, which is where its parts cost
 	if (countParts(body, boundary, MAX_FORM_PARTS) > MAX_FORM_PARTS) {
 		throw badRequest('The form has too many fields.', 'too_many_fields');
