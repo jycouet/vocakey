@@ -5,6 +5,8 @@
 //
 // It starts build/ itself, with the mock engine, on a free port; with --url it checks a server that already runs
 // (started with STT_ENGINE=mock), which is how CI checks the image it is about to publish, from inside the container.
+// A server that does not say where it listens in 20 s, or a request with no answer in 30 s, ends the check with exit
+// 1, so that a server that hangs does not hold CI.
 // Every file of the build is fetched and compared with the file on disk. What it holds the server to:
 //
 // - Cache-Control: no-cache on the pages, manifest.json, the firmware and every other file, so that each is asked
@@ -48,6 +50,8 @@ const MIN_IDLE_S = 100;
 const MIN_BODY_BYTES = 4 * 1024 * 1024;
 /** How long the server started here may take to say where it listens, in seconds. */
 const START_S = 20;
+/** How long any one request may take, its body included, in seconds: a server that never answers must not hold CI. */
+const ANSWER_S = 30;
 
 const failures: string[] = [];
 const fail = (message: string): void => {
@@ -73,6 +77,11 @@ function walk(dir: string, rel = ''): string[] {
 
 let origin = option('--url')?.replace(/\/$/, '');
 let child: ReturnType<typeof Bun.spawn> | undefined;
+// SIGKILL: the server stops at SIGTERM only once it has started, and one stuck on its way would live on, holding
+// CI's stderr, which it shares
+const stop = (): void => {
+	child?.kill('SIGKILL');
+};
 if (!origin) {
 	child = Bun.spawn(['bun', path.join(BUILD, 'index.js')], {
 		env: { ...process.env, STT_ENGINE: 'mock', STT_MOCK_COST: '0', PORT: '0', HOST: '127.0.0.1' },
@@ -102,32 +111,42 @@ if (!origin) {
 	if (!origin) {
 		// Its stderr is this script's, above
 		console.error(`check-server: the server did not start: ${ended}. Its stdout:\n${log}`);
-		child.kill();
+		stop();
 		process.exit(1);
 	}
 	reader.releaseLock();
 }
 
+/** Whether a request ended at its time limit, ANSWER_S. */
+const timedOut = (error: unknown): boolean => error instanceof Error && error.name === 'TimeoutError';
+
 // A server that was only just started (the image's container) may not be listening yet
-for (let tries = 0; ; tries++) {
+const listening = Date.now() + 20_000;
+for (;;) {
 	try {
-		await fetch(`${origin}${BASE}/`, { redirect: 'manual' });
+		await fetch(`${origin}${BASE}/`, { redirect: 'manual', signal: AbortSignal.timeout(ANSWER_S * 1000) });
 		break;
 	} catch (error) {
-		if (tries === 100) {
-			console.error(`check-server: no answer from ${origin}: ${error instanceof Error ? error.message : error}`);
-			child?.kill();
+		if (Date.now() >= listening) {
+			const why = timedOut(error) ? `no answer in ${ANSWER_S} s` : error instanceof Error ? error.message : error;
+			console.error(`check-server: GET ${origin}${BASE}/: ${why}`);
+			stop();
 			process.exit(1);
 		}
 		await Bun.sleep(200);
 	}
 }
 
+/** The request under way: they go one at a time, so a body that stops coming is this one's. */
+let asking = '';
+
 /** One request, with the answer as it was sent: not unpacked, redirects not followed. */
 async function ask(pathname: string, headers: Record<string, string> = {}, init: RequestInit = {}): Promise<Response> {
+	asking = `${init.method ?? 'GET'} ${origin}${pathname}`;
 	const response = await fetch(origin + pathname, {
 		redirect: 'manual',
 		decompress: false,
+		signal: AbortSignal.timeout(ANSWER_S * 1000),
 		...init,
 		headers: { 'accept-encoding': 'identity', ...headers }
 	} as RequestInit);
@@ -363,6 +382,12 @@ try {
 				`${immutable} immutable), ${firmwareNote}, the API`
 		);
 	}
+} catch (error) {
+	// One request with no answer in time ends the check: the next would most likely wait as long
+	if (!timedOut(error)) throw error;
+	console.error(`check-server: ${asking}: no answer in ${ANSWER_S} s`);
+	for (const failure of failures) console.error(`  ${failure}`);
+	process.exitCode = 1;
 } finally {
-	child?.kill();
+	stop();
 }

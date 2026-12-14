@@ -75,6 +75,9 @@ jobs:
   # against the mock device, tools/preview_portal.py.
   frontend:
     runs-on: ubuntu-latest
+    # It takes under two minutes (57 to 103 s in December 2026). The limit is
+    # for the mock device or Chrome hanging in the end-to-end tests.
+    timeout-minutes: 15
     # It runs third-party packages from npm: none of the workflow's package and deploy rights.
     permissions:
       contents: read
@@ -291,6 +294,10 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.real_model) ||
       (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'real-model'))
     runs-on: ubuntu-latest
+    # It takes about two minutes (72 to 126 s in December 2026). The limit
+    # leaves room for the model's download when the cache has none, and is for
+    # a server or an engine thread that never answers.
+    timeout-minutes: 30
     # It runs third-party packages from npm: none of the workflow's package and deploy rights.
     permissions:
       contents: read
