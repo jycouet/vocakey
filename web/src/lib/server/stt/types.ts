@@ -8,6 +8,8 @@ export const SAMPLE_RATE = 16000;
 export interface TranscribeOptions {
 	/** one of LANGUAGES; anything else, or none, detects the language */
 	language?: string;
+	/** aborted when the client has gone: stop at the next chunk or decoder step */
+	signal?: AbortSignal;
 }
 
 export interface Engine {

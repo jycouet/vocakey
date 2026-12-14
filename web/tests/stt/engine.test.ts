@@ -87,6 +87,64 @@ describe.skipIf(!present)('the engine, with the model', () => {
 		expect(await engine.transcribe(noise)).toBe('');
 	});
 
+	test('a clip whose client has gone fails at once, and gives its slot up long before it would have ended', async () => {
+		const one = await loadEngine(modelDir as string, { slots: 1 });
+		try {
+			const short = fixtureAudio(clips.find((clip) => clip.name === 'en-samantha')!);
+			// 105 s, four pieces: the long fixture twice
+			const half = fixtureAudio(clips.find((clip) => clip.name === 'en-long')!);
+			const long = new Float32Array(2 * half.length);
+			long.set(half);
+			long.set(half, half.length);
+
+			let started = performance.now();
+			await one.transcribe(long, { language: 'en' });
+			const whole = performance.now() - started;
+
+			// Again, and the client goes while the encoder is on the first piece. A short clip waits for the slot.
+			const client = new AbortController();
+			started = performance.now();
+			const gone = one.transcribe(long, { language: 'en', signal: client.signal }).then(
+				() => 'text',
+				(error: unknown) => error
+			);
+			const next = one.transcribe(short, { language: 'en' });
+			setTimeout(() => client.abort(), 200);
+			const error = await gone;
+			expect(error).toBe(client.signal.reason);
+			expect((error as Error).name).toBe('AbortError');
+			// the caller hears at once, not when the encoder is done
+			expect(performance.now() - started).toBeLessThan(200 + whole / 10);
+			// the slot is free after the piece the encoder was on, of the clip's four: the short clip's text comes
+			// in a fraction of the time the whole clip took
+			expect(await next).toContain('Anna');
+			expect(performance.now() - started).toBeLessThan(0.6 * whole);
+		} finally {
+			await one.close();
+		}
+	}, 15 * MINUTES);
+
+	test('a clip aborted before its turn never starts, and one aborted before the call is refused', async () => {
+		const one = await loadEngine(modelDir as string, { slots: 1 });
+		try {
+			const short = fixtureAudio(clips.find((clip) => clip.name === 'en-samantha')!);
+			const client = new AbortController();
+			const first = one.transcribe(short, { language: 'en' });
+			const waiting = one.transcribe(short, { language: 'en', signal: client.signal });
+			const after = one.transcribe(short, { language: 'en' });
+			// the reason the caller gave is what its call fails with
+			const reason = new Error('the client has gone');
+			client.abort(reason);
+			expect(waiting).rejects.toBe(reason);
+			expect(one.transcribe(short, { signal: client.signal })).rejects.toBe(reason);
+			// the others are transcribed as if it had never been there
+			expect(await first).toContain('Anna');
+			expect(await after).toBe(await first);
+		} finally {
+			await one.close();
+		}
+	}, 5 * MINUTES);
+
 	test('a closed engine refuses', async () => {
 		const other = await loadEngine(modelDir as string, { slots: 1 });
 		const short = fixtureAudio(clips.find((clip) => clip.name === 'en-samantha')!);

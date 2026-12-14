@@ -5,6 +5,10 @@
 // long. The main thread only hands clips out and takes texts back, and two transcriptions use two cores at once.
 // A call that finds every slot busy waits its turn, first come first served; the server's own queue decides how
 // many may wait.
+//
+// A model run cannot be broken off (see worker.ts), so a clip whose client has gone (its signal aborts) fails at
+// once for the caller, while its slot is free again when the worker has given the clip up: at its next decoder
+// step, or when the encoder is through with the piece it is on.
 
 import { Worker } from 'node:worker_threads';
 import { LANGUAGES, type Engine, type TranscribeOptions } from './types.ts';
@@ -14,7 +18,9 @@ interface Clip {
 	pcm: Float32Array;
 	language: string | null;
 	resolve: (text: string) => void;
-	reject: (error: Error) => void;
+	reject: (error: unknown) => void;
+	/** while a worker has it: tells that worker to give it up */
+	abandon?: () => void;
 }
 
 interface Slot {
@@ -26,6 +32,10 @@ interface Slot {
 }
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** What an aborted call fails with: the signal's own reason, which is an AbortError unless the caller gave another. */
+const abortReason = (signal: AbortSignal): unknown =>
+	signal.reason ?? new DOMException('The transcription was aborted', 'AbortError');
 
 /**
  * Loads the model in `modelDir` (ensureModel() in model.ts puts it there) into `slots` worker threads.
@@ -44,6 +54,7 @@ export async function loadEngine(modelDir: string, options: { threads?: number; 
 	const slots = new Set<Slot>();
 	const idle: Slot[] = [];
 	const waiting: Clip[] = [];
+	let nextId = 0;
 	/** why no clip can be transcribed any more: closed, or every slot lost */
 	let ended: Error | undefined;
 	let closed = false;
@@ -54,10 +65,11 @@ export async function loadEngine(modelDir: string, options: { threads?: number; 
 		// The copy is the worker's to keep: the caller's samples stay the caller's, and a view into a larger buffer
 		// does not take the whole buffer along.
 		const pcm = clip.pcm.slice();
-		const request: Request = { type: 'clip', pcm, language: clip.language };
+		const id = nextId++;
+		clip.abandon = () => slot.worker.postMessage({ type: 'abort', id } satisfies Request);
 		// a worker at work keeps the process alive; an idle one lets it end
 		slot.worker.ref();
-		slot.worker.postMessage(request, [pcm.buffer]);
+		slot.worker.postMessage({ type: 'clip', id, pcm, language: clip.language } satisfies Request, [pcm.buffer]);
 	}
 
 	/** A slot with nothing to do takes the clip that has waited longest, or waits itself. */
@@ -139,10 +151,29 @@ export async function loadEngine(modelDir: string, options: { threads?: number; 
 		transcribe(pcm: Float32Array, options: TranscribeOptions = {}): Promise<string> {
 			if (ended) return Promise.reject(ended);
 			if (!(pcm instanceof Float32Array)) return Promise.reject(new TypeError('transcribe: pcm must be a Float32Array'));
+			const { signal } = options;
+			if (signal?.aborted) return Promise.reject(abortReason(signal));
 			const asked = options.language?.trim().toLowerCase() ?? '';
 			const language = (LANGUAGES as readonly string[]).includes(asked) ? asked : null;
 			return new Promise((resolve, reject) => {
-				const clip: Clip = { pcm, language, resolve, reject };
+				// However the clip ends, the signal is let go of: it may outlive the clip by long.
+				const settled = () => signal?.removeEventListener('abort', aborted);
+				const clip: Clip = {
+					pcm,
+					language,
+					resolve: (text) => (settled(), resolve(text)),
+					reject: (error) => (settled(), reject(error))
+				};
+				// The client has gone. A clip still waiting leaves the queue; one in a slot is given up by its
+				// worker, whose answer then frees the slot. The caller hears of it now, either way.
+				const aborted = () => {
+					const at = waiting.indexOf(clip);
+					if (at >= 0) waiting.splice(at, 1);
+					else clip.abandon?.();
+					clip.reject(abortReason(signal as AbortSignal));
+				};
+				signal?.addEventListener('abort', aborted, { once: true });
+
 				const slot = idle.shift();
 				if (slot) give(slot, clip);
 				else waiting.push(clip);
