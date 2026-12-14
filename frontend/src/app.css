@@ -88,6 +88,20 @@ button {
   font: inherit;
   color: inherit;
 }
+/* What can be clicked shows a mouse the hand: every button (the tabs, Show, the pills, the links), the drop-downs,
+ * and a switch with its whole row. Not while it does nothing. */
+button,
+select,
+.o,
+.o input {
+  cursor: pointer;
+}
+button:disabled,
+select:disabled,
+.o.off,
+.o input:disabled {
+  cursor: default;
+}
 
 /* A field is a pill with its name inside: small at the top once it holds something, or centred like the device's
  * own one-line pills while it is empty. Where :placeholder-shown is missing the name just stays at the top. */
@@ -98,9 +112,13 @@ button {
 .f label {
   position: absolute;
   left: 24px;
+  right: 16px;
   top: 11px;
+  overflow: hidden;
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   pointer-events: none;
   transition: 0.15s;
 }
@@ -151,6 +169,9 @@ button {
  * arrow inside, on the right) and makes room for it. */
 .ch input {
   padding-right: 64px;
+}
+.ch label {
+  right: 60px;
 }
 .rb {
   display: none;
@@ -313,6 +334,30 @@ code {
 button:focus {
   outline: 2px solid #34d399;
   outline-offset: 2px;
+}
+/* Under a mouse, what can be clicked lightens a little. Only where there is one: on a touch screen a tapped button
+ * would keep the look. */
+@media (hover: hover) {
+  .b:not(.q):not(.x):not(:disabled):hover {
+    background: #5ee0b0;
+  }
+  .q:not(:disabled):hover,
+  .o:not(.off):hover {
+    background: #3a3c41;
+  }
+  .x:not(.warn):not(:disabled):hover {
+    box-shadow: inset 0 0 0 2px #6a6d74;
+  }
+  .t:hover {
+    background: #3a3c41;
+  }
+  .lk:hover {
+    color: #fff8ee;
+  }
+  .pt button:not(.on):hover {
+    background: #121315;
+    color: #fff8ee;
+  }
 }
 button:focus:not(:focus-visible) {
   outline: 0;
@@ -493,20 +538,25 @@ textarea:focus {
     padding-top: 72px;
   }
 }
-/* The transcription profiles: a tab for each, in four equal columns that fit a small phone. Each has the disc the
- * device gives it, in its colour and with its number (an outline while the slot is empty), its name under it, and a
- * quiet "In use" under that on the one the device uses. The chosen tab is a grey card. */
+/* The transcription profiles: a tab for each, in four equal columns that fit a small phone, over one frame that holds
+ * the chosen profile's fields. Each tab has the disc the device gives it, in its colour and with its number (an
+ * outline while the slot is empty), its name under it, and a quiet "In use" under that on the one the device uses.
+ * The chosen tab is the frame's own grey and joins it, a folder's tab, with a bar of its colour along its top: what
+ * the frame holds is that profile. At either end the frame's corner under it is square, so that the two are one.
+ * Both reach 8px out into the page's margin, so that the fields in the frame are as wide as every other, and in line
+ * with them. */
 .pt {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-gap: 6px;
-  margin: 12px 0 4px;
+  grid-gap: 4px;
+  margin: 16px -8px 0;
 }
 .pt button {
+  position: relative;
   min-width: 0;
-  padding: 10px 4px 6px;
+  padding: 12px 4px 8px;
   border: 0;
-  border-radius: 20px;
+  border-radius: 20px 20px 0 0;
   background: none;
   color: #9e9e9e;
   font-size: 13px;
@@ -515,8 +565,30 @@ textarea:focus {
   text-align: center;
 }
 .pt .on {
-  background: #2e3034;
+  background: #1b1c1f;
   color: #fff8ee;
+}
+.pt .on:before {
+  content: '';
+  position: absolute;
+  left: 30%;
+  right: 30%;
+  top: 0;
+  height: 3px;
+  border-radius: 0 0 3px 3px;
+  background: var(--c);
+}
+.pf {
+  margin: 0 -8px;
+  padding: 4px 8px 16px;
+  border-radius: 28px;
+  background: #1b1c1f;
+}
+.pf.l {
+  border-top-left-radius: 0;
+}
+.pf.r {
+  border-top-right-radius: 0;
 }
 .pd {
   display: block;

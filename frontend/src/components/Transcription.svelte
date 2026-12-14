@@ -135,153 +135,157 @@
       role="tab"
       id="pt{k}"
       class={tab == k ? 'on' : ''}
+      style:--c={COLORS[k]}
       aria-selected={tab == k}
       aria-controls="pp{k}"
       tabindex={tab == k ? 0 : -1}
       bind:this={tabs[k]}
       onclick={() => (tab = k)}
       onkeydown={(e) => tabKey(e, k)}
-      ><i class={p.used ? 'pd' : 'pd e'} style:--c={COLORS[k]} aria-hidden="true">{k + 1}</i><span class="pl"
+      ><i class={p.used ? 'pd' : 'pd e'} aria-hidden="true">{k + 1}</i><span class="pl"
         ><span class="sr">Profile {k + 1}: </span>{p.used ? title(p, k) : 'Add'}</span
       ><span class="pu">{many && prof == k ? 'In use' : ''}</span></button
     >
   {/each}
 </div>
-{#each profiles as p, k}
-  {@const s = suffix(k)}
-  <div id="pp{k}" role="tabpanel" aria-labelledby="pt{k}" data-k={k} hidden={tab != k}>
-    {#if p.used}
-      <!-- The name, the endpoint, the model, the language and the key, one under the other. The endpoint's pattern
-           is the device's own rule: printable ASCII, no '@'. -->
-      <div class="f">
-        <input
-          id="pname{s}"
-          name="pname{s}"
-          maxlength={DEVICE.max.name}
-          placeholder="Profile {k + 1}"
-          autocomplete="off"
-          spellcheck="false"
-          bind:value={profiles[k].name}
-          bind:this={firsts[k]}
-        />
-        <label for="pname{s}">Name</label>
-      </div>
-      <p class="h">Optional: what this page and the device call it.</p>
-      <div class={p.url == DEVICE.url ? 'f' : 'f ch'}>
-        <input
-          id="url{s}"
-          name="url{s}"
-          type="url"
-          maxlength={DEVICE.max.url}
-          required
-          placeholder=" "
-          pattern="https?://[!-?A-~]+"
-          title="An http:// or https:// address"
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-          bind:value={profiles[k].url}
-          oninput={() => endpointEdited(k)}
-        />
-        <label for="url{s}">OpenAI-compatible transcription endpoint</label>
-        <button
-          type="button"
-          class="rb"
-          id="ru{s}"
-          aria-label="Reset the endpoint to the default"
-          title="Reset to {DEVICE.url}"
-          onclick={(e) => reset(e, k, 'url')}
-          ><svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9" /></svg></button
-        >
-      </div>
-      <p class="h">A <code>/v1/audio/transcriptions</code> URL.</p>
-      <div class={p.model == DEVICE.model ? 'f' : 'f ch'}>
-        <input
-          id="model{s}"
-          name="model{s}"
-          maxlength={DEVICE.max.model}
-          required
-          placeholder=" "
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-          bind:value={profiles[k].model}
-        />
-        <label for="model{s}">Model</label>
-        <button
-          type="button"
-          class="rb"
-          id="rm{s}"
-          aria-label="Reset the model to the default"
-          title="Reset to {DEVICE.model}"
-          onclick={(e) => reset(e, k, 'model')}
-          ><svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9" /></svg></button
-        >
-      </div>
-      <div class="f">
-        <input
-          id="lang{s}"
-          name="lang{s}"
-          maxlength={DEVICE.max.lang}
-          placeholder="Detected from speech"
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-          bind:value={profiles[k].lang}
-        />
-        <label for="lang{s}">Language</label>
-      </div>
-      <p class="h">Optional: a code such as en or pt.</p>
-      <!-- The device sends the stored key with the other settings, and it is filled in: Show shows it. Saved as it
-           is, it stays; changed, it is replaced; emptied, a save asks the device to delete it (clearkey). -->
-      <div class="f w">
-        <input
-          id="key{s}"
-          name="key{s}"
-          type={showKey[k] ? 'text' : 'password'}
-          maxlength={DEVICE.max.key}
-          placeholder="sk-…"
-          autocomplete="off"
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-          bind:value={profiles[k].key}
-        />
-        <label for="key{s}">API key</label>
-        <button
-          type="button"
-          class="t"
-          id="tk{s}"
-          aria-label="Show API key"
-          aria-pressed={showKey[k]}
-          onclick={() => (showKey[k] = !showKey[k])}>{showKey[k] ? 'Hide' : 'Show'}</button
-        >
-      </div>
-      <p class="h" id="kh{s}">
-        {hasKey[k] && !fresh[k] ? 'Clear the field to delete the stored key.' : 'Not needed by most local servers.'}
-      </p>
-      <!-- Which one the device uses: said only once there is a choice. -->
-      {#if prof == k}
-        {#if many}<p class="h pq" id="pq{k}">
-            {profChanged ? 'In use from the next save.' : 'In use on the device.'}{k
-              ? ' To remove it, put another profile in use first.'
-              : ''}
-          </p>{/if}
-      {:else}
-        <div class="pb">
-          <button type="button" class="b q" id="puse{k}" onclick={() => use(k)}>Use this profile</button>
-          {#if k}<button type="button" class="b q" id="prm{k}" onclick={() => remove(k)}>Remove profile</button>{/if}
+<!-- The chosen profile's fields, in a frame that its tab joins (app.css, .pf) -->
+<div class="pf{tab == 0 ? ' l' : ''}{tab == profiles.length - 1 ? ' r' : ''}">
+  {#each profiles as p, k}
+    {@const s = suffix(k)}
+    <div id="pp{k}" role="tabpanel" aria-labelledby="pt{k}" data-k={k} hidden={tab != k}>
+      {#if p.used}
+        <!-- The name, the endpoint, the model, the language and the key, one under the other. The endpoint's pattern
+             is the device's own rule: printable ASCII, no '@'. -->
+        <div class="f">
+          <input
+            id="pname{s}"
+            name="pname{s}"
+            maxlength={DEVICE.max.name}
+            placeholder="Profile {k + 1}"
+            autocomplete="off"
+            spellcheck="false"
+            bind:value={profiles[k].name}
+            bind:this={firsts[k]}
+          />
+          <label for="pname{s}">Name</label>
         </div>
+        <p class="h">Optional: what this page and the device call it.</p>
+        <div class={p.url == DEVICE.url ? 'f' : 'f ch'}>
+          <input
+            id="url{s}"
+            name="url{s}"
+            type="url"
+            maxlength={DEVICE.max.url}
+            required
+            placeholder=" "
+            pattern="https?://[!-?A-~]+"
+            title="An http:// or https:// address"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            bind:value={profiles[k].url}
+            oninput={() => endpointEdited(k)}
+          />
+          <label for="url{s}">OpenAI-compatible transcription endpoint</label>
+          <button
+            type="button"
+            class="rb"
+            id="ru{s}"
+            aria-label="Reset the endpoint to the default"
+            title="Reset to {DEVICE.url}"
+            onclick={(e) => reset(e, k, 'url')}
+            ><svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9" /></svg></button
+          >
+        </div>
+        <p class="h">A <code>/v1/audio/transcriptions</code> URL.</p>
+        <div class={p.model == DEVICE.model ? 'f' : 'f ch'}>
+          <input
+            id="model{s}"
+            name="model{s}"
+            maxlength={DEVICE.max.model}
+            required
+            placeholder=" "
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            bind:value={profiles[k].model}
+          />
+          <label for="model{s}">Model</label>
+          <button
+            type="button"
+            class="rb"
+            id="rm{s}"
+            aria-label="Reset the model to the default"
+            title="Reset to {DEVICE.model}"
+            onclick={(e) => reset(e, k, 'model')}
+            ><svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9M4.5 4.5V9H9" /></svg></button
+          >
+        </div>
+        <div class="f">
+          <input
+            id="lang{s}"
+            name="lang{s}"
+            maxlength={DEVICE.max.lang}
+            placeholder="Detected from speech"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            bind:value={profiles[k].lang}
+          />
+          <label for="lang{s}">Language</label>
+        </div>
+        <p class="h">Optional: a code such as en or pt.</p>
+        <!-- The device sends the stored key with the other settings, and it is filled in: Show shows it. Saved as it
+             is, it stays; changed, it is replaced; emptied, a save asks the device to delete it (clearkey). -->
+        <div class="f w">
+          <input
+            id="key{s}"
+            name="key{s}"
+            type={showKey[k] ? 'text' : 'password'}
+            maxlength={DEVICE.max.key}
+            placeholder="sk-…"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            bind:value={profiles[k].key}
+          />
+          <label for="key{s}">API key</label>
+          <button
+            type="button"
+            class="t"
+            id="tk{s}"
+            aria-label="Show API key"
+            aria-pressed={showKey[k]}
+            onclick={() => (showKey[k] = !showKey[k])}>{showKey[k] ? 'Hide' : 'Show'}</button
+          >
+        </div>
+        <p class="h" id="kh{s}">
+          {hasKey[k] && !fresh[k] ? 'Clear the field to delete the stored key.' : 'Not needed by most local servers.'}
+        </p>
+        <!-- Which one the device uses: said only once there is a choice. -->
+        {#if prof == k}
+          {#if many}<p class="h pq" id="pq{k}">
+              {profChanged ? 'In use from the next save.' : 'In use on the device.'}{k
+                ? ' To remove it, put another profile in use first.'
+                : ''}
+            </p>{/if}
+        {:else}
+          <div class="pb">
+            <button type="button" class="b q" id="puse{k}" onclick={() => use(k)}>Use this profile</button>
+            {#if k}<button type="button" class="b q" id="prm{k}" onclick={() => remove(k)}>Remove profile</button>{/if}
+          </div>
+        {/if}
+      {:else}
+        <input type="hidden" name="url{s}" value="" disabled={!loaded} />
+        <p class="h">
+          Profile {k + 1} is not set up. Add another service, or the same one with another model, language or key.
+        </p>
+        <button type="button" class="b q" id="padd{k}" disabled={!loaded} bind:this={adds[k]} onclick={() => add(k)}
+          >Add profile</button
+        >
       {/if}
-    {:else}
-      <input type="hidden" name="url{s}" value="" disabled={!loaded} />
-      <p class="h">
-        Profile {k + 1} is not set up. Add another service, or the same one with another model, language or key.
-      </p>
-      <button type="button" class="b q" id="padd{k}" disabled={!loaded} bind:this={adds[k]} onclick={() => add(k)}
-        >Add profile</button
-      >
-    {/if}
-  </div>
-{/each}
+    </div>
+  {/each}
+</div>
 <input type="hidden" name="prof" value={prof} disabled={!profChanged} />
