@@ -18,6 +18,7 @@
 		"check": "bun --bun svelte-kit sync && bun --bun svelte-check --tsconfig ./tsconfig.json",
 		"check:links": "bun scripts/check-links.mjs",
 		"check:server": "bun scripts/check-server.ts",
+		"check:runtime": "bun scripts/check-runtime.ts",
 		"test": "bun test tests",
 		"e2e": "bun run build && bun test e2e --timeout 30000"
 	},

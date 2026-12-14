@@ -1,7 +1,8 @@
 # The website, the installer's firmware and the transcription API: one Bun server (build/, from `bun run build`) on
 # port 80, where CapRover expects the app, as nginx was. CI's assemble job builds the image from build/, with the four
 # parts and the merged image in build/client/firmware/, checked first; then it runs the image and checks what it serves
-# (scripts/check-server.ts). The deploy job runs it on CapRover at https://vocakey.dev/. The same image from a checkout:
+# (scripts/check-server.ts) and that its ONNX Runtime runs a model (scripts/check-runtime.ts). The deploy job runs it
+# on CapRover at https://vocakey.dev/. The same image from a checkout:
 #   tools/release.sh && (cd web && bun install && bun run build)
 #   docker build -t vocakey-site web && docker run --rm -p 8080:80 -e STT_ENGINE=mock vocakey-site
 # and with the speech model, from a folder that has it or gets it (295 MB) in place of the mock engine:
@@ -41,9 +42,10 @@ RUN bun -e 'const pinned = require("./package.json").packageManager; if (pinned 
     && echo "onnxruntime-node: kept $keep, $(du -sh . | cut -f1); node_modules $(du -sh /app/node_modules | cut -f1)"
 
 COPY build build
-# The two scripts the image runs: the one below, and the check CI runs in its container, which reads the API's key
-# from where the server's source keeps it
-COPY scripts/compress.ts scripts/check-server.ts scripts/
+# The scripts that run in the image: the one below, and the two checks CI runs in its container. check-server.ts reads
+# the API's key from where the server's source keeps it; check-runtime.ts runs a model on the ONNX Runtime kept above,
+# which nothing else here loads before the server does
+COPY scripts/compress.ts scripts/check-server.ts scripts/check-runtime.ts scripts/
 COPY src/lib/server/stt/key.ts src/lib/server/stt/key.ts
 # The firmware's .gz and .br copies, made once here and not on every request (src/lib/server/front.ts sends them).
 # The site's other files got theirs when it was built.

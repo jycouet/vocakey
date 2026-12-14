@@ -351,6 +351,7 @@ jobs:
             /web/bun.lock
             /web/scripts/compress.ts
             /web/scripts/check-server.ts
+            /web/scripts/check-runtime.ts
             /web/src/lib/server/stt/key.ts
           sparse-checkout-cone-mode: false
 
@@ -399,6 +400,15 @@ jobs:
           docker logs site
           docker rm --force site > /dev/null
           exit $status
+
+      # The check above runs the mock engine, which never loads ONNX Runtime,
+      # and the image keeps one platform's of the five onnxruntime-node comes
+      # with (web/Dockerfile). So that an image whose runtime is missing or
+      # does not load is not published: the image's own runs a small model, on
+      # the main thread and on a worker's, as the speech engine's threads do
+      # (web/scripts/check-runtime.ts). No speech model is downloaded.
+      - name: Check the image's ONNX Runtime runs a model
+        run: docker run --rm "$CHECKED" bun scripts/check-runtime.ts
 
       # Tagged with the branch and the full commit; deploy hands CapRover the
       # commit's tag.
