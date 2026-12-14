@@ -68,4 +68,15 @@ describe('check-links', () => {
 		expect(code).toBe(1);
 		for (const ref of refs) expect(out).toContain(`index.html: ${ref}: leaves the site for evil.com`);
 	});
+
+	test('fails a path with an encoded slash, which the server does not serve, and never reaches outside the build', () => {
+		const refs = ['%2e%2e%2f%2e%2e%2fsecret.txt', '..%2f..%2fsecret.txt', 'docs%2fhardware/', 'docs%2Fhardware/index.html'];
+		const { code, out } = checkLinks({
+			'index.html': refs.map(a).join(''),
+			'docs/hardware/index.html': a('%2e%2e%2f%2e%2e%2f%2e%2e%2f%2e%2e%2fsecret.txt')
+		});
+		expect(code).toBe(1);
+		for (const ref of refs) expect(out).toContain(`index.html: ${ref}: no such file`);
+		expect(out).toContain('docs/hardware/index.html: %2e%2e%2f%2e%2e%2f%2e%2e%2f%2e%2e%2fsecret.txt: no such file');
+	});
 });
