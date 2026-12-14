@@ -449,7 +449,8 @@ that, file by file, in CI and again inside the image:
   file's bytes as they are on the disk when it answers, so the front looks at the file again at every request: its
   ETag (a hash of its content, taken again when the file has changed) and Last-Modified are those of what is sent,
   and a copy older than its file is not sent. Keep the bytes in `Bun.file`: Bun answers a Range request with 206 for
-  a file, and with the whole body for bytes in memory.
+  a file, and with the whole body for bytes in memory. A file that cannot be read is logged by name and answered as
+  one that is not there; the others are served.
 - `/docs/hardware` goes to `/docs/hardware/` by a path alone (`./hardware/`), never by a URL with this server's own
   scheme and port, which would leave https. The pages' links are relative (`paths.relative`), so they need that slash.
 - Only what the built server loads when it runs is in `dependencies`; the image installs those and nothing else. What

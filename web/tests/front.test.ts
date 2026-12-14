@@ -1,5 +1,5 @@
 // The front around the adapter's server: the cache rule, the charset, and the firmware folder, over real HTTP.
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -286,6 +286,42 @@ describe('the firmware', () => {
 			expect(await outside.text()).toBe('the adapter has an old copy');
 		} finally {
 			await based.stop(true);
+		}
+	});
+
+	test('a file that cannot be read is not served, and is logged by name; the others are', async () => {
+		const odd = path.join(dir, 'odd');
+		fs.mkdirSync(odd);
+		fs.writeFileSync(path.join(odd, 'good.bin'), BOOT);
+		fs.writeFileSync(path.join(odd, 'locked.bin'), BOOT);
+		fs.chmodSync(path.join(odd, 'locked.bin'), 0);
+		fs.symlinkSync('loop.bin', path.join(odd, 'loop.bin'));
+		fs.symlinkSync('nowhere.bin', path.join(odd, 'gone.bin'));
+		fs.mkdirSync(path.join(odd, 'folder.bin'));
+		const logged = spyOn(console, 'error').mockImplementation(() => {});
+		// Root reads a file whatever its mode
+		const locked = process.getuid?.() !== 0;
+		let served: ReturnType<typeof Bun.serve> | undefined;
+		try {
+			served = Bun.serve(front(adapter(), { base: '', firmwareDir: odd }) as Parameters<typeof Bun.serve>[0]);
+			const at = (name: string): Promise<Response> => fetch(`http://127.0.0.1:${served!.port}/firmware/${name}`);
+			expect(new Uint8Array(await (await at('good.bin')).arrayBuffer())).toEqual(BOOT);
+			const bad = ['loop.bin', 'gone.bin', 'folder.bin', ...(locked ? ['locked.bin'] : [])];
+			for (let round = 0; round < 2; round++) {
+				for (const name of bad) {
+					const response = await at(name);
+					expect([name, response.status, await response.text()]).toEqual([name, 404, '<h1>404</h1>']);
+				}
+			}
+			// Once each, however often it is asked for. A link to nothing is a file that is not there
+			const lines = logged.mock.calls.map((call) => String(call[0]));
+			expect(lines.filter((line) => line.startsWith('firmware: loop.bin is not served: '))).toHaveLength(1);
+			if (locked) expect(lines.filter((line) => line.startsWith('firmware: locked.bin is not served: '))).toHaveLength(1);
+			expect(lines).toHaveLength(locked ? 2 : 1);
+			expect((await at('good.bin')).status).toBe(200);
+		} finally {
+			logged.mockRestore();
+			await served?.stop(true);
 		}
 	});
 

@@ -102,7 +102,8 @@ interface FirmwareFile {
  * The firmware folder: its files are the ones in it when the server starts, and each is looked at again whenever it
  * is asked for. Bun sends the bytes that are on the disk when it answers, so validators kept from an earlier look
  * could go with other bytes: a client that had the old file would be told it still had this one. The .gz and .br
- * beside a file are its copies, not files.
+ * beside a file are its copies, not files. A file that cannot be looked at or read is not served, and is logged by
+ * name; the others are.
  */
 function firmwareFolder(dir: string): (name: string) => FirmwareFile | undefined {
 	let names: string[] = [];
@@ -117,9 +118,10 @@ function firmwareFolder(dir: string): (name: string) => FirmwareFile | undefined
 	);
 	/** Each file's content hash, and the look it was taken at: it is taken again when the file has changed since. */
 	const hashes = new Map<string, { seen: string; hash: string }>();
+	/** Why a file is not served, as logged: it is logged once, not at every request for it. */
+	const failing = new Map<string, string>();
 
-	return (name) => {
-		if (!files.has(name)) return undefined;
+	const look = (name: string): FirmwareFile | undefined => {
 		const file = path.join(dir, name);
 		const stat = fs.statSync(file, { throwIfNoEntry: false });
 		if (!stat?.isFile()) return undefined;
@@ -146,6 +148,21 @@ function firmwareFolder(dir: string): (name: string) => FirmwareFile | undefined
 			lastModified: new Date(stat.mtimeMs).toUTCString(),
 			mtime: Math.trunc(stat.mtimeMs / 1000)
 		};
+	};
+
+	return (name) => {
+		if (!files.has(name)) return undefined;
+		try {
+			const found = look(name);
+			failing.delete(name);
+			return found;
+		} catch (error) {
+			// Answered as a file that is not there
+			const why = error instanceof Error ? error.message : String(error);
+			if (failing.get(name) !== why) console.error(`firmware: ${name} is not served: ${why}`);
+			failing.set(name, why);
+			return undefined;
+		}
 	};
 }
 
