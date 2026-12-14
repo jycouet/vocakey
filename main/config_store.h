@@ -45,14 +45,15 @@ extern "C" {
 
 /* The service a device uses until it is given another: the VocaKey server (core/vkserver.h), the
  * free one at vocakey.dev, which needs no API key of the person's own and is never sent one: a
- * request there carries the firmware's built-in key. The model is what a request there names; the
- * server has one model and does not look. A profile with this endpoint is what the settings page
- * shows as "Use VocaKey server".
+ * request there carries the firmware's built-in key. The model a request there names is an alias,
+ * "vocakey": the VocaKey server's current model, whichever that is. The server chooses the real
+ * one, and can change it without a firmware update. A profile with this endpoint is what the
+ * settings page shows as "Use VocaKey server".
  *
  * The settings page (frontend/) reads these four, and each field's limit above, from this file
  * when it is built (before every firmware build). */
 #define CONFIG_DEFAULT_STT_URL   "https://vocakey.dev/v1/audio/transcriptions"
-#define CONFIG_DEFAULT_STT_MODEL "cohere-transcribe-2.0-nano"
+#define CONFIG_DEFAULT_STT_MODEL "vocakey"
 /* What "Use my server" on the settings page starts from, and what its endpoint and model fields'
  * reset buttons put back: OpenAI's, for a key of the person's own. The firmware's default until
  * the VocaKey server was. Only the page, and main/secrets.h's seed, use them. */

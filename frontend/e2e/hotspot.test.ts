@@ -34,9 +34,10 @@ import {
 
 /** What "Use my server" starts from: OpenAI's endpoint, with the model gpt-transcribe. */
 const URL0 = 'https://api.openai.com/v1/audio/transcriptions';
-/** The VocaKey server, which a fresh device and a new profile are on, and the model a request there names. */
+/** The VocaKey server, which a fresh device and a new profile are on, and the model a request there names: an alias
+ *  for that server's current model, whichever it is. */
 const VK_URL = 'https://vocakey.dev/v1/audio/transcriptions';
-const VK_MODEL = 'cohere-transcribe-2.0-nano';
+const VK_MODEL = 'vocakey';
 /** What a save sends for a profile on the VocaKey server (`s` its suffix: '' for the first, '1' ...): its endpoint and
  *  model, and its key to delete, whatever is stored. */
 const vkFields = (s = '', name = '', lang = '') =>

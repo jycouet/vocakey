@@ -70,10 +70,11 @@ a profile shows only its name and language. Its other fields go as hidden ones i
 to delete, with every save, whatever the device has stored:
 
 ```
-pname=&url=https%3A%2F%2Fvocakey.dev%2Fv1%2Faudio%2Ftranscriptions&model=cohere-transcribe-2.0-nano&lang=&clearkey=1&key=
+pname=&url=https%3A%2F%2Fvocakey.dev%2Fv1%2Faudio%2Ftranscriptions&model=vocakey&lang=&clearkey=1&key=
 ```
 
-and `insecure` is never sent for it. No API key of the profile's is kept for the VocaKey server or sent to it (the
+and `insecure` is never sent for it. The model, `vocakey` (`CONFIG_DEFAULT_STT_MODEL`), is an alias: it means the
+VocaKey server's current model, which the server chooses and can change without a firmware update. No API key of the profile's is kept for the VocaKey server or sent to it (the
 firmware never takes the profile's key for that host either, and sends its own built-in one: `core/vkserver.h`). **Use
 my server** is the form as it always was, starting from `CONFIG_MY_SERVER_STT_URL` and `_MODEL` (OpenAI's), which its
 reset buttons put back. Going from one to the other and back keeps what was typed. The choice is set from the endpoint

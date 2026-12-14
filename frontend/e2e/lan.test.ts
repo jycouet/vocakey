@@ -227,7 +227,7 @@ describe('home network', () => {
     await page.click('#sb');
     expect(await posted('/save')).toBe(
       'ssid=HomeWiFi-5G&pass=correct%20horse&pname=&url=https%3A%2F%2Fvocakey.dev%2Fv1%2Faudio%2Ftranscriptions' +
-        '&model=cohere-transcribe-2.0-nano&lang=&clearkey=1&key=&url1=&url2=&url3=&layout=se-mac&sendkey=1' +
+        '&model=vocakey&lang=&clearkey=1&key=&url1=&url2=&url3=&layout=se-mac&sendkey=1' +
         '&ph0=On%20my%20way!&ph1=Quote%20%22%20and%20back%5Cslash&ph2=Sounds%20good%2C%20thanks!' +
         `&ph3=&ph4=&ph5=&ph6=&ph7=&ph8=&ph9=&orient=4&pin=${PIN}`,
     );
@@ -236,7 +236,7 @@ describe('home network', () => {
     expect((await stored(LAN)).profiles[0]).toEqual({
       name: '',
       url: 'https://vocakey.dev/v1/audio/transcriptions',
-      model: 'cohere-transcribe-2.0-nano',
+      model: 'vocakey',
       lang: '',
       key: '',
       insecure: 0,

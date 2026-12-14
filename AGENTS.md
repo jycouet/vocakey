@@ -279,7 +279,9 @@ root. A patch that stops applying fails the build and names itself.
   others' with a suffix (`url1`, ...), and `prof` only when it changed the one in use there.
 - The default service is the VocaKey server, the free one at vocakey.dev (`CONFIG_DEFAULT_STT_URL` and `_MODEL` in
   `main/config_store.h`; `core/vkserver.h`): the owner's decision, with no migration from OpenAI's, the default
-  before it. On the settings page each profile is **Use VocaKey server** or **Use my server**
+  before it. The model a request there names is `vocakey`, an alias that means the VocaKey server's current model:
+  the server chooses the real one and can change it without a firmware update, so never put a model's own name
+  there. On the settings page each profile is **Use VocaKey server** or **Use my server**
   (`frontend/src/lib/profiles.ts`). Nothing is stored for the choice: a VocaKey profile is one whose endpoint is that
   URL, and a new device or profile starts as one. `CONFIG_MY_SERVER_STT_URL` and `_MODEL` (OpenAI's) are what **Use my
   server** starts from. A profile's own API key never goes to the VocaKey server: the page sends `clearkey` with every
