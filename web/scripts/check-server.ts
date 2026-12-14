@@ -1,10 +1,10 @@
-// The built server answers as nginx did for the static site: `bun run check:server`, after `bun run build`, with the
-// same BASE_PATH.
+// The built server answers as nginx did for the static site, and the API answers at all: `bun run check:server`,
+// after `bun run build`, with the same BASE_PATH.
 //
 //   bun scripts/check-server.ts [--url http://host:port] [--firmware]
 //
-// It starts build/ itself, on a free port; with --url it checks a server that already runs, which is how CI checks
-// the image it is about to publish, from inside the container.
+// It starts build/ itself, with the mock engine, on a free port; with --url it checks a server that already runs
+// (started with STT_ENGINE=mock), which is how CI checks the image it is about to publish, from inside the container.
 // Every file of the build is fetched and compared with the file on disk. What it holds the server to:
 //
 // - Cache-Control: no-cache on the pages, manifest.json, the firmware and every other file, so that each is asked
@@ -16,6 +16,9 @@
 // - A page answers 304 to its own ETag, and HEAD without a body. A path that is nothing answers 404.
 // - The firmware manifest.json names, when it is in the build: sent whole, no-cache, and compressed when there are
 //   copies. With --firmware (the image) every part must be there, with both copies.
+// - The server's settings in the build: an idle timeout long enough for a transcription, a body limit over a recording.
+// - The API: /v1/health; a WAV posted as a form with no Origin header gets its transcript; a file that is no WAV gets
+//   a 400 in OpenAI's shape.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,6 +34,11 @@ const BASE = process.env.BASE_PATH ?? '';
 const NEED_FIRMWARE = flag('--firmware');
 
 const TEXT = /\.(html|css|js|mjs|json|svg|txt|xml|webmanifest)$/;
+/** The longest a transcription may keep a connection silent, in seconds: STT_DEADLINE_S and as long again. */
+const MIN_IDLE_S = 100;
+/** A recording is 3.84 MB at most; the API itself refuses over 4 MiB. */
+const MIN_BODY_BYTES = 4 * 1024 * 1024;
+
 const failures: string[] = [];
 const fail = (message: string): void => {
 	failures.push(message);
@@ -57,7 +65,7 @@ let origin = option('--url')?.replace(/\/$/, '');
 let child: ReturnType<typeof Bun.spawn> | undefined;
 if (!origin) {
 	child = Bun.spawn(['bun', path.join(BUILD, 'index.js')], {
-		env: { ...process.env, PORT: '0', HOST: '127.0.0.1' },
+		env: { ...process.env, STT_ENGINE: 'mock', STT_MOCK_COST: '0', PORT: '0', HOST: '127.0.0.1' },
 		stdout: 'pipe',
 		stderr: 'inherit'
 	});
@@ -145,6 +153,16 @@ async function checkFile(
 }
 
 try {
+	// --- The build's settings ----------------------------------------------------------------------------------------
+	const handoff = fs.readFileSync(path.join(BUILD, 'adapter-bun.js'), 'utf8');
+	const settings = JSON.parse(handoff.match(/^export const server_options = (.*);$/m)?.[1] ?? '{}');
+	if (!(settings.idleTimeout >= MIN_IDLE_S)) {
+		fail(`the build's idleTimeout is ${settings.idleTimeout}: under ${MIN_IDLE_S} s Bun cuts a transcription off`);
+	}
+	if (!(settings.maxRequestBodySize >= MIN_BODY_BYTES)) {
+		fail(`the build's maxRequestBodySize is ${settings.maxRequestBodySize}: less than a recording`);
+	}
+
 	// --- Every file -------------------------------------------------------------------------------------------------
 	const copies = /\.(br|gz)$/;
 	const pages: string[] = [];
@@ -223,6 +241,65 @@ try {
 		firmware++;
 	}
 
+	// --- The API ----------------------------------------------------------------------------------------------------
+	let health: Record<string, unknown> = {};
+	for (let i = 0; i < 100; i++) {
+		const response = await ask(`${BASE}/v1/health`);
+		if (response.status !== 200) {
+			fail(`/v1/health: ${response.status}`);
+			break;
+		}
+		if (response.headers.get('cache-control') !== 'no-store') fail('/v1/health: not Cache-Control: no-store');
+		health = (await response.json()) as Record<string, unknown>;
+		if (health.ready === true) break;
+		await Bun.sleep(100);
+	}
+	if (Object.keys(health).sort().join() !== 'ready,running,waiting') fail(`/v1/health: ${JSON.stringify(health)}`);
+	if (health.ready !== true) fail('/v1/health: not ready: was the server started with STT_ENGINE=mock?');
+
+	// One second of silence, as the device sends it: 16 kHz, mono, 16 bits
+	const wav = new Uint8Array(44 + 32000);
+	const view = new DataView(wav.buffer);
+	wav.set(new TextEncoder().encode('RIFF'), 0);
+	view.setUint32(4, 36 + 32000, true);
+	wav.set(new TextEncoder().encode('WAVEfmt '), 8);
+	view.setUint32(16, 16, true);
+	view.setUint16(20, 1, true);
+	view.setUint16(22, 1, true);
+	view.setUint32(24, 16000, true);
+	view.setUint32(28, 32000, true);
+	view.setUint16(32, 2, true);
+	view.setUint16(34, 16, true);
+	wav.set(new TextEncoder().encode('data'), 36);
+	view.setUint32(40, 32000, true);
+
+	const form = (file: Uint8Array<ArrayBuffer>, fields: Record<string, string> = {}): FormData => {
+		const data = new FormData();
+		data.set('model', 'whisper-1');
+		for (const [name, value] of Object.entries(fields)) data.set(name, value);
+		data.set('file', new File([file], 'audio.wav', { type: 'audio/wav' }));
+		return data;
+	};
+	const api = `${BASE}/v1/audio/transcriptions`;
+	// No Origin header, and a key that must not matter
+	const answered = await ask(api, { authorization: 'Bearer none' }, { method: 'POST', body: form(wav) });
+	const transcript = answered.status === 200 ? ((await answered.json()) as { text?: unknown }) : {};
+	if (answered.status !== 200 || typeof transcript.text !== 'string') {
+		fail(`POST ${api}: ${answered.status} ${JSON.stringify(transcript)}, not a transcript`);
+	}
+	if (answered.headers.get('cache-control') !== 'no-store') fail(`POST ${api}: not Cache-Control: no-store`);
+	const asText = await ask(api, {}, { method: 'POST', body: form(wav, { response_format: 'text' }) });
+	if (!/^text\/plain;\s*charset=utf-8$/i.test(asText.headers.get('content-type') ?? '')) {
+		fail(`POST ${api} response_format=text: Content-Type is ${asText.headers.get('content-type')}`);
+	}
+	const refused = await ask(api, {}, { method: 'POST', body: form(new TextEncoder().encode('ID3 not a wav')) });
+	const error = ((await refused.json().catch(() => ({}))) as { error?: Record<string, unknown> }).error ?? {};
+	if (refused.status !== 400 || Object.keys(error).join() !== 'message,type,code') {
+		fail(`POST ${api} with no WAV: ${refused.status} ${JSON.stringify(error)}, not a 400 with message, type and code`);
+	}
+	const got = await ask(api);
+	if (got.status !== 405) fail(`GET ${api}: ${got.status}, not 405`);
+
 	if (failures.length) {
 		console.error(`check-server: ${failures.length} wrong in ${responses} responses from ${origin}:`);
 		for (const failure of failures) console.error(`  ${failure}`);
@@ -233,7 +310,7 @@ try {
 			: 'no firmware in this build (CI adds it; the image is checked with --firmware)';
 		console.log(
 			`check-server: ${responses} responses from ${origin} are right: ${files} files (${pages.length} pages, ` +
-				`${immutable} immutable), ${firmwareNote}`
+				`${immutable} immutable), ${firmwareNote}, the API`
 		);
 	}
 } finally {

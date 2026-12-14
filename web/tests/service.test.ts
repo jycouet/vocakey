@@ -1,0 +1,522 @@
+// The transcription service with the mock engine: the form, the answers, the errors, the queue, the refusals.
+import { afterEach, describe, expect, test } from 'bun:test';
+import { MockEngine, MOCK_TEXT, type MockEngineOptions } from '#lib/server/stt/mock-engine.ts';
+import { SttService, type SttConfig } from '#lib/server/stt/service.ts';
+import type { TranscribeOptions } from '#lib/server/stt/types.ts';
+import { deviceBody, deviceRequest, formRequest, makeWav, until, API } from './helpers.ts';
+
+const logs: string[] = [];
+let service: SttService | undefined;
+afterEach(async () => {
+	await service?.stop();
+	service = undefined;
+	logs.length = 0;
+});
+
+async function start(config: Partial<SttConfig> = {}, mock: MockEngineOptions = {}): Promise<{ s: SttService; engine: MockEngine }> {
+	const engine = new MockEngine({ cost: 0, ...mock });
+	const s = new SttService(config, { log: (message) => logs.push(message) });
+	await s.start();
+	s.setEngine(engine);
+	service = s;
+	return { s, engine };
+}
+
+const ONE_SECOND = makeWav({ seconds: 1 });
+
+/** The error a response carries, with its status. */
+async function errorOf(response: Response): Promise<{ status: number; message: string; type: string; code: string }> {
+	expect(response.headers.get('content-type')).toStartWith('application/json');
+	expect(response.headers.get('cache-control')).toBe('no-store');
+	const body = (await response.json()) as { error: Record<string, string> };
+	expect(Object.keys(body)).toEqual(['error']);
+	expect(Object.keys(body.error)).toEqual(['message', 'type', 'code']);
+	for (const value of Object.values(body.error)) expect(typeof value).toBe('string');
+	// The device shows it on a small screen
+	expect(body.error.message.length).toBeLessThanOrEqual(60);
+	return { status: response.status, ...(body.error as { message: string; type: string; code: string }) };
+}
+
+describe('the answer', () => {
+	test("the device's own request, byte for byte", async () => {
+		const seen: { samples: number; options?: TranscribeOptions }[] = [];
+		const { s } = await start({}, { onStart: (pcm, options) => seen.push({ samples: pcm.length, options }) });
+		const response = await s.handle(deviceRequest(makeWav({ seconds: 2 }), 'de'), '192.0.2.1');
+		expect(response.status).toBe(200);
+		expect(response.headers.get('content-type')).toStartWith('application/json');
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		expect(await response.json()).toEqual({ text: MOCK_TEXT });
+		expect(seen).toEqual([{ samples: 32000, options: { language: 'de' } }]);
+	});
+
+	test('json is the default; model, prompt and temperature are ignored', async () => {
+		const { s } = await start({}, { text: 'Hello there.' });
+		const fields = { model: 'gpt-4o-transcribe', prompt: 'VocaKey', temperature: '0.3', stream: 'false' };
+		const response = await s.handle(formRequest(ONE_SECOND, fields), 'a');
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ text: 'Hello there.' });
+	});
+
+	test('text', async () => {
+		const { s } = await start({}, { text: 'Hello there.' });
+		const response = await s.handle(formRequest(ONE_SECOND, { response_format: 'text' }), 'a');
+		expect(response.status).toBe(200);
+		expect(response.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+		expect(await response.text()).toBe('Hello there.\n');
+	});
+
+	test('verbose_json has the length, and the language when it was given', async () => {
+		const { s } = await start({}, { text: 'Bonjour.' });
+		const wav = makeWav({ seconds: 1.5 });
+		const fields = { response_format: 'verbose_json' };
+		const plain = await s.handle(formRequest(wav, fields), 'a');
+		expect(await plain.json()).toEqual({ task: 'transcribe', duration: 1.5, text: 'Bonjour.' });
+		const french = await s.handle(formRequest(wav, { ...fields, language: 'fr' }), 'a');
+		expect(await french.json()).toEqual({ task: 'transcribe', language: 'fr', duration: 1.5, text: 'Bonjour.' });
+	});
+
+	test('the language goes to the engine when it is one of its own, and is left out otherwise', async () => {
+		const seen: (string | undefined)[] = [];
+		const { s } = await start({}, { onStart: (_, options) => seen.push(options?.language) });
+		for (const language of ['en', 'PT', 'en-US', 'zh_CN', ' ja ', 'sv', 'auto', 'english', '']) {
+			const response = await s.handle(formRequest(ONE_SECOND, { language }), 'a');
+			expect(response.status).toBe(200);
+		}
+		expect(seen).toEqual(['en', 'pt', 'en', 'zh', 'ja', undefined, undefined, undefined, undefined]);
+	});
+
+	test('any PCM WAV: it reaches the engine as 16 kHz mono', async () => {
+		const seen: number[] = [];
+		const { s } = await start({}, { onStart: (pcm) => seen.push(pcm.length) });
+		const wavs = [
+			makeWav({ rate: 44100, channels: 2, bits: 24, seconds: 1, extensible: true }),
+			makeWav({ rate: 8000, bits: 8, seconds: 1 }),
+			makeWav({ rate: 48000, float: true, channels: 2, seconds: 0.5 })
+		];
+		for (const wav of wavs) expect((await s.handle(formRequest(wav), 'a')).status).toBe(200);
+		expect(seen).toEqual([16000, 16000, 8000]);
+	});
+});
+
+describe('errors', () => {
+	test('before the model is loaded: 503', async () => {
+		const s = new SttService({}, { log: () => {} });
+		service = s;
+		expect(s.health()).toEqual({ ready: false, running: 0, waiting: 0 });
+		const early = await s.handle(formRequest(ONE_SECOND), 'a');
+		expect(await errorOf(early)).toEqual({
+			status: 503,
+			message: 'VocaKey server is starting. Try again soon.',
+			type: 'server_error',
+			code: 'not_ready'
+		});
+		expect(early.headers.get('retry-after')).toBe('15');
+		// The queue alone is not enough
+		await s.start();
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(503);
+		s.setEngine(new MockEngine({ cost: 0 }));
+		expect(s.health().ready).toBe(true);
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
+	});
+
+	test('not a form', async () => {
+		const { s } = await start();
+		const json = new Request(API, { method: 'POST', body: '{"file":"x"}', headers: { 'content-type': 'application/json' } });
+		expect(await errorOf(await s.handle(json, 'a'))).toMatchObject({
+			status: 400,
+			type: 'invalid_request_error',
+			code: 'not_multipart'
+		});
+		const bare = new Request(API, { method: 'POST', body: ONE_SECOND, headers: { 'content-type': 'audio/wav' } });
+		expect((await errorOf(await s.handle(bare, 'a'))).status).toBe(400);
+		const none = new Request(API, { method: 'POST' });
+		expect((await errorOf(await s.handle(none, 'a'))).status).toBe(400);
+	});
+
+	test('a form that cannot be read', async () => {
+		const { s } = await start();
+		const broken = new Request(API, {
+			method: 'POST',
+			body: 'this is no multipart body',
+			headers: { 'content-type': 'multipart/form-data; boundary=xyz' }
+		});
+		expect(await errorOf(await s.handle(broken, 'a'))).toMatchObject({ status: 400, type: 'invalid_request_error' });
+	});
+
+	test('no file, or a file that is a text field', async () => {
+		const { s } = await start();
+		expect(await errorOf(await s.handle(formRequest(null, { model: 'x' }), 'a'))).toMatchObject({
+			status: 400,
+			code: 'missing_file'
+		});
+		expect(await errorOf(await s.handle(formRequest(null, { file: 'RIFF' }), 'a'))).toMatchObject({
+			status: 400,
+			code: 'unsupported_audio'
+		});
+	});
+
+	test('not a WAV: 400, and it says that only WAV is accepted', async () => {
+		const { s, engine } = await start();
+		const mp3 = new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0, 0xff, 0xfb, 0x90, 0x00, 1, 2, 3, 4]);
+		const ogg = new TextEncoder().encode('OggS\u0000\u0002\u0000\u0000\u0000\u0000\u0000\u0000 opus');
+		for (const bytes of [mp3, ogg, new Uint8Array(0)]) {
+			const error = await errorOf(await s.handle(formRequest(bytes, {}, { filename: 'audio.mp3' }), 'a'));
+			expect(error).toEqual({
+				status: 400,
+				message: 'Only WAV audio is accepted.',
+				type: 'invalid_request_error',
+				code: 'unsupported_audio'
+			});
+		}
+		const adpcm = makeWav();
+		new DataView(adpcm.buffer).setUint16(20, 2, true);
+		const compressed = await errorOf(await s.handle(formRequest(adpcm), 'a'));
+		expect(compressed).toMatchObject({ status: 400, message: 'Only uncompressed PCM WAV audio is accepted.' });
+		expect(engine.peak).toBe(0);
+	});
+
+	test('a WAV with no audio in it', async () => {
+		const { s } = await start();
+		const error = await errorOf(await s.handle(formRequest(makeWav({ seconds: 0 })), 'a'));
+		expect(error).toMatchObject({ status: 400, code: 'empty_audio' });
+	});
+
+	test('a response_format it does not have', async () => {
+		const { s, engine } = await start();
+		for (const response_format of ['srt', 'vtt', 'diarized_json', 'JSON']) {
+			const error = await errorOf(await s.handle(formRequest(ONE_SECOND, { response_format }), 'a'));
+			expect(error).toMatchObject({ status: 400, code: 'unsupported_response_format' });
+		}
+		expect(engine.peak).toBe(0);
+	});
+
+	test('a recording too long: 413', async () => {
+		const { s, engine } = await start();
+		// The longest the device records is let in
+		expect((await s.handle(formRequest(makeWav({ seconds: 120 })), 'a')).status).toBe(200);
+		const error = await errorOf(await s.handle(formRequest(makeWav({ seconds: 120.5 })), 'a'));
+		expect(error).toEqual({
+			status: 413,
+			message: 'Recording too long: 120 seconds at most.',
+			type: 'invalid_request_error',
+			code: 'audio_too_long'
+		});
+		// A low rate gets many seconds into few bytes
+		const slow = await s.handle(formRequest(makeWav({ rate: 8000, bits: 8, seconds: 130 })), 'a');
+		expect(slow.status).toBe(413);
+		expect(engine.peak).toBe(1);
+	});
+
+	test('an upload too large: 413, by its Content-Length unseen, or by its size', async () => {
+		const { s } = await start({ maxBodyBytes: 100_000 });
+		// By what it says its length is: the body is not even looked at, or this one would be a form that cannot be read
+		const said = new Request(API, {
+			method: 'POST',
+			body: new Uint8Array(128_000),
+			headers: { 'content-type': 'multipart/form-data; boundary=x', 'content-length': '128000' }
+		});
+		expect(await errorOf(await s.handle(said, 'a'))).toEqual({
+			status: 413,
+			message: 'Recording too large: 0.1 MB at most.',
+			type: 'invalid_request_error',
+			code: 'audio_too_large'
+		});
+		// It was read to its end all the same, and thrown away: the answer must not cut a client off mid-upload
+		expect(said.bodyUsed).toBe(true);
+		// No Content-Length (a chunked upload)
+		const unsaid = await s.handle(formRequest(makeWav({ seconds: 4 })), 'a');
+		expect((await errorOf(unsaid)).code).toBe('audio_too_large');
+		expect((await s.handle(formRequest(makeWav({ seconds: 3 })), 'a')).status).toBe(200);
+	});
+
+	test('the engine fails: 500, once, and the next request is served', async () => {
+		let calls = 0;
+		const { s } = await start(
+			{},
+			{
+				onStart: () => {
+					if (++calls === 1) throw new Error('the engine fell over');
+				}
+			}
+		);
+		const error = await errorOf(await s.handle(formRequest(ONE_SECOND), 'a'));
+		expect(error).toEqual({
+			status: 500,
+			message: 'Transcription failed. Try again.',
+			type: 'server_error',
+			code: 'transcription_failed'
+		});
+		expect(calls).toBe(1);
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
+		expect(calls).toBe(2);
+		expect(s.health()).toEqual({ ready: true, running: 0, waiting: 0 });
+		expect(logs).toEqual(['stt: a transcription failed: the engine fell over']);
+	});
+});
+
+describe('the queue', () => {
+	test('two at a time, the rest wait, in the order they came', async () => {
+		const order: number[] = [];
+		const { s, engine } = await start({}, { minMs: 60, onStart: (pcm) => order.push(pcm.length) });
+		// Each of a different length, to tell them apart, and each from another address
+		const lengths = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
+		const responses: Promise<Response>[] = [];
+		for (const [i, seconds] of lengths.entries()) {
+			responses.push(s.handle(formRequest(makeWav({ seconds })), `client-${i}`));
+			await Bun.sleep(1);
+		}
+		await until(() => s.health().running === 2 && s.health().waiting === 4);
+		expect(engine.running).toBe(2);
+		for (const response of await Promise.all(responses)) expect(response.status).toBe(200);
+		expect(order).toEqual(lengths.map((seconds) => seconds * 16000));
+		expect(engine.peak).toBe(2);
+		expect(s.health()).toEqual({ ready: true, running: 0, waiting: 0 });
+	});
+
+	test('as many at a time as it has slots', async () => {
+		const { s, engine } = await start({ slots: 3 }, { minMs: 40 });
+		const responses = Array.from({ length: 7 }, (_, i) => s.handle(formRequest(ONE_SECOND), `client-${i}`));
+		for (const response of await Promise.all(responses)) expect(response.status).toBe(200);
+		expect(engine.peak).toBe(3);
+	});
+
+	test('is kept in memory', async () => {
+		const { s } = await start();
+		expect(await s.queueFile()).toBe('');
+	});
+
+	test('what a second of audio costs is measured from the jobs that finished', async () => {
+		const { s } = await start({ costSeed: 5 }, { cost: 0.02 });
+		expect(s.cost).toBe(5);
+		for (let i = 0; i < 12; i++) await s.handle(formRequest(makeWav({ seconds: 2 })), 'a');
+		// Each took some 40 ms for 2 s of audio
+		expect(s.cost).toBeLessThan(0.5);
+		expect(s.cost).toBeGreaterThan(0.015);
+	});
+});
+
+describe('one address', () => {
+	test('has two requests in flight at most: the third gets 429', async () => {
+		const { s, engine } = await start({}, { minMs: 80 });
+		const first = s.handle(formRequest(ONE_SECOND), '198.51.100.7');
+		const second = s.handle(formRequest(ONE_SECOND), '198.51.100.7');
+		const third = await s.handle(formRequest(ONE_SECOND), '198.51.100.7');
+		expect(await errorOf(third)).toEqual({
+			status: 429,
+			message: 'Too many recordings at once. Wait for one to finish.',
+			type: 'rate_limit_error',
+			code: 'rate_limit_exceeded'
+		});
+		expect(third.headers.get('retry-after')).toBe('2');
+		// Another address is not held back by it
+		const other = s.handle(formRequest(ONE_SECOND), '198.51.100.8');
+		expect((await first).status).toBe(200);
+		expect((await second).status).toBe(200);
+		expect((await other).status).toBe(200);
+		// And once its own are done, it is welcome again
+		expect((await s.handle(formRequest(ONE_SECOND), '198.51.100.7')).status).toBe(200);
+		expect(engine.peak).toBe(2);
+	});
+
+	test('the limit can be changed, and counts a request that is refused for only as long as it takes', async () => {
+		const { s } = await start({ perAddress: 1 }, { minMs: 50 });
+		const first = s.handle(formRequest(ONE_SECOND), 'a');
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(429);
+		expect((await first).status).toBe(200);
+		// A bad request held its place only until it was answered
+		expect((await s.handle(formRequest(null), 'a')).status).toBe(400);
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
+	});
+
+	test('a client that leaves while its recording is transcribed keeps its place taken until that ends', async () => {
+		const { s, engine } = await start({ perAddress: 1 }, { minMs: 120 });
+		const leaving = new AbortController();
+		const left = s.handle(formRequest(ONE_SECOND, {}, { signal: leaving.signal }), 'a');
+		await until(() => s.health().running === 1);
+		leaving.abort();
+		expect((await left).status).toBe(499);
+		// The engine cannot be stopped: the work goes on, and so does the count
+		expect(s.health().running).toBe(1);
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(429);
+		await until(() => s.health().running === 0);
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
+		expect(engine.peak).toBe(1);
+	});
+});
+
+describe('a client that goes away', () => {
+	test('while it waits: its job leaves the queue and is never started', async () => {
+		const started: number[] = [];
+		const { s } = await start({ slots: 1 }, { minMs: 100, onStart: (pcm) => started.push(pcm.length) });
+		const first = s.handle(formRequest(makeWav({ seconds: 1 })), 'a');
+		await until(() => s.health().running === 1);
+		const leaving = new AbortController();
+		const second = s.handle(formRequest(makeWav({ seconds: 2 }), {}, { signal: leaving.signal }), 'b');
+		const third = s.handle(formRequest(makeWav({ seconds: 3 })), 'c');
+		await until(() => s.health().waiting === 2);
+		leaving.abort();
+		expect((await second).status).toBe(499);
+		expect(s.health()).toEqual({ ready: true, running: 1, waiting: 1 });
+		// Its address is free again at once
+		const again = s.handle(formRequest(makeWav({ seconds: 4 })), 'b');
+		for (const response of [await first, await third, await again]) expect(response.status).toBe(200);
+		expect(started).toEqual([16000, 48000, 64000]);
+	});
+
+	test('before it has sent its form', async () => {
+		const { s, engine } = await start();
+		const leaving = new AbortController();
+		leaving.abort();
+		const response = await s.handle(formRequest(ONE_SECOND, {}, { signal: leaving.signal }), 'a');
+		expect(response.status).toBe(499);
+		expect(engine.peak).toBe(0);
+		expect(s.health()).toEqual({ ready: true, running: 0, waiting: 0 });
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
+	});
+});
+
+describe('refusing early', () => {
+	// The engine here is fast; the estimate is not. A second of audio is said to cost 10 s, so a 2 s recording is
+	// expected to take 20 s, and the deadline is 50 s.
+	const config = { costSeed: 10, deadlineSeconds: 50 };
+	const two = (): Request => formRequest(makeWav({ seconds: 2 }));
+
+	test('a recording that would be done too late gets 503 at once, and is not queued', async () => {
+		const { s, engine } = await start(config, { minMs: 150 });
+		const running = [s.handle(two(), 'a'), s.handle(two(), 'b')];
+		await until(() => s.health().running === 2);
+		// Both slots are free in 20 s. One more would start then and be done at 40 s, and so would a second
+		const waiting = [s.handle(two(), 'c'), s.handle(two(), 'd')];
+		await until(() => s.health().waiting === 2);
+		// The next would start at 40 s and be done at 60 s
+		const asked = performance.now();
+		const refused = await s.handle(two(), 'e');
+		expect(performance.now() - asked).toBeLessThan(100);
+		expect(await errorOf(refused)).toEqual({
+			status: 503,
+			message: 'VocaKey server is busy. Try again soon.',
+			type: 'server_error',
+			code: 'server_busy'
+		});
+		// Some 10 s too late
+		expect(Number(refused.headers.get('retry-after'))).toBeGreaterThanOrEqual(9);
+		expect(Number(refused.headers.get('retry-after'))).toBeLessThanOrEqual(11);
+		expect(s.health()).toEqual({ ready: true, running: 2, waiting: 2 });
+		// A short one still fits: it starts at 40 s and takes 1 s x 10
+		const short = s.handle(formRequest(makeWav({ seconds: 0.5 })), 'f');
+		for (const response of await Promise.all([...running, ...waiting, short])) expect(response.status).toBe(200);
+		expect(engine.peak).toBe(2);
+	});
+
+	test('a recording too long for the deadline by itself is refused even when nothing else runs', async () => {
+		const { s, engine } = await start(config);
+		// 6 s x 10 = 60 s
+		const refused = await s.handle(formRequest(makeWav({ seconds: 6 })), 'a');
+		expect((await errorOf(refused)).code).toBe('server_busy');
+		expect((await s.handle(formRequest(makeWav({ seconds: 4 })), 'a')).status).toBe(200);
+		expect(engine.peak).toBe(1);
+	});
+
+	test('when not even an empty recording could make it, the upload is not looked at', async () => {
+		// The jobs under way were let in while a second of audio was thought to cost 0.01 s. Then one finishes and
+		// shows that it costs far more: the two long ones now look like 4 s and more each, past the 2 s deadline
+		const { s } = await start({ costSeed: 0.01, deadlineSeconds: 2 }, { cost: 0.005, minMs: 150 });
+		const long = makeWav({ seconds: 100 });
+		const first = s.handle(formRequest(long), 'a');
+		const short = s.handle(formRequest(ONE_SECOND), 'x');
+		await until(() => s.health().running === 2);
+		const second = s.handle(formRequest(long), 'b');
+		await until(() => s.health().waiting === 1);
+		expect((await short).status).toBe(200);
+		await until(() => s.health().running === 2);
+		expect(s.cost).toBeGreaterThan(0.03);
+
+		// Not a form that can be read: had it been looked at, the answer would be 400
+		const upload = new Request(API, {
+			method: 'POST',
+			body: 'no form at all',
+			headers: { 'content-type': 'multipart/form-data; boundary=x' }
+		});
+		const refused = await s.handle(upload, 'c');
+		expect((await errorOf(refused)).code).toBe('server_busy');
+		// Read to its end and thrown away, so that the client is not cut off while it sends
+		expect(upload.bodyUsed).toBe(true);
+		for (const response of [await first, await second]) expect(response.status).toBe(200);
+	});
+});
+
+describe('a deadline that passes', () => {
+	// The estimate lets everything in (a second of audio is said to cost next to nothing); the engine then takes 400 ms
+	const config = { slots: 1, costSeed: 0.001, deadlineSeconds: 0.25 };
+
+	test('while the job still waits: 503 then, and the job is never started', async () => {
+		const started: number[] = [];
+		const { s } = await start(config, { minMs: 400, onStart: (pcm) => started.push(pcm.length) });
+		const first = s.handle(formRequest(makeWav({ seconds: 1 })), 'a');
+		await until(() => s.health().running === 1);
+		const asked = performance.now();
+		const late = await s.handle(formRequest(makeWav({ seconds: 2 })), 'b');
+		const waited = performance.now() - asked;
+		expect(await errorOf(late)).toMatchObject({ status: 503, code: 'server_busy' });
+		expect(waited).toBeGreaterThan(200);
+		expect(waited).toBeLessThan(380);
+		// It left the queue: only the first is there, still at work
+		expect(s.health()).toEqual({ ready: true, running: 1, waiting: 0 });
+		// The first was let in and started in time, so it is answered, late as it is
+		expect((await first).status).toBe(200);
+		await Bun.sleep(30);
+		expect(started).toEqual([16000]);
+		expect(s.health()).toEqual({ ready: true, running: 0, waiting: 0 });
+	});
+
+	test('while the job is at work: it is waited for', async () => {
+		const { s } = await start(config, { minMs: 400 });
+		const asked = performance.now();
+		const response = await s.handle(formRequest(ONE_SECOND), 'a');
+		expect(response.status).toBe(200);
+		expect(performance.now() - asked).toBeGreaterThan(390);
+	});
+});
+
+describe('the log', () => {
+	test('gets counts and timings, and nothing of any request', async () => {
+		const transcript = 'Meet me at the old bridge at nine.';
+		const address = '203.0.113.77';
+		const { s } = await start({ perAddress: 1 }, { text: transcript, minMs: 20 });
+		const key = 'sk-secret-key-123';
+		const ask = (wav: Uint8Array<ArrayBuffer> | null): Promise<Response> =>
+			s.handle(formRequest(wav, { language: 'en', prompt: 'the bridge' }, { headers: { authorization: `Bearer ${key}` } }), address);
+		const first = ask(ONE_SECOND);
+		expect((await ask(ONE_SECOND)).status).toBe(429);
+		expect((await first).status).toBe(200);
+		expect((await ask(makeWav({ seconds: 3 }))).status).toBe(200);
+		expect((await ask(null)).status).toBe(400);
+		expect((await ask(new TextEncoder().encode('not audio'))).status).toBe(400);
+		expect(logs).toEqual([]);
+
+		s.summarise();
+		expect(logs.length).toBe(1);
+		expect(logs[0]).toStartWith('stt: 2 transcribed (4 s of audio; each waited 0.0 s and took 0.0 s), 0 busy, 1 over their share, 2 refused, 0 failed, 0 left; ');
+		for (const secret of [transcript, address, key, 'bridge', 'audio.wav']) expect(logs[0]).not.toContain(secret);
+		// Counted once
+		s.summarise();
+		expect(logs.length).toBe(1);
+	});
+});
+
+describe('stopping', () => {
+	test('answers whoever still waits, and logs nothing', async () => {
+		const { s } = await start({ slots: 1 }, { minMs: 150 });
+		const first = s.handle(formRequest(ONE_SECOND), 'a');
+		await until(() => s.health().running === 1);
+		const second = s.handle(formRequest(ONE_SECOND), 'b');
+		await until(() => s.health().waiting === 1);
+		await s.stop();
+		service = undefined;
+		expect((await second).status).toBe(503);
+		// The one under way was not cut short by the service: its answer still comes
+		expect((await first).status).toBe(200);
+		expect(logs).toEqual([]);
+		expect(s.health()).toEqual({ ready: false, running: 0, waiting: 0 });
+	});
+});

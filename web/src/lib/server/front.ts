@@ -7,7 +7,7 @@
 // - Cache-Control: no-cache on whatever does not say otherwise. The pages, manifest.json and the firmware parts keep
 //   their names from one release to the next, so each is asked about again before it is used: an install never writes
 //   the last release's firmware from a cache. Only /_app/immutable/, which SvelteKit names after its content, says
-//   otherwise (the adapter's "public, max-age=31536000, immutable").
+//   otherwise (the adapter's "public, max-age=31536000, immutable"), and the API ("no-store").
 // - charset=utf-8 on every text type that lacks it (the adapter leaves it off SVG, SvelteKit off its error pages).
 // - The firmware (firmware/*.bin beside manifest.json). The adapter's table is made when the site is built, and CI
 //   adds the firmware afterwards; nor would the adapter compress a .bin. So this serves that folder itself, as it is

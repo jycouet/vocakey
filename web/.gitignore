@@ -1,6 +1,8 @@
 node_modules
 /.svelte-kit
 /build
+# The speech model, where a server run from here downloads it (MODEL_DIR's default)
+/model
 
 # CI (and tools/release.sh) put the installer's firmware parts and the merged image here; never committed
 /static/firmware/*.bin

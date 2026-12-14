@@ -1,0 +1,459 @@
+// POST /v1/audio/transcriptions: OpenAI's transcription request, answered by the engine on this server. Free, with no
+// key, and best effort: a few transcriptions at a time (`slots`), the rest in a queue, and a request that would wait
+// too long is refused at once.
+//
+// What a request goes through, in order:
+// 1. Not ready (the model is still loading): 503.
+// 2. Its address already has `perAddress` requests in flight, uploading, waiting or being transcribed: 429.
+// 3. The queue is so long that even an empty recording would be late: 503, with the upload left unparsed.
+// 4. The form: multipart with `file`, a PCM WAV (wav.ts), and optionally `language` and `response_format`. `model`,
+//    `prompt`, `temperature` and anything else are accepted and ignored. Not a WAV, or a bad field: 400. Over
+//    `maxAudioSeconds` of audio or `maxBodyBytes`: 413.
+// 5. Would it be done in time? A client stops waiting after a fixed time (the device after 60 s), so the server
+//    estimates when this recording would be done, from the jobs ahead of it and what a second of audio costs
+//    (estimate.ts), counted from when the request arrived. Later than `deadlineSeconds`: 503, at once.
+// 6. Into the queue (queue.ts). The request waits for its own job. If its deadline passes while the job still
+//    waits, it answers 503 and the job leaves the queue; if the client goes away, the job leaves too. Either way no
+//    work is done for an answer nobody will read. A job that has started runs to its end: the engine cannot be
+//    stopped. Its address keeps its place taken until then, so going away and asking again gains nothing.
+//
+// Nothing of a request is kept. The recording lives in this module's memory until its job ends; the transcript goes
+// into the response and nowhere else; an address is remembered only while it has a request in flight. The log gets
+// counts and timings, summed over all requests, and never an address, a recording, a transcript or a header.
+
+import { ApiError, badRequest, busy, failed, notReady, tooLarge, tooLong, tooMany } from './errors.ts';
+import { CostEstimator, finishIn } from './estimate.ts';
+import { startQueue, type JobQueue } from './queue.ts';
+import { LANGUAGES, type Engine } from './types.ts';
+import { decodeWav, parseWav, wavSeconds, WavError, type WavFormat } from './wav.ts';
+
+export interface SttConfig {
+	/** Transcriptions at a time. */
+	slots: number;
+	/** Requests one address may have in flight. */
+	perAddress: number;
+	/** A request must be answered this many seconds after it arrived, or is refused. */
+	deadlineSeconds: number;
+	/** Seconds of work for one second of audio, until it has been measured. */
+	costSeed: number;
+	/** The longest recording, in seconds of audio. */
+	maxAudioSeconds: number;
+	/** The largest upload, in bytes. */
+	maxBodyBytes: number;
+}
+
+export const DEFAULTS: SttConfig = {
+	slots: 2,
+	perAddress: 2,
+	deadlineSeconds: 50,
+	costSeed: 0.3,
+	maxAudioSeconds: 120,
+	// 120 s of 16 kHz mono 16-bit PCM is 3.84 MB
+	maxBodyBytes: 4 * 1024 * 1024
+};
+
+const FORMATS = ['json', 'text', 'verbose_json'] as const;
+type Format = (typeof FORMATS)[number];
+
+/** How often the log gets its line of counts, when there is anything to count. */
+const SUMMARY_MS = 5 * 60 * 1000;
+
+type Outcome = { text: string } | ApiError;
+
+interface Job {
+	id: string;
+	/** The recording; let go of as soon as the engine has it, or the job leaves. */
+	pcm: Float32Array | undefined;
+	language: string | undefined;
+	/** Seconds of audio. */
+	seconds: number;
+	state: 'waiting' | 'running' | 'done';
+	/** performance.now() at each */
+	arrived: number;
+	deadline: number;
+	started: number;
+	finish: (outcome: Outcome) => void;
+	/** Set once the request is gone while the job still runs: called when it ends. */
+	onEnd?: () => void;
+}
+
+/** The request's client went away: there is nobody to answer. */
+const GONE = Symbol('gone');
+
+const emptyCounts = () => ({
+	done: 0,
+	failed: 0,
+	busy: 0,
+	limited: 0,
+	refused: 0,
+	gone: 0,
+	audioSeconds: 0,
+	waitSeconds: 0,
+	workSeconds: 0
+});
+
+export interface SttServiceOptions {
+	/** Where the lines for the log go. */
+	log?: (message: string) => void;
+}
+
+export class SttService {
+	readonly config: SttConfig;
+	readonly #log: (message: string) => void;
+	readonly #cost: CostEstimator;
+	/** Every job that waits or runs, in the order they arrived. */
+	readonly #jobs = new Map<string, Job>();
+	/** Requests in flight, by address. An address with none is not in it. */
+	readonly #held = new Map<string, number>();
+	#queue: JobQueue | undefined;
+	#engine: Engine | undefined;
+	#counts = emptyCounts();
+	#summary: ReturnType<typeof setInterval> | undefined;
+
+	constructor(config: Partial<SttConfig> = {}, options: SttServiceOptions = {}) {
+		this.config = { ...DEFAULTS, ...config };
+		this.#log = options.log ?? ((message) => console.log(message));
+		this.#cost = new CostEstimator(this.config.costSeed);
+	}
+
+	/** Starts the queue. The service answers 503 until it also has an engine. */
+	async start(): Promise<void> {
+		if (this.#queue) return;
+		this.#queue = await startQueue({
+			concurrency: this.config.slots,
+			run: (id) => this.#run(id),
+			// Long after any job that was let in should be done
+			expireSeconds: Math.ceil(this.config.deadlineSeconds * 2 + 30),
+			onError: (error) => this.#log(`stt: queue: ${firstLine(error)}`)
+		});
+		this.#summary = setInterval(() => this.summarise(), SUMMARY_MS);
+		this.#summary.unref?.();
+	}
+
+	/** The engine is loaded: from now on requests are taken. */
+	setEngine(engine: Engine): void {
+		this.#engine = engine;
+	}
+
+	async stop(): Promise<void> {
+		clearInterval(this.#summary);
+		// Whoever still waits is told so; a transcription under way is not waited for
+		for (const job of [...this.#jobs.values()]) {
+			if (job.state !== 'waiting') continue;
+			this.#end(job);
+			job.finish(busy());
+		}
+		await this.#queue?.stop();
+		this.#queue = undefined;
+		const engine = this.#engine;
+		this.#engine = undefined;
+		await engine?.close();
+	}
+
+	/** GET /v1/health: whether requests are taken, and how many are being transcribed and waiting. Nothing else. */
+	health(): { ready: boolean; running: number; waiting: number } {
+		let running = 0;
+		let waiting = 0;
+		for (const job of this.#jobs.values()) {
+			if (job.state === 'running') running++;
+			else if (job.state === 'waiting') waiting++;
+		}
+		return { ready: this.#engine !== undefined && this.#queue !== undefined, running, waiting };
+	}
+
+	/** Seconds of work for one second of audio, as measured so far. */
+	get cost(): number {
+		return this.#cost.cost;
+	}
+
+	/** Where the queue is kept: '' for memory. For the tests. */
+	async queueFile(): Promise<string | undefined> {
+		return this.#queue?.file();
+	}
+
+	/** One request. `address` is the client's, only to count its requests in flight. */
+	async handle(request: Request, address: string): Promise<Response> {
+		const response = await this.#respond(request, address);
+		// An answer that was ready before the upload was read (429, 503, a 413 by the upload's stated length) still
+		// waits for the upload to end, and throws it away as it comes. Bun would otherwise close the connection under
+		// a client that is still sending: a device, which reads the answer only after it has sent everything, would
+		// see a broken connection in place of the status, and so would the proxy in front of this server (a 502).
+		await drain(request);
+		return response;
+	}
+
+	async #respond(request: Request, address: string): Promise<Response> {
+		const arrived = performance.now();
+		if (!this.#engine || !this.#queue) {
+			this.#counts.busy++;
+			return notReady().response();
+		}
+		const held = this.#held.get(address) ?? 0;
+		if (held >= this.config.perAddress) {
+			this.#counts.limited++;
+			return tooMany().response();
+		}
+		this.#held.set(address, held + 1);
+		let released = false;
+		const release = (): void => {
+			if (released) return;
+			released = true;
+			const left = (this.#held.get(address) ?? 1) - 1;
+			if (left > 0) this.#held.set(address, left);
+			else this.#held.delete(address);
+		};
+
+		const mine: { job?: Job } = {};
+		try {
+			return await this.#transcribe(request, arrived, mine);
+		} catch (error) {
+			if (error === GONE) {
+				this.#counts.gone++;
+				// Nobody reads this
+				return new Response(null, { status: 499 });
+			}
+			if (error instanceof ApiError) {
+				if (error.status === 503) this.#counts.busy++;
+				else if (error.status >= 500) this.#counts.failed++;
+				else this.#counts.refused++;
+				return error.response();
+			}
+			this.#counts.failed++;
+			this.#log(`stt: a request failed: ${firstLine(error)}`);
+			return failed().response();
+		} finally {
+			// A transcription under way goes on without its request, and its address stays counted until it ends
+			if (mine.job?.state === 'running') mine.job.onEnd = release;
+			else release();
+		}
+	}
+
+	async #transcribe(request: Request, arrived: number, mine: { job?: Job }): Promise<Response> {
+		const queue = this.#queue!;
+		const { pcm, seconds, format, language } = await this.#take(request, arrived);
+
+		const { promise, resolve } = Promise.withResolvers<Outcome>();
+		const job: Job = {
+			id: crypto.randomUUID(),
+			pcm,
+			language,
+			seconds,
+			state: 'waiting',
+			arrived,
+			deadline: arrived + this.config.deadlineSeconds * 1000,
+			started: 0,
+			finish: resolve
+		};
+		this.#jobs.set(job.id, job);
+		mine.job = job;
+
+		const signal = request.signal;
+		const { promise: gone, resolve: leave } = Promise.withResolvers<typeof GONE>();
+		const onAbort = (): void => leave(GONE);
+		if (signal.aborted) onAbort();
+		else signal.addEventListener('abort', onAbort, { once: true });
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const late = new Promise<'late'>((done) => {
+			timer = setTimeout(() => done('late'), Math.max(0, job.deadline - performance.now()));
+		});
+
+		try {
+			await queue.add(job.id);
+			let outcome = await Promise.race([promise, gone, late]);
+			if (outcome === 'late') {
+				// Past its deadline and not even started: it leaves (below). One under way is waited for
+				if (job.state === 'waiting') throw busy();
+				outcome = await Promise.race([promise, gone]);
+			}
+			if (outcome === GONE) throw GONE;
+			if (outcome instanceof ApiError) throw outcome;
+			return answer(format, outcome.text, language, seconds);
+		} finally {
+			clearTimeout(timer);
+			signal.removeEventListener('abort', onAbort);
+			if (job.state === 'waiting') {
+				this.#end(job);
+				queue.remove(job.id).catch((error) => this.#log(`stt: queue: ${firstLine(error)}`));
+			}
+		}
+	}
+
+	/**
+	 * Reads a request's upload and decides whether it is let in: its audio as the engine takes it, or an error. The
+	 * upload itself is let go of when this returns.
+	 */
+	async #take(
+		request: Request,
+		arrived: number
+	): Promise<{ pcm: Float32Array; seconds: number; format: Format; language: string | undefined }> {
+		const config = this.config;
+		// Before the upload is read
+		this.#admit(arrived, 0);
+
+		const { file, format, language } = await readForm(request, config.maxBodyBytes);
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		let wav: WavFormat;
+		try {
+			wav = parseWav(bytes);
+		} catch (error) {
+			if (error instanceof WavError) throw badRequest(error.message, 'unsupported_audio');
+			throw error;
+		}
+		const seconds = wavSeconds(wav);
+		if (seconds > config.maxAudioSeconds) throw tooLong(config.maxAudioSeconds);
+		if (wav.frames === 0) throw badRequest('The recording is empty.', 'empty_audio');
+		if (request.signal.aborted) throw GONE;
+
+		// With its real length. Only a recording that is let in is converted: resampling one is work too
+		this.#admit(arrived, this.#cost.work(seconds));
+		return { pcm: decodeWav(bytes, wav), seconds, format, language };
+	}
+
+	/** Refuses (503) a job with this much work if it would not be done by its deadline. */
+	#admit(arrived: number, work: number): void {
+		const now = performance.now();
+		const running: number[] = [];
+		const waiting: number[] = [];
+		for (const job of this.#jobs.values()) {
+			const whole = this.#cost.work(job.seconds);
+			if (job.state === 'running') running.push(whole - (now - job.started) / 1000);
+			else if (job.state === 'waiting') waiting.push(whole);
+		}
+		const done = (now - arrived) / 1000 + finishIn(this.config.slots, running, waiting, work);
+		if (done > this.config.deadlineSeconds) throw busy(Math.min(60, done - this.config.deadlineSeconds));
+	}
+
+	/** The queue's worker: a job's turn has come. Never throws. */
+	async #run(id: string): Promise<void> {
+		const job = this.#jobs.get(id);
+		// Gone from the queue meanwhile: its request answered already, or left
+		if (!job || job.state !== 'waiting') return;
+		const engine = this.#engine;
+		const now = performance.now();
+		const pcm = job.pcm;
+		if (!engine || !pcm || now >= job.deadline) {
+			this.#end(job);
+			job.finish(busy());
+			return;
+		}
+		job.state = 'running';
+		job.started = now;
+		job.pcm = undefined;
+
+		let outcome: Outcome;
+		try {
+			const text = await engine.transcribe(pcm, job.language ? { language: job.language } : undefined);
+			const work = (performance.now() - job.started) / 1000;
+			this.#cost.observe(job.seconds, work);
+			this.#counts.done++;
+			this.#counts.audioSeconds += job.seconds;
+			this.#counts.waitSeconds += (job.started - job.arrived) / 1000;
+			this.#counts.workSeconds += work;
+			outcome = { text };
+		} catch (error) {
+			this.#log(`stt: a transcription failed: ${firstLine(error)}`);
+			outcome = failed();
+		}
+		this.#end(job);
+		job.finish(outcome);
+	}
+
+	/** A job is over, however it went: its recording is let go of, and it is forgotten. */
+	#end(job: Job): void {
+		job.state = 'done';
+		job.pcm = undefined;
+		this.#jobs.delete(job.id);
+		job.onEnd?.();
+	}
+
+	/** One line of counts and timings for the log, over every request since the last such line; none if there were none. */
+	summarise(): void {
+		const c = this.#counts;
+		if (c.done + c.failed + c.busy + c.limited + c.refused + c.gone === 0) return;
+		this.#counts = emptyCounts();
+		const each = (total: number): string => (c.done ? (total / c.done).toFixed(1) : '0');
+		this.#log(
+			`stt: ${c.done} transcribed (${Math.round(c.audioSeconds)} s of audio; each waited ${each(c.waitSeconds)} s ` +
+				`and took ${each(c.workSeconds)} s), ${c.busy} busy, ${c.limited} over their share, ${c.refused} refused, ` +
+				`${c.failed} failed, ${c.gone} left; ${this.#cost.cost.toFixed(3)} s of work per second of audio`
+		);
+	}
+}
+
+/** Reads what is left of a request's upload and keeps none of it. */
+async function drain(request: Request): Promise<void> {
+	if (request.bodyUsed || !request.body) return;
+	try {
+		const reader = request.body.getReader();
+		while (!(await reader.read()).done);
+	} catch {
+		// The client left, or sent more than the server reads at all: either way there is nothing more to wait for
+	}
+}
+
+/** The form's fields, checked. The upload is read here, whole. */
+async function readForm(
+	request: Request,
+	maxBodyBytes: number
+): Promise<{ file: Blob; format: Format; language: string | undefined }> {
+	const type = request.headers.get('content-type') ?? '';
+	if (!type.toLowerCase().startsWith('multipart/form-data')) {
+		throw badRequest('Send the recording as multipart/form-data.', 'not_multipart');
+	}
+	const length = request.headers.get('content-length');
+	if (length !== null && Number(length) > maxBodyBytes) throw tooLarge(maxBodyBytes);
+
+	let form: FormData;
+	try {
+		form = await request.formData();
+	} catch {
+		if (request.signal.aborted) throw GONE;
+		throw badRequest('The form could not be read.', 'bad_form');
+	}
+
+	const format = text(form, 'response_format') ?? 'json';
+	if (!(FORMATS as readonly string[]).includes(format)) {
+		throw badRequest('response_format must be json, text or verbose_json.', 'unsupported_response_format');
+	}
+	const file = form.get('file');
+	if (file === null) throw badRequest('The recording is missing: send it as "file".', 'missing_file');
+	if (typeof file === 'string') throw badRequest('"file" must be a WAV file.', 'unsupported_audio');
+	// A body without a Content-Length was not measured above
+	if (file.size > maxBodyBytes) throw tooLarge(maxBodyBytes);
+
+	return { file, format: format as Format, language: languageOf(text(form, 'language')) };
+}
+
+const text = (form: FormData, name: string): string | undefined => {
+	const value = form.get(name);
+	return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+};
+
+/**
+ * `language` as the engine takes it: one of its own (ISO 639-1; "en-US" counts as "en"), or none, which lets it
+ * detect the language. A language it does not know is not an error: the device sends whatever its settings say.
+ */
+function languageOf(value: string | undefined): string | undefined {
+	const code = value?.toLowerCase().split(/[-_]/)[0];
+	return (LANGUAGES as readonly string[]).includes(code ?? '') ? code : undefined;
+}
+
+function answer(format: Format, transcript: string, language: string | undefined, seconds: number): Response {
+	const headers = { 'cache-control': 'no-store' };
+	if (format === 'text') {
+		return new Response(`${transcript}\n`, { headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' } });
+	}
+	if (format === 'verbose_json') {
+		return Response.json(
+			{ task: 'transcribe', ...(language ? { language } : {}), duration: Math.round(seconds * 1000) / 1000, text: transcript },
+			{ headers }
+		);
+	}
+	return Response.json({ text: transcript }, { headers });
+}
+
+/** An error as one short line for the log. */
+function firstLine(error: unknown): string {
+	const message = error instanceof Error ? error.message : String(error);
+	return message.split('\n')[0].slice(0, 200);
+}
