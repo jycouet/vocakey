@@ -38,13 +38,14 @@ const outcome = (call: Promise<string>): Promise<unknown> =>
 describe('the slots', () => {
 	test('each takes a clip at a time, and the rest wait in the order they came', async () => {
 		const engine = await load();
-		const lengths = [1, 1.1, 0.2, 0.3, 0.4];
+		// The first takes 50 ms and the second 200: the three behind them are all through before the second is
+		const lengths = [1, 4, 0.2, 0.3, 0.4];
 		const texts = await Promise.all(lengths.map((seconds) => engine.transcribe(clip(seconds), { language: 'de' })));
 		const threads = texts.map((text) => Number(text.at(-1)));
 		expect(texts).toEqual(lengths.map((seconds, i) => standInText(Math.round(seconds * 16000), 'de', threads[i])));
-		// The first two got a thread each; the third the one that was free first, which is the first's
+		// The first two got a thread each; the rest the one that was free first, which is the first's
 		expect(new Set(threads.slice(0, 2)).size).toBe(2);
-		expect(threads[2]).toBe(threads[0]);
+		expect(threads.slice(2)).toEqual([threads[0], threads[0], threads[0]]);
 	});
 
 	test('a language that is not one of the model\'s is left to it', async () => {
@@ -74,7 +75,8 @@ describe('the slots', () => {
 	test('a clip aborted before its turn never starts, and one aborted before the call is refused', async () => {
 		const engine = await load({}, 1);
 		const client = new AbortController();
-		const first = engine.transcribe(clip(1));
+		// 8 s: 80 steps of 5 ms, so the thread is busy for 400 ms
+		const first = engine.transcribe(clip(8));
 		const waiting = outcome(engine.transcribe(clip(2), { signal: client.signal }));
 		const after = engine.transcribe(clip(0.5));
 		// the reason the caller gave is what its call fails with
@@ -82,11 +84,11 @@ describe('the slots', () => {
 		const asked = performance.now();
 		client.abort(reason);
 		expect(await waiting).toBe(reason);
-		// at once: it held no thread
-		expect(performance.now() - asked).toBeLessThan(20);
+		// at once, long before the thread is free: it held none
+		expect(performance.now() - asked).toBeLessThan(200);
 		expect(await outcome(engine.transcribe(clip(1), { signal: client.signal }))).toBe(reason);
 		// the others are transcribed as if it had never been there
-		expect(await first).toBe(standInText(16000, null, 0));
+		expect(await first).toBe(standInText(128000, null, 0));
 		expect(await after).toBe(standInText(8000, null, 0));
 	});
 
@@ -147,7 +149,7 @@ describe('the slots', () => {
 	});
 
 	test('a thread whose model cannot be released is ended all the same: close() is not left waiting', async () => {
-		const engine = await load({ closeThrows: true }, 2);
+		const engine = await load({ closeThrows: true }, 1);
 		expect(await engine.transcribe(clip(0.1))).toBe(standInText(1600, null, 0));
 		const pending = outcome(engine.transcribe(clip(1)));
 		const asked = performance.now();

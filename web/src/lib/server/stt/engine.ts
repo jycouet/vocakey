@@ -78,7 +78,8 @@ export async function loadEngine(
 		slot.clip = clip;
 		// The copy is the worker's to keep: the caller's samples stay the caller's, and a view into a larger buffer
 		// does not take the whole buffer along. A WAV file goes as it is, for the worker to convert.
-		const audio = clip.audio instanceof Float32Array ? clip.audio.slice() : { ...clip.audio, bytes: clip.audio.bytes.slice() };
+		const given = clip.audio;
+		const audio = given instanceof Float32Array ? given.slice() : { ...given, bytes: given.bytes.slice() };
 		const buffer = audio instanceof Float32Array ? audio.buffer : audio.bytes.buffer;
 		const id = nextId++;
 		clip.abandon = () => slot.worker.postMessage({ type: 'abort', id } satisfies Request);

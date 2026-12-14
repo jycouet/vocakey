@@ -130,7 +130,9 @@ test('a stop while a file is on its way: the download ends there and leaves noth
 		(error: unknown) => error
 	);
 	// Its first bytes are on the disk, under its temporary name
-	while (!leftovers().some((name) => fs.statSync(path.join(dir, name)).size > 0)) await Bun.sleep(5);
+	const arrived = (): boolean =>
+		leftovers().some((name) => name.startsWith(STALLING) && (fs.statSync(path.join(dir, name), { throwIfNoEntry: false })?.size ?? 0) > 0);
+	while (!arrived()) await Bun.sleep(5);
 	const asked = performance.now();
 	stop.abort();
 	expect(await ended).toBeInstanceOf(Error);

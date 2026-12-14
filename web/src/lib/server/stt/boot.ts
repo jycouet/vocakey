@@ -57,7 +57,8 @@ export function startStt(settings: SttSettings, options: StartOptions = {}): Stt
 	const retrySeconds = options.retrySeconds ?? ((attempt: number) => Math.min(300, 10 * 2 ** attempt));
 	const service = new SttService(settings.service, { log });
 	const stop = new AbortController();
-	const booting = boot(service, settings, log, retrySeconds, options.modules ?? engineModules, stop.signal).catch(() => {});
+	const modules = options.modules ?? engineModules;
+	const booting = boot(service, settings, log, retrySeconds, modules, stop.signal).catch(() => {});
 	slot[KEY] = { service, stop, booting };
 	return service;
 }

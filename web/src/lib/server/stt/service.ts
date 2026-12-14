@@ -227,7 +227,7 @@ export class SttService {
 		return { ready: this.#engine !== undefined && this.#queue !== undefined, running, waiting };
 	}
 
-	/** Seconds of work for one second of audio, as measured so far. */
+	/** Seconds of work for one second of audio, as estimated now. */
 	get cost(): number {
 		return this.#cost.cost;
 	}
@@ -372,7 +372,9 @@ export class SttService {
 	 * is converted by the engine, on the thread that transcribes it, when the job's turn has come: that is work
 	 * (wav.ts), and this thread also serves the website.
 	 */
-	async #take(request: Request): Promise<{ audio: WavClip; seconds: number; format: Format; language: string | undefined }> {
+	async #take(
+		request: Request
+	): Promise<{ audio: WavClip; seconds: number; format: Format; language: string | undefined }> {
 		const config = this.config;
 		const { file, format, language } = await readForm(request, config.maxBodyBytes);
 		const bytes = new Uint8Array(await file.arrayBuffer());

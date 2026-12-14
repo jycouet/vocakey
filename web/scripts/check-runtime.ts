@@ -17,7 +17,11 @@ import { isMainThread, parentPort, Worker } from 'node:worker_threads';
 
 const varint = (value: number): number[] => (value < 128 ? [value] : [(value & 127) | 128, ...varint(value >>> 7)]);
 const number = (field: number, value: number): number[] => [...varint(field << 3), ...varint(value)];
-const bytes = (field: number, payload: number[]): number[] => [...varint((field << 3) | 2), ...varint(payload.length), ...payload];
+const bytes = (field: number, payload: number[]): number[] => [
+	...varint((field << 3) | 2),
+	...varint(payload.length),
+	...payload
+];
 const text = (field: number, value: string): number[] => bytes(field, [...new TextEncoder().encode(value)]);
 
 /** ValueInfoProto: a name, and its type: a tensor (1) of floats (elem_type 1) with one dimension of 2. */
@@ -77,7 +81,7 @@ if (!isMainThread) {
 				void worker.terminate();
 			});
 			worker.on('error', (error) => reject(new Error(`on a worker thread: ${reason(error)}`)));
-			worker.on('exit', (code) => reject(new Error(`on a worker thread: it ended with code ${code} and no answer`)));
+			worker.on('exit', (code) => reject(new Error(`on a worker thread: it ended (${code}) without an answer`)));
 		});
 		console.log(`check-runtime: ONNX Runtime ${version} runs a model on ${where}, here and on a worker thread`);
 	} catch (error) {
