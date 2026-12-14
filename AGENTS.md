@@ -453,8 +453,10 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   byte now and then would otherwise hold a connection for as long as it liked, and without the key at no cost.
 - **Nothing of a request is kept**, and that is the service's promise: the recording is in memory until its job ends,
   the transcript goes into the response and nowhere else, an address is remembered only while it has a request in
-  flight. The log gets one line of counts and timings every five minutes, and never an address, a recording, a
-  transcript or a header. Do not add a log line per request.
+  flight. The log gets one line for each transcription, by the owner's decision: when (UTC), how many seconds of
+  audio, how long it took and how long it waited (`stt: 2026-12-14T13:05:12Z transcribed 4.5 s of audio in 0.31 s
+  (waited 0.0 s)`), and a line when one fails. Never an address, a recording, a transcript, the language or a header,
+  and no line for a request that was refused.
 - **The engine** is behind `types.ts`'s `Engine` (below). `STT_ENGINE=onnx` (the default) downloads the model into
   `MODEL_DIR` if it is not there (`model.ts`) and loads it (`engine.ts`); `mock` answers a fixed text after a wait in
   proportion to the audio, and is the default under `bun run dev` and what the server's own tests run. The server

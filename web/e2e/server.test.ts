@@ -7,6 +7,9 @@ import { VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
 import { AUTH, deviceBody, KEY, makeWav, until } from '../tests/helpers.ts';
 import { BUILD, form, health, serve, type Site } from './site.ts';
 
+/** The line each transcription leaves in the log, and nothing else of it. */
+const TRANSCRIBED = /^stt: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ transcribed \d+\.\d s of audio in \d+\.\d\d s \(waited \d+\.\d s\)$/;
+
 const ONE_SECOND = makeWav({ seconds: 1 });
 
 describe('the API on the built server', () => {
@@ -164,11 +167,13 @@ describe('the API on the built server', () => {
 		expect((await fetch(`${site.origin}/nothing-here/`)).status).toBe(404);
 	});
 
-	test('the log has no request in it', async () => {
+	test('the log has a line for each transcription and nothing else of a request', async () => {
 		const lines = site.log().trim().split('\n');
-		expect(lines.length).toBe(2);
 		expect(lines[0]).toStartWith('Listening on ');
 		expect(lines[1]).toMatch(/^stt: ready after [\d.]+ s: mock engine, 1 at a time$/);
+		const rest = lines.slice(2);
+		expect(rest.length).toBeGreaterThan(0);
+		for (const line of rest) expect(line).toMatch(TRANSCRIBED);
 	});
 });
 
@@ -243,7 +248,7 @@ describe('the queue, one address and a client that leaves', () => {
 
 	test('the log has no address in it', () => {
 		for (const address of ['203.0.113.5', '198.51.100', '2001:db8', '192.0.2.']) expect(site.log()).not.toContain(address);
-		expect(site.log().trim().split('\n').length).toBe(2);
+		for (const line of site.log().trim().split('\n').slice(2)) expect(line).toMatch(TRANSCRIBED);
 	});
 
 	test('a client that hangs up while it waits leaves the queue', async () => {
@@ -315,7 +320,10 @@ describe("the queue's limit, on the built server", () => {
 			});
 			expect((await post(40, makeWav({ seconds: 0.05 }))).status).toBe(200);
 			expect(others).toEqual([]);
-			expect(site.log().trim().split('\n').length).toBe(2);
+			// The refusals and the hang-ups leave nothing; the one transcription its line
+			const lines = site.log().trim().split('\n').slice(2);
+			expect(lines.length).toBe(1);
+			expect(lines[0]).toMatch(TRANSCRIBED);
 		} finally {
 			await site.stop();
 		}

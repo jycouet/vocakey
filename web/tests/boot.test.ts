@@ -42,8 +42,9 @@ describe('startStt', () => {
 		expect((await service.handle(formRequest(makeWav()), 'a')).status).toBe(503);
 		await until(() => service.health().ready);
 		expect((await service.handle(formRequest(makeWav()), 'a')).status).toBe(200);
-		expect(logs.length).toBe(1);
+		expect(logs.length).toBe(2);
 		expect(logs[0]).toMatch(/^stt: ready after [\d.]+ s: mock engine, 1 at a time$/);
+		expect(logs[1]).toMatch(/^stt: \S+Z transcribed 1\.0 s of audio in [\d.]+ s \(waited [\d.]+ s\)$/);
 		// The mock needs neither the model nor the engine
 		expect(calls).toEqual([]);
 	});
