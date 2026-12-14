@@ -579,7 +579,7 @@ textarea:focus {
   background: var(--c);
 }
 .pf {
-  margin: 0 -8px;
+  margin: 0 -8px 24px;
   padding: 4px 8px 16px;
   border-radius: 28px;
   background: #1b1c1f;
