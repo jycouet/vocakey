@@ -94,7 +94,7 @@ export function chapterAt(t: number): number {
 
 /** Words come in over this long, rising this far (px), and go over this long, ending this long before the next beat. */
 const ENTER = 0.6;
-const RISE = 36;
+const RISE = 44;
 const EXIT = 0.35;
 const EXIT_GAP = 0.05;
 /** The line under a headline comes a little after it, as on the home page's hero. */

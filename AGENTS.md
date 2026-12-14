@@ -315,24 +315,24 @@ on every screen, the distance the picture is taken from.
 
 The promo video, `web/static/media/vocakey-promo.mp4` (1920 × 1080, 30 fps, 30 s; committed, linked from no page), is
 filmed from the `/promo/` page by `web/scripts/promo-video.mjs` (Playwright and ffmpeg, as for the share video; a few
-minutes). It tells the home page's story with the site's own parts: the 3D device in the stage's landscape framing,
-the real screen frames, the chat card and the display face, then an end card in the share image's composition. What it
-says is `copy.text.promo` in `copy.ts`, per beat; when, and which chapter the 3D story is in meanwhile, is `BEATS` in
-`web/src/lib/promo.ts`. A story beat must last as long as its chapter's screen scene, the last one counted only up to
-where the story's device starts to fade (`DIP_OUT` before the end card): the page checks that against the
-frames' manifest before it films, and the build checks that the story's beats are its chapters in order (a chapter
-added, removed or reordered between them stops `npm run build` until `BEATS` follows). Open `/promo/` on the dev server
-to watch it play with the frames it will be filmed with (`?t=S` opens it paused at S seconds), and `--still S` films
-one frame. Every frame is the same on every run, and the same filmed in order or reached by fast-forward: the stage is
-stepped a frame at a time (`StageOptions.manual` and `StageHandle.advance()`; a manual stage ignores the pointer), the
-screen player has every scene loaded first (`preload()`), the chat card is stepped too (`manual`, `advance()`), and the
-page's CSS and Svelte animations are held on the film's clock (`createAnimationClock()` in `promo.ts`, which also runs
-Svelte's transition hand-overs itself instead of leaving them to the browser's next frame). The soundtrack is silent
-until the owner supplies the music: `--music FILE` when filming, or with `--remux` on the existing video, without
-filming again. `--frames DIR` keeps the frames, and `--frames DIR --encode-only` encodes the ones already in it
-without filming: what to run after an encode that failed, which keeps its frames and says where. Film it again, and
-commit the video, whenever its words, its timing, or what it shows (the stage, the screen frames, the chat card, the
-sticker) change.
+minutes). It tells the home page's story with the site's own parts: the 3D device (placed by the page itself,
+`StageOptions.framing`, larger than the home page's layout rule has it), the real screen frames, the chat card and the
+display face, then an end card in the share image's composition. What it says is `copy.text.promo` in `copy.ts`, per
+beat; when, and which chapter the 3D story is in meanwhile, is `BEATS` in `web/src/lib/promo.ts`. A story beat must last
+as long as its chapter's screen scene, the last one counted only up to where the story's device starts to fade
+(`DIP_OUT` before the end card): the page checks that against the frames' manifest before it films, and the build checks
+that the story's beats are its chapters in order (a chapter added, removed or reordered between them stops `npm run
+build` until `BEATS` follows). Open `/promo/` on the dev server to watch it play with the frames it will be filmed with
+(`?t=S` opens it paused at S seconds), and `--still S` films one frame. Every frame is the same on every run, and the
+same filmed in order or reached by fast-forward: the stage is stepped a frame at a time (`StageOptions.manual` and
+`StageHandle.advance()`; a manual stage ignores the pointer), the screen player has every scene loaded first
+(`preload()`), the chat card is stepped too (`manual`, `advance()`), and the page's CSS and Svelte animations are held
+on the film's clock (`createAnimationClock()` in `promo.ts`, which also runs Svelte's transition hand-overs itself
+instead of leaving them to the browser's next frame). The soundtrack is silent until the owner supplies the music:
+`--music FILE` when filming, or with `--remux` on the existing video, without filming again. `--frames DIR` keeps the
+frames, and `--frames DIR --encode-only` encodes the ones already in it without filming: what to run after an encode
+that failed, which keeps its frames and says where. Film it again, and commit the video, whenever its words, its timing,
+or what it shows (the stage, the screen frames, the chat card, the sticker) change.
 
 The docs pages (`/docs/<slug>/`) render `docs/*.md` at build time (`web/src/lib/server/docs.ts`, with `marked`), so
 the Markdown stays the one source and reads the same on GitHub. Headings get GitHub's ids (`server/headings.js`, which

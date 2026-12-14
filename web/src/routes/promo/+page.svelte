@@ -1,9 +1,9 @@
 <!--
 	The promo video's set: scripts/promo-video.mjs films it, frame by frame, into static/media/vocakey-promo.mp4
 	(1920 × 1080, 30 fps, 30 s). It tells the home page's story with the home page's own parts: the 3D device playing
-	the real firmware's screens, in the stage's landscape framing; the chat card; the story's headlines in the display
-	face. Then an end card in the share image's composition (routes/og/): the device at rest on Ready, the price sticker
-	and the address. What it says and when is in #lib/promo.ts and copy.ts (copy.text.promo).
+	the real firmware's screens, large on the right; the chat card; the story's headlines in the display face, large on
+	the left. Then an end card in the share image's composition (routes/og/): the device at rest on Ready, the price
+	sticker and the address. What it says and when is in #lib/promo.ts and copy.ts (copy.text.promo).
 
 	Every frame is a function of its number. The story's stage and its screen (StageOptions.manual, advance()) and the
 	chat card (manual, advance()) are stepped exactly one frame at a time; the page's CSS and Svelte animations are held
@@ -22,7 +22,6 @@
 <script lang="ts">
 	import { flushSync, onMount } from 'svelte';
 	import { copy } from '#lib/copy.ts';
-	import { storyBox } from '#lib/layout.ts';
 	import {
 		BEATS,
 		DIP_IN,
@@ -45,7 +44,9 @@
 	import { createScreenPlayer } from '#lib/screen/player.ts';
 	import type { ScreenPlayer } from '#lib/screen/types.ts';
 	import { SITE } from '#lib/site.ts';
-	import { BOX_TEXT_END, framing } from '#lib/stage/framing.ts';
+	import { CASE } from '#lib/stage/device.ts';
+	import type { Framing } from '#lib/stage/framing.ts';
+	import { POSES } from '#lib/stage/poses.ts';
 	import { createStage, type StageHandle, type Sway } from '#lib/stage/stage.ts';
 	import { CHAPTERS } from '#lib/story.ts';
 	import ComputerCard from '#lib/components/ComputerCard.svelte';
@@ -56,15 +57,26 @@
 	const H = 1080;
 
 	/**
-	 * The home page's landscape layout at this size (layout.ts, stage/framing.ts): the words in the story box's text
-	 * column, from the page's gutter (72 px at this width: --gutter in styles/tokens.css) to where the column ends; the
-	 * device to its right, where the stage frames it.
+	 * The film's own composition, fuller than the home page's: at this size the home page's layout rule keeps to its
+	 * story box, 1560 px wide, and leaves wide margins. The words start at MARGIN; the device is larger and further
+	 * right, where the stages are told to put it (StageOptions.framing): its centre, and its height at its usual size
+	 * (a chapter's pose scales it, poses.ts). The Bluetooth chapter moves it left of there to make room for the laptop
+	 * (pair.ts).
 	 */
-	const BOX = storyBox(W);
-	const COLUMN = { left: BOX.left + 72, width: Math.round(BOX.left + BOX_TEXT_END * BOX.width - (BOX.left + 72)) };
-	const DEVICE = (() => {
-		const f = framing(W, H);
-		return { x: f.cx * W, y: f.cy * H, height: f.height * H };
+	const MARGIN = 112;
+	const DEVICE = { x: 1400, y: 540, height: 700 };
+	const FRAMING: Framing = {
+		landscape: true,
+		cx: DEVICE.x / W,
+		cy: DEVICE.y / H,
+		height: DEVICE.height / H,
+		maxWidth: 1
+	};
+	/** The words' column: from the margin to GAP short of the device at its widest (its largest pose, face on). */
+	const GAP = 64;
+	const COLUMN = (() => {
+		const widest = DEVICE.height * (CASE.w / CASE.h) * Math.max(...Object.values(POSES).map((p) => p.s));
+		return { left: MARGIN, width: Math.round(DEVICE.x - widest / 2 - GAP - MARGIN) };
 	})();
 	/** The price sticker on the case's corner in the hero pose, as on the home page and the share image. */
 	const STICKER = {
@@ -74,12 +86,16 @@
 	};
 
 	/** A headline's largest size, px; a longer one is set smaller, to fit the column (fitHeadlines). */
-	const HEADLINE_MAX = 168;
+	const HEADLINE_MAX = 212;
 	/** A beat with words alone is centred on the device; one with the chat card under it sits this far down. */
-	const TOP_WITH_CARD = 196;
-	/** The chat card (ComputerCard.svelte) at this scale, so its type reads in a video: under the words, at the bottom. */
-	const CARD_SCALE = 1.6;
-	const CARD_BOTTOM = 84;
+	const TOP_WITH_CARD = 168;
+	/**
+	 * The chat card (ComputerCard.svelte) at its home page width (px) and at this scale, so its type reads in a video:
+	 * under the words, at the bottom.
+	 */
+	const CARD_WIDTH = 420;
+	const CARD_SCALE = 1.85;
+	const CARD_BOTTOM = 72;
 	/** The site's address, for the last beat. */
 	const ADDRESS = new URL(SITE).host;
 
@@ -232,8 +248,14 @@
 		async function setup(): Promise<void> {
 			// Both are waited for, whatever became of the other (allSettled): one that was built is never left behind
 			const built = await Promise.allSettled([
-				createStage(hostA, { player: a, getChapter: () => chapter, reducedMotion: false, manual: true }),
-				createStage(hostB, { player: b, getChapter: () => 0, reducedMotion: true, manual: true, sway })
+				createStage(hostA, {
+					player: a,
+					getChapter: () => chapter,
+					reducedMotion: false,
+					manual: true,
+					framing: FRAMING
+				}),
+				createStage(hostB, { player: b, getChapter: () => 0, reducedMotion: true, manual: true, sway, framing: FRAMING })
 			]);
 			const [sa, sb] = built.map((r) => (r.status === 'fulfilled' ? r.value : null));
 			const broken = built.find((r): r is PromiseRejectedResult => r.status === 'rejected');
@@ -364,8 +386,18 @@
 			data-error={failed || null}
 			style:scale={fit === 1 ? null : fit}
 		>
-			<div class="stage" bind:this={hostA} style:opacity={storyShown} style:visibility={storyShown > 0 ? null : 'hidden'}></div>
-			<div class="stage" bind:this={hostB} style:opacity={endShown} style:visibility={endShown > 0 ? null : 'hidden'}></div>
+			<div
+				class="stage"
+				bind:this={hostA}
+				style:opacity={storyShown}
+				style:visibility={storyShown > 0 ? null : 'hidden'}
+			></div>
+			<div
+				class="stage"
+				bind:this={hostB}
+				style:opacity={endShown}
+				style:visibility={endShown > 0 ? null : 'hidden'}
+			></div>
 
 			<div
 				class="price"
@@ -413,7 +445,7 @@
 				class="card-slot"
 				style:left="{COLUMN.left}px"
 				style:bottom="{CARD_BOTTOM}px"
-				style:width="{COLUMN.width / CARD_SCALE}px"
+				style:width="{CARD_WIDTH}px"
 				style:scale={CARD_SCALE}
 			>
 				{#if playerA}
@@ -486,8 +518,8 @@
 
 	.wordmark {
 		position: absolute;
-		top: 76px;
-		font-size: 60px;
+		top: 60px;
+		font-size: 76px;
 		letter-spacing: var(--display-tracking-small);
 		line-height: 1;
 	}
@@ -512,24 +544,24 @@
 		white-space: nowrap;
 	}
 	.body {
-		margin-top: 30px;
+		margin-top: 36px;
 		color: var(--ink-2);
-		font-size: 42px;
+		font-size: 54px;
 		line-height: 1.2;
 		letter-spacing: -0.01em;
 		text-wrap: balance;
 	}
-	/* The address as the site's buttons are drawn (InstallSection.svelte), at twice their size */
+	/* The address as the site's buttons are drawn (InstallSection.svelte), at a little over twice their size */
 	.address {
 		display: inline-flex;
 		align-items: center;
-		height: 96px;
-		margin-top: 44px;
-		padding: 0 46px;
+		height: 120px;
+		margin-top: 52px;
+		padding: 0 58px;
 		border-radius: 999px;
 		background: var(--ink);
 		color: var(--paper);
-		font-size: 40px;
+		font-size: 50px;
 		font-weight: 600;
 		letter-spacing: -0.005em;
 	}

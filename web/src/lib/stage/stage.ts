@@ -30,7 +30,7 @@ import type { ScreenPlayer } from '#lib/screen/types.ts';
 import { buildCable } from './cable.ts';
 import { CASE, buildDevice } from './device.ts';
 import { studioEnvironment } from './environment.ts';
-import { framing } from './framing.ts';
+import { framing, type Framing } from './framing.ts';
 import { buildHalo } from './halo.ts';
 import { buildLaptop, type LinkStatus } from './laptop.ts';
 import { LAPTOP_AT, pairLayout, type PairLayout } from './pair.ts';
@@ -64,6 +64,12 @@ export interface StageOptions {
 	 * it a frame at a time.
 	 */
 	manual?: boolean;
+	/**
+	 * Where the device sits in the stage and how large, in place of the layout rule (framing.ts): only the promo
+	 * video's set passes this (routes/promo/), whose composition is its own. The Bluetooth chapter still fits the device
+	 * and the laptop between the layout rule's text column and the stage's right edge (pair.ts).
+	 */
+	framing?: Framing;
 	/**
 	 * The page shows the placeholder (DevicePlaceholder.svelte) until the first frame: the camera starts at
 	 * INTRO_DISTANCE, where the placeholder was rendered from. Without it the camera is at the layout's distance
@@ -351,7 +357,7 @@ function startStage(
 		renderer.setPixelRatio(Math.min(ratio, coarse ? 1.75 : 2));
 		renderer.setSize(width, height, false);
 
-		const f = framing(width, height);
+		const f = opts.framing ?? framing(width, height);
 		const aspect = width / height;
 		const tanHalf = Math.tan((FOV * DEG) / 2);
 		// Far enough that the device is f.height of the stage tall, and no wider than f.maxWidth of it.
