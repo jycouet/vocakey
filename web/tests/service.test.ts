@@ -289,12 +289,34 @@ describe('the queue', () => {
 	});
 
 	test('what a second of audio costs is measured from the jobs that finished', async () => {
-		const { s } = await start({ costSeed: 5 }, { cost: 0.02 });
-		expect(s.cost).toBe(5);
-		for (let i = 0; i < 12; i++) await s.handle(formRequest(makeWav({ seconds: 2 })), 'a');
-		// Each took some 40 ms for 2 s of audio
-		expect(s.cost).toBeLessThan(0.5);
+		const { s } = await start({ costSeed: 0.08 }, { cost: 0.02 });
+		expect(s.cost).toBe(0.08);
+		// Each takes some 40 ms for 2 s of audio. The first moves the estimate by the most one measurement may
+		await s.handle(formRequest(makeWav({ seconds: 2 })), 'a');
+		expect(s.cost).toBeCloseTo(0.072, 4);
+		for (let i = 0; i < 14; i++) await s.handle(formRequest(makeWav({ seconds: 2 })), 'a');
+		expect(s.cost).toBeLessThan(0.04);
 		expect(s.cost).toBeGreaterThan(0.015);
+	});
+
+	test('recordings too short to hold a word are not measured: they cannot talk the estimate down', async () => {
+		const { s, engine } = await start({ costSeed: 0.3 });
+		// 50 ms each, answered in no time: counted, 25 of them made a second of audio cost 0.001 s
+		for (let i = 0; i < 25; i++) expect((await s.handle(formRequest(makeWav({ seconds: 0.05 })), 'a')).status).toBe(200);
+		for (let i = 0; i < 5; i++) expect((await s.handle(formRequest(makeWav({ seconds: 0.9 })), 'a')).status).toBe(200);
+		expect(engine.peak).toBe(1);
+		expect(s.cost).toBe(0.3);
+	});
+
+	test('a few slow transcriptions cannot shut an idle server', async () => {
+		// The host is busy: a second of audio takes half a second, where 0.06 s was expected and 0.2 s is the deadline
+		const { s } = await start({ costSeed: 0.06, deadlineSeconds: 0.2 }, { cost: 0.5 });
+		for (let i = 0; i < 2; i++) expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
+		// Each moved the estimate by a fifth at most. Taken as they came (0.5), they made it 0.22: past the deadline
+		// for any recording at all, on a server with nothing to do, and for good
+		expect(s.cost).toBeCloseTo(0.06 * 1.2 * 1.2, 3);
+		expect(s.health()).toEqual({ ready: true, running: 0, waiting: 0 });
+		expect((await s.handle(formRequest(makeWav({ seconds: 0.2 })), 'a')).status).toBe(200);
 	});
 });
 
@@ -469,18 +491,17 @@ describe('refusing early', () => {
 	});
 
 	test('when not even an empty recording could make it, the upload is not looked at', async () => {
-		// The jobs under way were let in while a second of audio was thought to cost 0.01 s. Then one finishes and
-		// shows that it costs far more: the two long ones now look like 4 s and more each, past the 2 s deadline
-		const { s } = await start({ costSeed: 0.01, deadlineSeconds: 2 }, { cost: 0.01, minMs: 150 });
-		const long = makeWav({ seconds: 100 });
-		const first = s.handle(formRequest(long), 'a');
+		// The long recording was let in while a second of audio was thought to cost 0.1 s: 8.8 s of work, after the
+		// short one's 0.1 s. Then the short one finishes and shows that it costs more (0.2 s, which counts as 0.12):
+		// the long one, under way by then, looks like 10.6 s, past the 10 s deadline
+		const { s } = await start({ slots: 1, costSeed: 0.1, deadlineSeconds: 10 }, { minMs: 200 });
 		const short = s.handle(formRequest(ONE_SECOND), 'x');
-		await until(() => s.health().running === 2);
-		const second = s.handle(formRequest(long), 'b');
+		await until(() => s.health().running === 1);
+		const long = s.handle(formRequest(makeWav({ seconds: 88 })), 'a');
 		await until(() => s.health().waiting === 1);
 		expect((await short).status).toBe(200);
-		await until(() => s.health().running === 2);
-		expect(s.cost).toBeGreaterThan(0.03);
+		await until(() => s.health().running === 1);
+		expect(s.cost).toBeCloseTo(0.12, 3);
 
 		// Not a form that can be read: had it been looked at, the answer would be 400
 		const upload = new Request(API, {
@@ -492,7 +513,7 @@ describe('refusing early', () => {
 		expect((await errorOf(refused)).code).toBe('server_busy');
 		// Read to its end and thrown away, so that the client is not cut off while it sends
 		expect(upload.bodyUsed).toBe(true);
-		for (const response of [await first, await second]) expect(response.status).toBe(200);
+		expect((await long).status).toBe(200);
 	});
 });
 

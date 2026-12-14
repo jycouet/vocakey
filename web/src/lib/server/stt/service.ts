@@ -41,7 +41,7 @@ export interface SttConfig {
 	perAddress: number;
 	/** A request must be answered this many seconds after it arrived, or is refused. */
 	deadlineSeconds: number;
-	/** Seconds of work for one second of audio, until it has been measured. */
+	/** Seconds of work for one second of audio: until it is measured, and again when it has not been for a while. */
 	costSeed: number;
 	/** The longest recording, in seconds of audio. */
 	maxAudioSeconds: number;
@@ -379,6 +379,7 @@ export class SttService {
 			const options = { signal: job.signal, ...(job.language ? { language: job.language } : {}) };
 			const text = await engine.transcribe(pcm, options);
 			const work = (performance.now() - job.started) / 1000;
+			// (the estimate takes no measurement from a recording too short to give one: estimate.ts)
 			this.#cost.observe(job.seconds, work);
 			this.#counts.done++;
 			this.#counts.audioSeconds += job.seconds;

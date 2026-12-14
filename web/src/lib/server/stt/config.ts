@@ -10,8 +10,9 @@
 //   STT_PER_IP       requests one address may have in flight. Default 2.
 //   STT_DEADLINE_S   a request that would not be answered within this many seconds is refused at once. Default 50:
 //                    the device stops waiting at 60 (STT_TIMEOUT_MS, main/stt_client.c).
-//   STT_COST_SEED    seconds of work for a second of audio, until the server has measured it. Default 0.3: the
-//                    engine measured 0.15 on an M3 and 0.20 to 0.25 in a 2-core linux/arm64 container, a slot each
+//   STT_COST_SEED    seconds of work for a second of audio, until the server has measured it, and what its
+//                    estimate goes back to while nothing is measured (estimate.ts). Default 0.3: the engine
+//                    measured 0.15 on an M3 and 0.20 to 0.25 in a 2-core linux/arm64 container, a slot each
 //                    (scripts/stt-bench.ts), so 0.3 errs towards refusing.
 //   STT_MOCK_COST    the mock engine's wait, in seconds for a second of audio. Default 0.05.
 //   STT_MOCK_TEXT    what the mock engine answers.
