@@ -9,8 +9,8 @@
 //
 // - Cache-Control: no-cache on the pages, manifest.json, the firmware and every other file, so that each is asked
 //   about again; "public, max-age=31536000, immutable" on /_app/immutable/ alone.
-// - The .br and .gz copies: every text file of the site has both, each is sent to a client that takes it, as it is on
-//   disk, with Vary: Accept-Encoding and an ETag of its own; a client that takes neither gets the file.
+// - The .br and .gz copies: every file of a kind the build compresses has both, each is sent to a client that takes
+//   it, as it is on disk, with Vary: Accept-Encoding and an ETag of its own; a client that takes neither gets the file.
 // - charset=utf-8 on every text type. No Server and no X-Powered-By header on anything.
 // - A page without its closing slash goes to the one with it, by a path alone: no scheme, no host.
 // - A page answers 304 to its own ETag, and HEAD without a body. A path that is nothing answers 404.
@@ -35,7 +35,10 @@ const BUILD = path.join(WEB, 'build');
 const BASE = process.env.BASE_PATH ?? '';
 const NEED_FIRMWARE = flag('--firmware');
 
-const TEXT = /\.(html|css|js|mjs|json|svg|txt|xml|webmanifest)$/;
+/** Files that are text, and must say utf-8. */
+const TEXT = /\.(html|css|js|mjs|json|svg|txt|xml|md|webmanifest)$/;
+/** Files the build makes .br and .gz copies of: SvelteKit's own list (builder.compress). */
+const COPIED = /\.(html|js|mjs|json|css|svg|xml|wasm|txt|md|mdx)$/;
 /** The longest a transcription may keep a connection silent, in seconds: STT_DEADLINE_S and as long again. */
 const MIN_IDLE_S = 100;
 /** A recording is 3.84 MB at most; the API itself refuses over 4 MiB. */
@@ -138,7 +141,7 @@ async function checkFile(
 	options: { text?: boolean; needCopies?: boolean } = {}
 ): Promise<void> {
 	const text = options.text ?? TEXT.test(file);
-	const needCopies = options.needCopies ?? text;
+	const needCopies = options.needCopies ?? COPIED.test(file);
 	const disk = new Uint8Array(fs.readFileSync(file));
 	const plain = await ask(pathname);
 	if (plain.status !== 200) return fail(`${pathname}: ${plain.status}`);
