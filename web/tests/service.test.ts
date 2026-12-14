@@ -1032,6 +1032,21 @@ describe('stopping, at an awkward moment', () => {
 		await first;
 		expect(logs).toEqual([]);
 	});
+
+	test('when the engine will not close: the queue is stopped all the same, and the stop says so', async () => {
+		const { s, engine } = await start();
+		const close = engine.close.bind(engine);
+		engine.close = async () => {
+			await close();
+			throw new Error('a thread would not stop');
+		};
+		expect(await s.queueFile()).toBe('');
+		await expect(s.stop()).rejects.toThrow('a thread would not stop');
+		service = undefined;
+		// (a queue that is there says '' for where it is kept)
+		expect(await s.queueFile()).toBeUndefined();
+		expect(s.health().ready).toBe(false);
+	});
 });
 
 describe('the key', () => {

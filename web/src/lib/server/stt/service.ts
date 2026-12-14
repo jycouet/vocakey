@@ -187,11 +187,15 @@ export class SttService {
 		}
 		const engine = this.#engine;
 		this.#engine = undefined;
-		await engine?.close();
-		// A queue that is still starting stops by itself when it has started (#startQueue)
-		await this.#starting?.catch(() => {});
-		await this.#queue?.stop();
-		this.#queue = undefined;
+		try {
+			await engine?.close();
+		} finally {
+			// Whether or not the engine closed. A queue that is still starting stops by itself when it has started
+			// (#startQueue)
+			await this.#starting?.catch(() => {});
+			await this.#queue?.stop();
+			this.#queue = undefined;
+		}
 	}
 
 	/** GET /v1/health: whether requests are taken, and how many are being transcribed and waiting. Nothing else. */

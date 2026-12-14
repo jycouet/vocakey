@@ -129,6 +129,51 @@ describe('stopStt', () => {
 		expect(logs.filter((line) => line.includes('failed'))).toEqual([]);
 	});
 
+	test('a stop that fails is logged, never rejected, and the service is let go of all the same', async () => {
+		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), { log, modules });
+		await until(() => service.health().ready);
+		// The whole stop is done, and then it fails
+		const stop = service.stop.bind(service);
+		service.stop = async () => {
+			await stop();
+			throw new Error('the queue would not close\nand a second line that is not for the log');
+		};
+		// Not a rejection: a signal's handler has nobody to hand one to, and Bun would end the process on it
+		await stopStt();
+		expect(logs.at(-1)).toBe('stt: the stop failed: the queue would not close');
+		expect(sttService()).toBeUndefined();
+		// Nothing is left to stop, and a start makes a new service
+		await stopStt();
+		const again = startStt(sttSettings({ STT_ENGINE: 'mock' }), { log });
+		expect(again).not.toBe(service);
+		await until(() => again.health().ready);
+		expect((await again.handle(formRequest(makeWav()), 'a')).status).toBe(200);
+	});
+
+	test('a stop that fails while the engine still loads still waits for it, and closes it', async () => {
+		let closed = false;
+		const slow = async (): Promise<EngineModules> => ({
+			ensureModel: async () => {},
+			loadEngine: async () => {
+				await Bun.sleep(60);
+				const loaded = new MockEngine();
+				loaded.close = async () => void (closed = true);
+				return loaded;
+			}
+		});
+		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), { log, modules: slow });
+		const stop = service.stop.bind(service);
+		service.stop = async () => {
+			await stop();
+			throw new Error('the queue would not close');
+		};
+		await Bun.sleep(10);
+		await stopStt();
+		expect(closed).toBe(true);
+		expect(logs).toEqual(['stt: the stop failed: the queue would not close']);
+		expect(sttService()).toBeUndefined();
+	});
+
 	test('while the engine still loads: the engine is closed as soon as it has', async () => {
 		let loaded: MockEngine | undefined;
 		let closed = false;

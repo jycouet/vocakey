@@ -560,7 +560,10 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   Nothing may end the process before `stopStt()` is done: a thread cut off in the middle of a model run crashes Bun.
   `stopStt()` is one stop however often it is called, and covers a start that is still under way: the queue that is
   starting is closed, the model's download is broken off (the stop signal goes into `ensureModel()`; what it had of
-  a file is removed), and an engine that is loading is closed when it has loaded.
+  a file is removed), and an engine that is loading is closed when it has loaded. It never rejects: nothing waits for
+  it at the signal, and Bun ends the process at once on a rejection that nobody handles. A stop that fails is logged
+  (`stt: the stop failed: ` and the error's first line), the start under way is still waited for, and the service is
+  let go of; the queue is stopped even when the engine would not close.
 
 Its settings, all from the environment (`stt/config.ts`; a value that cannot be used stops the server at its start):
 `STT_ENGINE`, `MODEL_DIR` (`./.model`; `/data/model` in the image), `STT_SLOTS` (1: transcriptions at a time),
