@@ -413,18 +413,30 @@ no task is due for 8 ms and nobody holds a power-management lock:
     `esp_bt_controller_deinit()`. Kept running through the sleep it costs
     18.4 mW at the cable (measured with a firmware that holds it by hand,
     `PERF_IMPROVEMENTS_REPORT_NEW.md`), and a board whose Bluetooth switch
-    was thrown off while it ran kept paying it: 59.5 mW at rest with Wi-Fi,
-    where the same board without the crystal would be at about 41. So switching
-    Bluetooth off shuts the whole stack down, the NimBLE host and then the
-    controller (`main/ble_kbd.c`; `core/btstack.c` has the rule), as a board
-    that starts with Bluetooth off never starts it; switching it on brings
-    both up again, by the start that power-on runs. A task of its own does
-    either, so that a stack that does not answer costs Bluetooth and not the
-    screens' worker.
-  - **Not yet run on the board.** Expected, and to be measured there: about
-    41 mW at rest with the stack shut down; the stack's 34 KB of internal RAM
-    back while it is; the paired computer reconnecting by itself from the
-    pairing in flash after an off and on.
+    was thrown off while it ran kept paying it: 59.5 mW at rest with Wi-Fi.
+    So switching Bluetooth off shuts the whole stack down, the NimBLE host
+    and then the controller (`main/ble_kbd.c`; `core/btstack.c` has the
+    rule), as a board that starts with Bluetooth off never starts it;
+    switching it on brings both up again, by the start that power-on runs. A
+    task of its own does either, so that a stack that does not answer costs
+    Bluetooth and not the screens' worker.
+  - **Measured with the stack shut down:** 42.5, 41.1 and 41.5 mW at the
+    cable, where the switch used to leave 59.5 (a bring-up build, switched
+    off by `radio ble 0`; dark, Battery saver on, Wi-Fi at one beacon in
+    three, 120 s windows). The windows between them, Bluetooth on and the Mac
+    connected, read 78.0, 81.7 and 72.4. Five more windows in a row with it
+    off read 40.3 to 43.5, Wi-Fi associated throughout at its 4.9 to 5.3
+    wake-ups a second.
+  - **The stack's internal RAM comes back, and the computer by itself.** Over
+    ten offs and ons each off gave 33 KB back and each on took 34, to the
+    same figures every time (184 KB free with it down, 150 with it up), and
+    the paired Mac was on an encrypted link again 0.3 to 1.3 s after each
+    on, from the pairing in flash, without being asked anything.
+  - **Not yet verified, the owner's steps:** the switch thrown on the
+    device's own screen and from the settings page, a dictation over
+    Bluetooth after an off and on, a board powered on with Bluetooth off
+    (expected at the same 41 mW: its stack is never started), and all of it
+    on the shipping build.
   - **It wakes more often than the link's latency says: the computer's
     channel map updates.** A Mac's link (15 ms, latency 22) needs 2.9 events
     a second at rest; measured, 3 to 9.5 wake-ups a second by the leg and

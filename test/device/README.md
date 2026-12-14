@@ -212,15 +212,26 @@ let go, and `radio ble 1` switches it on again. Nothing is stored and the settin
 the next restart starts as the settings say. Each waits for the work to be done, 5 s at most (`STILL AT IT` if it is
 not). The log says what each took: `ble: switched off: the stack gave back N KB internal; ...`, `ble: switched on:
 the stack took N KB internal; ...`, and after either `ble: the switch's task is done, N bytes of its stack never
-used`. Not yet run on the board: that the paired computer then reconnects by itself, and that what one gives back
-the other takes, are what the first session with it is to show.
+used`. On the board, over ten offs and ons: each off gave back 33 KB and each on took 34, to the same figures every
+time (184 KB free, largest block 82, with it off; 150 and 78 with it on); the task left 4,760 bytes or more of its
+stack unused in a stop and 2,376 in a start; and the paired Mac was on an encrypted link again 0.3 to 1.3 s after each
+on, with no pairing request. Not yet tried: the settings' own switch (the device's screen, the settings page), a
+dictation after an off and on, and a board powered on with Bluetooth off.
 
 - Several digits are several switches 20 ms apart, with the wait after the last: `radio ble 10` is on, and off again
-  on its heels, before the host's task has begun; `radio ble 1010` twice that.
+  on its heels, before the host's task has begun; `radio ble 1010` twice that. On the board `10`, `01`, `1010` and
+  `0101` each ended in the state of its last digit. A stop straight after a start (in `1010` and `0101`) logs
+  `E NimBLE: HCI wait for ack returned 19` and takes the 2 s the stop waits for the host, then ends as any other: not
+  a failure.
 - `radio ble fail STARTS [STOPS]` makes that many of the next starts and stops fail with nothing changed, as a start
   that finds no room in the internal heap and a host that will not begin to stop do. What follows is the real thing:
   the tries 1, 2, 4 ... s apart (`again in N s`), `diag`'s `ble did not start`, "Didn't start" on the device's
-  Bluetooth screen and "Bluetooth didn't start" on the settings page, and the link coming back when a try works.
+  Bluetooth screen and "Bluetooth didn't start" on the settings page, and the link coming back when a try works. On
+  the board: three failed starts were tried again after 1, 2 and 4 s, and Bluetooth was up 7.0 s after the first,
+  with `diag` and the screen saying so meanwhile; two failed stops after 1 and 2 s, off 3.0 s after the first, the
+  controller `asleep` between and not `SHUT DOWN`; and switched on while a stop was failing, it advertised again
+  and the Mac reconnected. The settings page's line was not looked at there: its end-to-end test has it, against
+  the mock device.
 
 ### USB typing (T1): shipping builds, in the acceptance session
 
