@@ -3,7 +3,8 @@
 // (engine.ts), it gives a clip up when the clip's signal aborts, with the signal's reason, once it has let go of the
 // clip (`letGoMs`: the real one first ends the model run it is in), and close() fails the clips under way at once.
 
-import { SAMPLE_RATE, type Engine, type TranscribeOptions } from './types.ts';
+import { SAMPLE_RATE, type Audio, type Engine, type TranscribeOptions } from './types.ts';
+import { decodeWav } from './wav.ts';
 
 export interface MockEngineOptions {
 	/** What every transcription answers. */
@@ -40,10 +41,12 @@ export class MockEngine implements Engine {
 		this.#onStart = options.onStart;
 	}
 
-	async transcribe(pcm: Float32Array, options?: TranscribeOptions): Promise<string> {
+	async transcribe(audio: Audio, options?: TranscribeOptions): Promise<string> {
 		this.running++;
 		this.peak = Math.max(this.peak, this.running);
 		try {
+			// A WAV file is converted where this is called, which the real engine never does: it has threads for it
+			const pcm = audio instanceof Float32Array ? audio : decodeWav(audio.bytes, audio.wav);
 			this.#onStart?.(pcm, options);
 			await this.#wait(Math.max(this.#minMs, (pcm.length / SAMPLE_RATE) * this.#cost * 1000), options?.signal);
 			return this.#text;

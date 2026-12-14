@@ -14,12 +14,12 @@
 // once.
 
 import { Worker } from 'node:worker_threads';
-import { LANGUAGES, type Engine, type TranscribeOptions } from './types.ts';
+import { LANGUAGES, type Audio, type Engine, type TranscribeOptions } from './types.ts';
 import type { Answer, Request } from './slot.ts';
 import type { WorkerData } from './worker.ts';
 
 interface Clip {
-	pcm: Float32Array;
+	audio: Audio;
 	language: string | null;
 	/** the caller's: aborted when the clip is to be given up */
 	signal?: AbortSignal;
@@ -75,13 +75,14 @@ export async function loadEngine(
 	function give(slot: Slot, clip: Clip): void {
 		slot.clip = clip;
 		// The copy is the worker's to keep: the caller's samples stay the caller's, and a view into a larger buffer
-		// does not take the whole buffer along.
-		const pcm = clip.pcm.slice();
+		// does not take the whole buffer along. A WAV file goes as it is, for the worker to convert.
+		const audio = clip.audio instanceof Float32Array ? clip.audio.slice() : { ...clip.audio, bytes: clip.audio.bytes.slice() };
+		const buffer = audio instanceof Float32Array ? audio.buffer : audio.bytes.buffer;
 		const id = nextId++;
 		clip.abandon = () => slot.worker.postMessage({ type: 'abort', id } satisfies Request);
 		// a worker at work keeps the process alive; an idle one lets it end
 		slot.worker.ref();
-		slot.worker.postMessage({ type: 'clip', id, pcm, language: clip.language } satisfies Request, [pcm.buffer]);
+		slot.worker.postMessage({ type: 'clip', id, audio, language: clip.language } satisfies Request, [buffer]);
 	}
 
 	/** A slot with nothing to do takes the clip that has waited longest, or waits itself. */
@@ -164,9 +165,11 @@ export async function loadEngine(
 	}
 
 	return {
-		transcribe(pcm: Float32Array, options: TranscribeOptions = {}): Promise<string> {
+		transcribe(audio: Audio, options: TranscribeOptions = {}): Promise<string> {
 			if (ended) return Promise.reject(ended);
-			if (!(pcm instanceof Float32Array)) return Promise.reject(new TypeError('transcribe: pcm must be a Float32Array'));
+			if (!(audio instanceof Float32Array) && !(audio?.bytes instanceof Uint8Array && audio.wav)) {
+				return Promise.reject(new TypeError('transcribe: the audio must be a Float32Array or a WAV file'));
+			}
 			const { signal } = options;
 			if (signal?.aborted) return Promise.reject(abortReason(signal));
 			const asked = options.language?.trim().toLowerCase() ?? '';
@@ -175,7 +178,7 @@ export async function loadEngine(
 				// However the clip ends, the signal is let go of: it may outlive the clip by long.
 				const settled = () => signal?.removeEventListener('abort', aborted);
 				const clip: Clip = {
-					pcm,
+					audio,
 					language,
 					signal,
 					resolve: (text) => (settled(), resolve(text)),

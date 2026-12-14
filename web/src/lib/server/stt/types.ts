@@ -1,9 +1,24 @@
 // The speech engine behind /v1/audio/transcriptions, as the server sees it.
 
+import type { WavFormat } from './wav.ts';
+
 /** Cohere Transcribe 2.0 Nano's languages, ISO 639-1. */
 export const LANGUAGES = ['en', 'fr', 'de', 'it', 'es', 'pt', 'el', 'nl', 'pl', 'zh', 'ja', 'ko', 'vi', 'ar'] as const;
 
 export const SAMPLE_RATE = 16000;
+
+/** A recording as it was uploaded: a WAV file's bytes, and what parseWav() read from its header (wav.ts). */
+export interface WavClip {
+	bytes: Uint8Array;
+	wav: WavFormat;
+}
+
+/**
+ * What an engine is given to transcribe: samples (mono, SAMPLE_RATE, in [-1, 1]), or a WAV file, which the engine
+ * converts to such samples itself. The server gives it the file: converting one is work, and the engine has the
+ * threads for it.
+ */
+export type Audio = Float32Array | WavClip;
 
 export interface TranscribeOptions {
 	/** one of LANGUAGES; anything else, or none, detects the language */
@@ -16,7 +31,6 @@ export interface TranscribeOptions {
 }
 
 export interface Engine {
-	/** pcm: mono, SAMPLE_RATE, samples in [-1, 1] */
-	transcribe(pcm: Float32Array, options?: TranscribeOptions): Promise<string>;
+	transcribe(audio: Audio, options?: TranscribeOptions): Promise<string>;
 	close(): Promise<void>;
 }

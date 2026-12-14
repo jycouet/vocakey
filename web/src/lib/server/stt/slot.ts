@@ -2,15 +2,19 @@
 // engine's tests with a stand-in that needs none (tests/stt/stand-in-worker.ts).
 //
 // The thread says 'ready' once its transcriber is loaded, or 'failed' with the reason; then every clip sent to it is
-// answered with its text or its error. engine.ts sends one clip at a time and waits for the answer.
+// answered with its text or its error. engine.ts sends one clip at a time and waits for the answer. A clip that
+// comes as a WAV file is converted here first (wav.ts): on this thread, not on the server's.
 //
 // A model run cannot be broken off from outside, and a thread in the middle of one cannot be ended (worker.ts). So
 // the engine asks, and the transcriber gives up between two runs: 'abort' for the clip in progress, whose client has
 // gone (the thread answers it with an error and is free for the next), and 'stop' for the thread itself, which says
 // 'stopped' once the model is released and it is safe to end.
 
+import type { Audio } from './types.ts';
+import { decodeWav } from './wav.ts';
+
 export type Request =
-	| { type: 'clip'; id: number; pcm: Float32Array; language: string | null }
+	| { type: 'clip'; id: number; audio: Audio; language: string | null }
 	/** give up the clip with this id, if it is still the one in progress */
 	| { type: 'abort'; id: number }
 	| { type: 'stop' };
@@ -68,7 +72,9 @@ export async function serveSlot(port: SlotPort, load: () => Promise<ClipTranscri
 		abandoned = false;
 		try {
 			if (!transcriber) throw new Error('the model is not loaded');
-			const text = await transcriber.transcribe(request.pcm, request.language, () => stopping || abandoned);
+			const { audio } = request;
+			const pcm = audio instanceof Float32Array ? audio : decodeWav(audio.bytes, audio.wav);
+			const text = await transcriber.transcribe(pcm, request.language, () => stopping || abandoned);
 			answer({ type: 'text', text });
 		} catch (error) {
 			answer({ type: 'error', message: reason(error) });

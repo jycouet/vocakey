@@ -2,11 +2,14 @@
 //
 // The device sends 16 kHz mono 16-bit PCM (core/wav.c), which is only converted to floats. Any other PCM WAV is
 // accepted too: 8-bit unsigned, 16-, 24- or 32-bit signed, or 32-bit float; any number of channels, averaged into one;
-// any rate, resampled. Nothing else is: a compressed WAV (ADPCM, µ-law, MP3 in a WAV), RF64, or a file that is not a
-// WAV at all gets a WavError, whose message goes to the client as it is.
+// a rate from 8 to 48 kHz, resampled. Nothing else is: a compressed WAV (ADPCM, µ-law, MP3 in a WAV), RF64, or a file
+// that is not a WAV at all gets a WavError, whose message goes to the client as it is.
 //
 // The input is whatever a stranger posted, so every length and offset in it is checked against the bytes that are
-// really there before it is used.
+// really there before it is used. Reading the header (parseWav) costs nothing, and is all the server's main thread
+// does with a recording. Converting one (decodeWav) is work: a quarter of a second for the largest upload at a rate
+// that has to be resampled. The engine does it, on the thread that then transcribes the recording (slot.ts), so
+// that it never holds up the website, and only for a recording whose turn has come.
 
 import { SAMPLE_RATE } from './types.ts';
 
@@ -36,8 +39,13 @@ const FORMAT_EXTENSIBLE = 0xfffe;
 const SUBTYPE_TAIL = [0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71];
 
 const MAX_CHANNELS = 64;
-const MIN_RATE = 1000;
-const MAX_RATE = 384_000;
+/**
+ * The rates that are taken: from a telephone's to a sound card's. No recording of speech has another, and outside
+ * them what the resampler costs is the sender's to choose: at 383,999 Hz its kernel is 800,000 weights, for a file
+ * of 45 bytes.
+ */
+const MIN_RATE = 8000;
+const MAX_RATE = 48_000;
 
 const tag = (view: DataView, at: number): string =>
 	String.fromCharCode(view.getUint8(at), view.getUint8(at + 1), view.getUint8(at + 2), view.getUint8(at + 3));
@@ -75,7 +83,7 @@ export function parseWav(bytes: Uint8Array): WavFormat {
 			if (!bitsOk) throw new WavError(NOT_PCM);
 			if (channels < 1 || channels > MAX_CHANNELS) throw new WavError('The WAV file has too many channels.');
 			if (sampleRate < MIN_RATE || sampleRate > MAX_RATE) {
-				throw new WavError('The WAV file has an unusable sample rate.');
+				throw new WavError("The WAV file's sample rate must be 8 to 48 kHz.");
 			}
 			if (blockAlign !== channels * (bitsPerSample / 8)) throw new WavError(BROKEN);
 			fmt = { format, channels, sampleRate, bitsPerSample, blockAlign };
@@ -150,6 +158,9 @@ export function resample(input: Float32Array, from: number, to: number): Float32
 	// Output sample n sits at input position n * step / up
 	const up = to / g;
 	const step = from / g;
+	const length = Math.floor((input.length * up) / step);
+	// Too short to come out as one sample: no kernel is made for it
+	if (length === 0) return new Float32Array(0);
 	const phases = Math.min(up, MAX_PHASES);
 	// Below 1 when going down: the cutoff, and the kernel widens by as much
 	const scale = Math.min(1, to / from) * ROLLOFF;
@@ -186,7 +197,6 @@ export function resample(input: Float32Array, from: number, to: number): Float32
 		for (let j = 0; j < taps; j++) kernel[p * taps + j] /= total;
 	}
 
-	const length = Math.floor((input.length * up) / step);
 	const out = new Float32Array(length);
 	const last = input.length - 1;
 	for (let n = 0; n < length; n++) {

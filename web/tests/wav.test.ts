@@ -97,6 +97,27 @@ describe('parseWav', () => {
 	});
 });
 
+describe('the sample rate', () => {
+	const at = (rate: number): Uint8Array => {
+		const wav = makeWav({ seconds: 0.01 });
+		new DataView(wav.buffer).setUint32(24, rate, true);
+		return wav;
+	};
+
+	test('8 to 48 kHz is taken', () => {
+		for (const rate of [8000, 8001, 11025, 16000, 22050, 32000, 44100, 47999, 48000]) {
+			expect(parseWav(at(rate)).sampleRate).toBe(rate);
+		}
+	});
+
+	test('any other is refused, in words a device can show', () => {
+		// 383,999 Hz once made the server build a kernel of 800,000 weights for a file of 45 bytes
+		for (const rate of [0, 1, 1000, 7999, 48001, 96000, 192000, 383999, 384000, 0xffffffff]) {
+			expect(() => parseWav(at(rate))).toThrow(new WavError("The WAV file's sample rate must be 8 to 48 kHz."));
+		}
+	});
+});
+
 describe('toMono', () => {
 	test('every sample width gives the same tone', () => {
 		const want = 0.5;
@@ -150,7 +171,7 @@ describe('resample', () => {
 			[22050, 1],
 			[44100, 1],
 			[48000, 1],
-			[96000, 0.5],
+			[47999, 0.5],
 			[12345, 1]
 		]) {
 			const pcm = decode(makeWav({ rate, seconds }));
@@ -159,7 +180,7 @@ describe('resample', () => {
 	});
 
 	test('a tone in the speech band comes through at its level, from every rate', () => {
-		for (const rate of [8000, 11025, 22050, 32000, 44100, 48000, 96000, 12345]) {
+		for (const rate of [8000, 11025, 22050, 32000, 44100, 48000, 47999, 12345]) {
 			const pcm = decode(makeWav({ rate, hz: 1000, level: 0.5, seconds: 1 }));
 			expect(Math.abs(toneLevel(pcm, SAMPLE_RATE, 1000) - 0.5)).toBeLessThan(0.005);
 		}
@@ -180,6 +201,17 @@ describe('resample', () => {
 		const pcm = decode(makeWav({ rate: 8000, hz: 3000, level: 0.5, seconds: 1 }));
 		expect(toneLevel(pcm, SAMPLE_RATE, 3000)).toBeCloseTo(0.5, 2);
 		expect(toneLevel(pcm, SAMPLE_RATE, 5000)).toBeLessThan(0.0005);
+	});
+
+	test('a clip too short to come out as one sample is empty, and no kernel is made for it', () => {
+		// One sample at 383,999 Hz: the kernel alone took 20 ms, and was thrown away
+		const started = performance.now();
+		for (let i = 0; i < 50; i++) expect(resample(new Float32Array(1), 383_999, 16000).length).toBe(0);
+		expect(performance.now() - started).toBeLessThan(50);
+		expect(resample(new Float32Array(2), 47_999, 16000).length).toBe(0);
+		expect(resample(new Float32Array(3), 47_999, 16000).length).toBe(1);
+		const wav = makeWav({ rate: 48000, seconds: 0 });
+		expect(decode(wav).length).toBe(0);
 	});
 
 	test('a steady level stays steady, ends included', () => {

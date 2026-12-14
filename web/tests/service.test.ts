@@ -88,6 +88,28 @@ describe('the answer', () => {
 		expect(seen).toEqual(['en', 'pt', 'en', 'zh', 'ja', undefined, undefined, undefined, undefined]);
 	});
 
+	test('the recording goes to the engine as it was uploaded: converting it is the engine\'s work, on its threads', async () => {
+		const s = new SttService({}, { log: (message) => logs.push(message) });
+		service = s;
+		await s.start();
+		const given: unknown[] = [];
+		s.setEngine({
+			transcribe: async (audio) => {
+				given.push(audio);
+				return 'Heard.';
+			},
+			close: async () => {}
+		});
+		// A second at 44.1 kHz in stereo: 61 ms to make 16 kHz mono of it, were it done here
+		const wav = makeWav({ rate: 44100, channels: 2, seconds: 1 });
+		const response = await s.handle(formRequest(wav), 'a');
+		expect(await response.json()).toEqual({ text: 'Heard.' });
+		expect(given.length).toBe(1);
+		const { bytes, wav: header } = given[0] as { bytes: Uint8Array; wav: Record<string, number> };
+		expect(bytes).toEqual(wav);
+		expect(header).toMatchObject({ sampleRate: 44100, channels: 2, frames: 44100 });
+	});
+
 	test('any PCM WAV: it reaches the engine as 16 kHz mono', async () => {
 		const seen: number[] = [];
 		const { s } = await start({}, { onStart: (pcm) => seen.push(pcm.length) });
@@ -175,6 +197,21 @@ describe('errors', () => {
 		new DataView(adpcm.buffer).setUint16(20, 2, true);
 		const compressed = await errorOf(await s.handle(formRequest(adpcm), 'a'));
 		expect(compressed).toMatchObject({ status: 400, message: 'Only uncompressed PCM WAV audio is accepted.' });
+		expect(engine.peak).toBe(0);
+	});
+
+	test('a WAV at a rate that is not taken: 400, which says the rates that are', async () => {
+		const { s, engine } = await start();
+		for (const rate of [4000, 96000, 383_999]) {
+			const wav = makeWav({ seconds: 0.01 });
+			new DataView(wav.buffer).setUint32(24, rate, true);
+			expect(await errorOf(await s.handle(formRequest(wav), 'a'))).toEqual({
+				status: 400,
+				message: "The WAV file's sample rate must be 8 to 48 kHz.",
+				type: 'invalid_request_error',
+				code: 'unsupported_audio'
+			});
+		}
 		expect(engine.peak).toBe(0);
 	});
 

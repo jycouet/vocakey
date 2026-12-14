@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import { loadEngine } from '../../src/lib/server/stt/engine.ts';
 import { serveSlot, type Answer, type Request } from '../../src/lib/server/stt/slot.ts';
 import type { Engine } from '../../src/lib/server/stt/types.ts';
+import { parseWav } from '../../src/lib/server/stt/wav.ts';
+import { makeWav } from '../helpers.ts';
 import { STAND_IN_WORKER, standIn, standInText, type StandIn } from './stand-in-worker.ts';
 
 const dirs: string[] = [];
@@ -50,6 +52,23 @@ describe('the slots', () => {
 		expect(await engine.transcribe(clip(0.1), { language: ' FR ' })).toBe(standInText(1600, 'fr', 0));
 		expect(await engine.transcribe(clip(0.1), { language: 'tlh' })).toBe(standInText(1600, null, 0));
 		expect(await engine.transcribe(clip(0.1))).toBe(standInText(1600, null, 0));
+	});
+
+	test('a WAV file is converted by the thread that takes it', async () => {
+		const engine = await load({}, 1);
+		// 44.1 kHz stereo, 24-bit: 16 kHz mono when the transcriber gets it
+		const bytes = makeWav({ rate: 44100, channels: 2, bits: 24, seconds: 1, extensible: true });
+		const before = bytes.slice();
+		expect(await engine.transcribe({ bytes, wav: parseWav(bytes) }, { language: 'en' })).toBe(standInText(16000, 'en', 0));
+		// what the device sends, and a file with nothing in it
+		const device = makeWav({ seconds: 0.5 });
+		expect(await engine.transcribe({ bytes: device, wav: parseWav(device) })).toBe(standInText(8000, null, 0));
+		const empty = makeWav({ rate: 48000, seconds: 0 });
+		expect(await engine.transcribe({ bytes: empty, wav: parseWav(empty) })).toBe(standInText(0, null, 0));
+		// The file stays the caller's: the thread got a copy
+		expect(bytes).toEqual(before);
+		// Anything else is not audio
+		expect(engine.transcribe(bytes as unknown as Float32Array)).rejects.toThrow('must be a Float32Array or a WAV file');
 	});
 
 	test('a clip aborted before its turn never starts, and one aborted before the call is refused', async () => {
@@ -148,7 +167,7 @@ describe('a slot\'s thread', () => {
 			close: async () => {}
 		}));
 		await served;
-		tell({ type: 'clip', id: 0, pcm: clip(0.1), language: 'en' });
+		tell({ type: 'clip', id: 0, audio: clip(0.1), language: 'en' });
 		await Bun.sleep(1);
 		tell({ type: 'stop' });
 		await Bun.sleep(1);
@@ -175,7 +194,7 @@ describe('a slot\'s thread', () => {
 			close: async () => {}
 		}));
 		await served;
-		tell({ type: 'clip', id: 7, pcm: clip(1), language: null });
+		tell({ type: 'clip', id: 7, audio: clip(1), language: null });
 		// An abort for a clip that is done names another: nothing is given up
 		tell({ type: 'abort', id: 6 });
 		expect(asked!()).toBe(false);
@@ -184,7 +203,7 @@ describe('a slot\'s thread', () => {
 		end!();
 		await Bun.sleep(1);
 		// The next clip starts afresh
-		tell({ type: 'clip', id: 8, pcm: clip(1), language: null });
+		tell({ type: 'clip', id: 8, audio: clip(1), language: null });
 		expect(asked!()).toBe(false);
 		end!();
 		await Bun.sleep(1);

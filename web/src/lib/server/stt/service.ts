@@ -31,8 +31,8 @@ import { ApiError, badRequest, busy, failed, noKey, notReady, tooLarge, tooLong,
 import { CostEstimator, finishIn } from './estimate.ts';
 import { acceptedKeys, Keys } from './key.ts';
 import { startQueue, type JobQueue } from './queue.ts';
-import { LANGUAGES, type Engine } from './types.ts';
-import { decodeWav, parseWav, wavSeconds, WavError, type WavFormat } from './wav.ts';
+import { LANGUAGES, type Engine, type WavClip } from './types.ts';
+import { parseWav, wavSeconds, WavError, type WavFormat } from './wav.ts';
 
 export interface SttConfig {
 	/** Transcriptions at a time. */
@@ -72,8 +72,8 @@ type Outcome = { text: string } | ApiError;
 
 interface Job {
 	id: string;
-	/** The recording; let go of as soon as the engine has it, or the job leaves. */
-	pcm: Float32Array | undefined;
+	/** The recording, as it was uploaded; let go of as soon as the engine has it, or the job leaves. */
+	audio: WavClip | undefined;
 	language: string | undefined;
 	/** Seconds of audio. */
 	seconds: number;
@@ -259,12 +259,12 @@ export class SttService {
 
 	async #transcribe(request: Request, arrived: number, mine: { job?: Job }): Promise<Response> {
 		const queue = this.#queue!;
-		const { pcm, seconds, format, language } = await this.#take(request, arrived);
+		const { audio, seconds, format, language } = await this.#take(request, arrived);
 
 		const { promise, resolve } = Promise.withResolvers<Outcome>();
 		const job: Job = {
 			id: crypto.randomUUID(),
-			pcm,
+			audio,
 			language,
 			seconds,
 			state: 'waiting',
@@ -310,13 +310,14 @@ export class SttService {
 	}
 
 	/**
-	 * Reads a request's upload and decides whether it is let in: its audio as the engine takes it, or an error. The
-	 * upload itself is let go of when this returns.
+	 * Reads a request's upload and decides whether it is let in: its recording, or an error. Only the WAV file's
+	 * header is read here. The recording is converted by the engine, on the thread that transcribes it, when the
+	 * job's turn has come: that is work (wav.ts), and this thread also serves the website.
 	 */
 	async #take(
 		request: Request,
 		arrived: number
-	): Promise<{ pcm: Float32Array; seconds: number; format: Format; language: string | undefined }> {
+	): Promise<{ audio: WavClip; seconds: number; format: Format; language: string | undefined }> {
 		const config = this.config;
 		// Before the upload is read
 		this.#admit(arrived, 0);
@@ -335,9 +336,9 @@ export class SttService {
 		if (wav.frames === 0) throw badRequest('The recording is empty.', 'empty_audio');
 		if (request.signal.aborted) throw GONE;
 
-		// With its real length. Only a recording that is let in is converted: resampling one is work too
+		// With its real length
 		this.#admit(arrived, this.#cost.work(seconds));
-		return { pcm: decodeWav(bytes, wav), seconds, format, language };
+		return { audio: { bytes, wav }, seconds, format, language };
 	}
 
 	/** Refuses (503) a job with this much work if it would not be done by its deadline. */
@@ -361,15 +362,15 @@ export class SttService {
 		if (!job || job.state !== 'waiting') return;
 		const engine = this.#engine;
 		const now = performance.now();
-		const pcm = job.pcm;
-		if (!engine || !pcm || now >= job.deadline) {
+		const audio = job.audio;
+		if (!engine || !audio || now >= job.deadline) {
 			this.#end(job);
 			job.finish(busy());
 			return;
 		}
 		job.state = 'running';
 		job.started = now;
-		job.pcm = undefined;
+		job.audio = undefined;
 
 		let outcome: Outcome;
 		try {
@@ -377,7 +378,7 @@ export class SttService {
 			// only when its thread has let go of the clip. Until then this job keeps its slot: the next job's work
 			// is then its own, and not the wait for a thread that is still busy
 			const options = { signal: job.signal, ...(job.language ? { language: job.language } : {}) };
-			const text = await engine.transcribe(pcm, options);
+			const text = await engine.transcribe(audio, options);
 			const work = (performance.now() - job.started) / 1000;
 			// (the estimate takes no measurement from a recording too short to give one: estimate.ts)
 			this.#cost.observe(job.seconds, work);
@@ -401,7 +402,7 @@ export class SttService {
 	/** A job is over, however it went: its recording is let go of, and it is forgotten. */
 	#end(job: Job): void {
 		job.state = 'done';
-		job.pcm = undefined;
+		job.audio = undefined;
 		this.#jobs.delete(job.id);
 		job.onEnd?.();
 	}
