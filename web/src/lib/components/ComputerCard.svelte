@@ -167,8 +167,13 @@
 		player: ScreenPlayer | undefined;
 		getChapter: () => number;
 		reducedMotion: boolean;
+		/**
+		 * The promo video's capture (routes/promo/): the card runs no loop of its own, and moves only when the page calls
+		 * advance(), as the stage does with StageOptions.manual.
+		 */
+		manual?: boolean;
 	}
-	let { player, getChapter, reducedMotion }: Props = $props();
+	let { player, getChapter, reducedMotion, manual = false }: Props = $props();
 
 	/** 0–1: how present the card is (opacity, and a little lift). */
 	let presence = $state(0);
@@ -179,54 +184,70 @@
 
 	let el: HTMLDivElement;
 
+	/** The act playing on the card's own clock, and that clock, s. */
+	let ownAct: ComputerAct | undefined;
+	let ownT = 0;
+	/** What the card shows, as look() puts it ('' before the first step). */
+	let shown = '';
+
+	/** Follows the chapter and the screen, dt seconds on from the last step: once per frame. */
+	function step(dt: number): void {
+		const chapter = getChapter();
+		// Fully there within a third of a chapter of an acting chapter, gone by half a chapter away
+		const nearest = Math.min(...acting.map((i) => Math.abs(chapter - i)));
+		const p = 1 - smoothstep(0.3, 0.48, nearest);
+		if (Math.abs(p - presence) > 0.002 || (p === 0) !== (presence === 0)) presence = p;
+		if (p === 0) {
+			ownAct = undefined;
+			return;
+		}
+
+		// The screen decides which act plays and how far in. Before the player switches scene, the nearest
+		// chapter's act waits at its start, unless the screen has no frames for it at all: then the card keeps time.
+		const near = CHAPTERS[Math.round(Math.min(CHAPTERS.length - 1, Math.max(0, chapter)))];
+		let act: ComputerAct | undefined;
+		let t = 0;
+		if (player && isAct(player.scene) && (!near.computer || player.scene === near.computer)) {
+			act = player.scene;
+			t = player.time;
+			ownAct = undefined;
+		} else {
+			act = near.computer;
+			const marks = player?.marks ?? {};
+			if (act && Object.keys(marks).length && !(act in marks)) {
+				if (act !== ownAct) {
+					ownAct = act;
+					ownT = 0;
+				} else ownT += dt;
+				t = Math.max(0, ownT - OWN_CLOCK_WAIT);
+			} else ownAct = undefined;
+		}
+		if (!act) return;
+		const next = cardAt(CHAT, act, t, player?.marks[act], reducedMotion);
+		const key = look(next);
+		if (key !== shown) {
+			shown = key;
+			card = next;
+		}
+	}
+
+	/**
+	 * Moves the card on by dt seconds now (manual only), as its loop would between two frames. Its state changes at
+	 * once; the page flushes it into the markup (flushSync).
+	 */
+	export function advance(dt: number): void {
+		step(dt);
+	}
+
 	onMount(() => {
+		if (manual) return;
 		let raf = 0;
 		let last = 0;
-		/** The act playing on the card's own clock, and that clock, s. */
-		let ownAct: ComputerAct | undefined;
-		let ownT = 0;
-		let shown = look(card);
 		const tick = (now: number) => {
 			raf = requestAnimationFrame(tick);
 			const dt = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0;
 			last = now;
-			const chapter = getChapter();
-			// Fully there within a third of a chapter of an acting chapter, gone by half a chapter away
-			const nearest = Math.min(...acting.map((i) => Math.abs(chapter - i)));
-			const p = 1 - smoothstep(0.3, 0.48, nearest);
-			if (Math.abs(p - presence) > 0.002 || (p === 0) !== (presence === 0)) presence = p;
-			if (p === 0) {
-				ownAct = undefined;
-				return;
-			}
-
-			// The screen decides which act plays and how far in. Before the player switches scene, the nearest
-			// chapter's act waits at its start, unless the screen has no frames for it at all: then the card keeps time.
-			const near = CHAPTERS[Math.round(Math.min(CHAPTERS.length - 1, Math.max(0, chapter)))];
-			let act: ComputerAct | undefined;
-			let t = 0;
-			if (player && isAct(player.scene) && (!near.computer || player.scene === near.computer)) {
-				act = player.scene;
-				t = player.time;
-				ownAct = undefined;
-			} else {
-				act = near.computer;
-				const marks = player?.marks ?? {};
-				if (act && Object.keys(marks).length && !(act in marks)) {
-					if (act !== ownAct) {
-						ownAct = act;
-						ownT = 0;
-					} else ownT += dt;
-					t = Math.max(0, ownT - OWN_CLOCK_WAIT);
-				} else ownAct = undefined;
-			}
-			if (!act) return;
-			const next = cardAt(CHAT, act, t, player?.marks[act], reducedMotion);
-			const key = look(next);
-			if (key !== shown) {
-				shown = key;
-				card = next;
-			}
+			step(dt);
 		};
 		// Only while the stage is on screen, like the stage's own loop: once the story has scrolled away there is
 		// nothing to keep in step, and the page can go idle. The 1px margin makes a stage that only touches the

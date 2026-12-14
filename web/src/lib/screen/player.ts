@@ -448,6 +448,14 @@ export function createScreenPlayer(opts: ScreenPlayerOptions): ScreenPlayer {
 				return '';
 			}
 		},
+		async preload() {
+			await ready;
+			if (!manifest) throw new Error('screen: its frames could not be loaded');
+			// Loads never reject (once): a file that failed shows up as a scene that cannot play
+			await Promise.all(ORDER.map((s) => loadScene(s)));
+			const missing = ORDER.filter((s) => sceneData(s) && !playable(s));
+			if (missing.length) throw new Error(`screen: could not load ${missing.join(', ')}`);
+		},
 		dispose() {
 			disposed = true;
 			for (const img of [...atlases, ...stills.values()]) img?.close();

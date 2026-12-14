@@ -51,14 +51,17 @@ export interface StageOptions {
 	/** Called once, in the frame the canvas first shows a picture: the page's placeholder goes then. */
 	onShown?: () => void;
 	/**
-	 * Only the share video passes this (routes/og/ with ?video, for scripts/og-video.mjs): a sway its owner writes and
-	 * the stage adds to the pose every frame, on top of everything else.
+	 * Only the captures that sway the device pass this: the share video (routes/og/ with ?video, for
+	 * scripts/og-video.mjs) and the promo video's end card (routes/promo/, for scripts/promo-video.mjs). A sway its
+	 * owner writes and the stage adds to the pose every frame, on top of everything else.
 	 */
 	sway?: Sway;
 	/**
-	 * Only the placeholder's capture passes this (routes/placeholder/, for scripts/placeholder.mjs): the stage runs no
-	 * loop of its own and renders only when draw() is called. Its clock stays at 0, so draw() renders the intro's first
-	 * frame, or with reduced motion the hero pose at rest. The screen shows whatever the player's canvas has.
+	 * Only the captures pass this: the stage runs no loop of its own and renders only when draw() is called, and its
+	 * clock moves only when advance() moves it. The placeholder's (routes/placeholder/, for scripts/placeholder.mjs)
+	 * never does: draw() then renders the intro's first frame, or with reduced motion the hero pose at rest, and the
+	 * screen shows whatever the player's canvas has. The promo video's (routes/promo/, scripts/promo-video.mjs) steps
+	 * it a frame at a time.
 	 */
 	manual?: boolean;
 	/**
@@ -82,6 +85,13 @@ export interface StageHandle {
 	/** Steps and renders a frame now, with no time passing, instead of waiting for the loop: a capture that has just
 	 * written the sway photographs exactly that pose. */
 	draw(): void;
+	/**
+	 * Moves the stage on by dt seconds, as the loop would between two frames, without rendering (StageOptions.manual):
+	 * the intro, the pose's damping, the idle float, the BOOT key, the cable, the laptop and the rings, and the screen
+	 * (player.update). Steps of the same length give the same frames on every run, so a capture that advances by its
+	 * frame time and draws each frame films the story frame-exact. A long dt is taken in steps of at most MAX_STEP.
+	 */
+	advance(dt: number): void;
 	destroy(): void;
 }
 
@@ -131,6 +141,11 @@ const START_WAIT_MS = 3000;
 const INTRO_SETTLED = 2.0;
 /** Pose damping while the scroll scrubs it, per second. (Reduced motion cuts from pose to pose instead.) */
 const FOLLOW = 5.5;
+/**
+ * The longest step the stage takes, s: the loop's clamp on a stalled frame, and the screen player's own (MAX_DT in
+ * screen/player.ts), so the two keep the same time.
+ */
+const MAX_STEP = 0.1;
 
 /** Where the cable waits, mm out of the port: hovering before the plug goes in, and far out of frame. */
 const CABLE_HOVER = 16;
@@ -459,7 +474,7 @@ function startStage(
 	function frame(now: number): void {
 		raf = requestAnimationFrame(frame);
 		// Clamped, so a stall (or a resumed tab) does not jump the animation.
-		const dt = Math.min(Math.max((now - last) / 1000, 0), 0.1);
+		const dt = Math.min(Math.max((now - last) / 1000, 0), MAX_STEP);
 		last = now;
 		// A window moved to a display with another pixel ratio keeps its CSS size, so the observer never hears of it.
 		if ((window.devicePixelRatio || 1) !== ratio) resize();
@@ -524,7 +539,8 @@ function startStage(
 
 		// Parallax and the idle float: small, and none at all with reduced motion.
 		const live = !reduced;
-		const follow = live && !holding && fine.matches;
+		// Not in a capture (manual), which a pointer over its page must not move
+		const follow = live && !holding && fine.matches && !opts.manual;
 		px = damp(px, follow ? pointerX : 0, 3, dt);
 		py = damp(py, follow ? pointerY : 0, 3, dt);
 		// Turn a little towards the pointer.
@@ -655,6 +671,10 @@ function startStage(
 			if (destroyed) return;
 			step(0);
 			render();
+		},
+		advance(dt: number) {
+			if (destroyed || !(dt > 0)) return;
+			for (let left = dt; left > 1e-9; left -= MAX_STEP) step(Math.min(left, MAX_STEP));
 		},
 		destroy() {
 			destroyed = true;
