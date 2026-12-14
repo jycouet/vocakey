@@ -177,8 +177,9 @@ const SLEEP_AFTER_MS = 15_000;
 const NEAR_MARGIN = '100% 0px';
 /**
  * A wake waits this long for its context, ms, and then asks again: the browser ignores a restore asked for before the
- * loss's event has gone out, and one can fail (the GPU process down, WebGL blocked for the page). After WAKE_TRIES
- * waits in vain while the page could be seen, the stage gives up (StageOptions.onLost).
+ * loss's event has gone out, and one can fail (the GPU process down, WebGL blocked for the page). A wait runs only while
+ * the stage is near and the page can be seen, and starts afresh when they are back. After WAKE_TRIES waits in vain the
+ * stage gives up (StageOptions.onLost).
  */
 const WAKE_WAIT_MS = 2000;
 const WAKE_TRIES = 3;
@@ -352,8 +353,9 @@ function startStage(
 	let asleep = false;
 	/** Its restore has been asked for (or, after a loss the stage did not cause, is the browser's to make). */
 	let waking = false;
-	/** The waits for it that went unanswered while the page could be seen, since it was last there. */
+	/** The waits for it that went unanswered, since it was last there. */
 	let wakeTries = 0;
+	/** The wait under way: only while near and in a page that can be seen. */
 	let wakeTimer = 0;
 	/**
 	 * Taken while the context is live, and again after every restore: a lost one answers getExtension with null, and
@@ -439,8 +441,7 @@ function startStage(
 		waking = true;
 		shown = false;
 		canvas.classList.remove('is-shown');
-		clearTimeout(wakeTimer);
-		wakeTimer = window.setTimeout(wakeTimedOut, WAKE_WAIT_MS);
+		wake();
 	};
 	canvas.addEventListener('webglcontextlost', onLost);
 
@@ -466,7 +467,9 @@ function startStage(
 	const onVisibility = (): void => {
 		pageVisible = !document.hidden;
 		schedule();
-		wake(); // one that waited for the page to be seen
+		// A browser may freeze a hidden page's timers: the wait stops there, and starts afresh when the page is seen
+		if (pageVisible) wake();
+		else pauseWake();
 	};
 	document.addEventListener('visibilitychange', onVisibility);
 
@@ -478,8 +481,9 @@ function startStage(
 				clearTimeout(sleepTimer);
 				sleepTimer = 0;
 				wake();
-			} else if (!asleep && !sleepTimer) {
-				sleepTimer = window.setTimeout(sleep, SLEEP_AFTER_MS);
+			} else {
+				pauseWake();
+				if (!asleep && !sleepTimer) sleepTimer = window.setTimeout(sleep, SLEEP_AFTER_MS);
 			}
 		},
 		{ rootMargin: NEAR_MARGIN }
@@ -497,13 +501,23 @@ function startStage(
 		loseContext.loseContext();
 	}
 
-	/** Asks for the context back, near and in a page that can be seen; onRestored picks up from there. */
+	/**
+	 * Near and in a page that can be seen: asks for the context back, unless that is under way, and waits for it.
+	 * onRestored picks up from there.
+	 */
 	function wake(): void {
-		if (!asleep || waking || destroyed || !near || !pageVisible || wakeTries >= WAKE_TRIES) return;
-		waking = true;
-		loseContext?.restoreContext();
+		if (!asleep || destroyed || !near || !pageVisible || wakeTries >= WAKE_TRIES) return;
+		if (!waking) {
+			waking = true;
+			loseContext?.restoreContext();
+		}
+		if (!wakeTimer) wakeTimer = window.setTimeout(wakeTimedOut, WAKE_WAIT_MS);
+	}
+
+	/** Off screen, or the page hidden: the wait stops, and does not count. A restore asked for may still come. */
+	function pauseWake(): void {
 		clearTimeout(wakeTimer);
-		wakeTimer = window.setTimeout(wakeTimedOut, WAKE_WAIT_MS);
+		wakeTimer = 0;
 	}
 
 	/** The context has not come back within WAKE_WAIT_MS: ask again, or give up after WAKE_TRIES. */
@@ -511,8 +525,7 @@ function startStage(
 		wakeTimer = 0;
 		waking = false;
 		if (destroyed || !asleep) return;
-		// Not while the page is hidden: a browser may give a page in the background its context back only once it is seen
-		if (pageVisible && ++wakeTries >= WAKE_TRIES) {
+		if (++wakeTries >= WAKE_TRIES) {
 			opts.onLost?.();
 			return;
 		}
