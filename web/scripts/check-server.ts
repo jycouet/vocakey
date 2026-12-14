@@ -86,6 +86,21 @@ if (!origin) {
 	}
 }
 
+// A server that was only just started (the image's container) may not be listening yet
+for (let tries = 0; ; tries++) {
+	try {
+		await fetch(`${origin}${BASE}/`, { redirect: 'manual' });
+		break;
+	} catch (error) {
+		if (tries === 100) {
+			console.error(`check-server: no answer from ${origin}: ${error instanceof Error ? error.message : error}`);
+			child?.kill();
+			process.exit(1);
+		}
+		await Bun.sleep(200);
+	}
+}
+
 /** One request, with the answer as it was sent: not unpacked, redirects not followed. */
 async function ask(pathname: string, headers: Record<string, string> = {}, init: RequestInit = {}): Promise<Response> {
 	const response = await fetch(origin + pathname, {

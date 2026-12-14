@@ -1,4 +1,8 @@
-# The image takes the built site and nginx's configuration, nothing else (Dockerfile).
+# The image takes the built site, what it installs its run-time packages from, and the two scripts it runs
+# (Dockerfile). Nothing else.
 *
 !build
-!nginx.conf
+!package.json
+!bun.lock
+!scripts/compress.ts
+!scripts/check-server.ts
