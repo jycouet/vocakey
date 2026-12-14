@@ -82,9 +82,12 @@ const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 
 const onHuggingFace = (file: ModelFile) =>
 	`https://huggingface.co/${file.repo ?? MODEL.repo}/resolve/${file.commit ?? MODEL.commit}/${file.name}`;
 
-async function sha256Of(file: string): Promise<string> {
+async function sha256Of(file: string, signal?: AbortSignal): Promise<string> {
 	const hash = createHash('sha256');
-	for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+	for await (const chunk of fs.createReadStream(file)) {
+		signal?.throwIfAborted();
+		hash.update(chunk);
+	}
 	return hash.digest('hex');
 }
 
@@ -112,19 +115,24 @@ function writeVerified(dir: string, verified: Record<string, Verified>): void {
 
 /**
  * Downloads a file to a temporary name, hashing it on the way, and returns that name once it is on the disk.
- * Throws on a wrong file, and leaves nothing behind then.
+ * Throws on a wrong file, and when `signal` aborts (the server is stopping), and leaves nothing behind then.
  */
-async function download(file: ModelFile, url: string, dir: string): Promise<string> {
+async function download(file: ModelFile, url: string, dir: string, signal?: AbortSignal): Promise<string> {
+	signal?.throwIfAborted();
 	const temporary = path.join(dir, `${file.name}.part-${process.pid}-${Math.random().toString(36).slice(2, 10)}`);
 	const stalled = new AbortController();
 	let timer = setTimeout(() => stalled.abort(), STALL_MS);
 	const out = await fs.promises.open(temporary, 'w');
 	try {
-		const response = await fetch(url, { signal: stalled.signal, redirect: 'follow' });
+		// Ended by either: no data for too long, or the server's stop. A process that is told to stop must not
+		// stay for the rest of 295 MB, nor leave what it has of them on the disk
+		const ended = signal ? AbortSignal.any([stalled.signal, signal]) : stalled.signal;
+		const response = await fetch(url, { signal: ended, redirect: 'follow' });
 		if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
 		const hash = createHash('sha256');
 		let size = 0;
 		for await (const chunk of response.body) {
+			signal?.throwIfAborted();
 			clearTimeout(timer);
 			timer = setTimeout(() => stalled.abort(), STALL_MS);
 			size += chunk.length;
@@ -142,10 +150,24 @@ async function download(file: ModelFile, url: string, dir: string): Promise<stri
 	} catch (error) {
 		await out.close().catch(() => {});
 		fs.rmSync(temporary, { force: true });
+		if (signal?.aborted) throw new Error('stopped');
 		throw stalled.signal.aborted ? new Error(`no data for ${STALL_MS / 1000} s`) : error;
 	} finally {
 		clearTimeout(timer);
 	}
+}
+
+/** A wait that the server's stop ends at once. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		const over = (): void => {
+			clearTimeout(timer);
+			signal?.removeEventListener('abort', over);
+			resolve();
+		};
+		const timer = setTimeout(over, ms);
+		signal?.addEventListener('abort', over, { once: true });
+	});
 }
 
 async function ensureFile(
@@ -154,8 +176,10 @@ async function ensureFile(
 	dir: string,
 	verified: Record<string, Verified>,
 	log: (msg: string) => void,
-	pauseMs: number
+	pauseMs: number,
+	signal?: AbortSignal
 ): Promise<void> {
+	signal?.throwIfAborted();
 	const target = path.join(dir, file.name);
 	const stat = fs.statSync(target, { throwIfNoEntry: false });
 	if (stat?.size === file.size) {
@@ -164,7 +188,7 @@ async function ensureFile(
 		if (known?.sha256 === file.sha256 && known.size === stat.size && known.mtimeMs === stat.mtimeMs) return;
 		// The right size but not on the list (copied in by hand, or the list was lost): hash it once.
 		log(`${file.name}: checking`);
-		if ((await sha256Of(target)) === file.sha256) {
+		if ((await sha256Of(target, signal)) === file.sha256) {
 			verified[file.name] = { sha256: file.sha256, size: stat.size, mtimeMs: stat.mtimeMs };
 			writeVerified(dir, verified);
 			return;
@@ -175,14 +199,16 @@ async function ensureFile(
 	for (let attempt = 1; ; attempt++) {
 		try {
 			log(`${file.name}: downloading ${megabytes(file.size)}`);
-			const temporary = await download(file, url, dir);
+			const temporary = await download(file, url, dir, signal);
 			fs.renameSync(temporary, target);
 			break;
 		} catch (error) {
+			// Stopped: not a download that failed, and not one to try again
+			if (signal?.aborted) throw error;
 			const why = error instanceof Error ? error.message : String(error);
 			if (attempt === ATTEMPTS) throw new Error(`${file.name}: download failed (${why})`);
 			log(`${file.name}: download failed (${why}), trying again`);
-			await new Promise((resolve) => setTimeout(resolve, attempt * pauseMs));
+			await pause(attempt * pauseMs, signal);
 		}
 	}
 	const now = fs.statSync(target);
@@ -199,8 +225,10 @@ export async function ensureFiles(
 	files: ModelFile[],
 	urlOf: (file: ModelFile) => string,
 	log: (msg: string) => void = () => {},
-	pauseMs = RETRY_PAUSE_MS
+	pauseMs = RETRY_PAUSE_MS,
+	signal?: AbortSignal
 ): Promise<void> {
+	signal?.throwIfAborted();
 	fs.mkdirSync(dir, { recursive: true });
 	// what a crashed download left behind (another process's download in progress is younger)
 	for (const name of fs.readdirSync(dir)) {
@@ -209,7 +237,7 @@ export async function ensureFiles(
 		if (stat && Date.now() - stat.mtimeMs > STALE_PART_MS) fs.rmSync(path.join(dir, name), { force: true });
 	}
 	const verified = readVerified(dir);
-	for (const file of files) await ensureFile(file, urlOf(file), dir, verified, log, pauseMs);
+	for (const file of files) await ensureFile(file, urlOf(file), dir, verified, log, pauseMs, signal);
 }
 
 /** One run at a time per folder, in this process: a second call waits for the first and then finds the files. */
@@ -222,11 +250,16 @@ const running = new Map<string, Promise<void>>();
  * the list is hashed or downloaded again. A download is written under a temporary name and renamed once its hash is
  * right, so a crash leaves nothing that could be taken for a model file, and two processes starting together each
  * end with whole files. Throws when a file cannot be had; the folder then still holds the files that could.
+ *
+ * `signal` is the server's stop: when it aborts, a download under way is broken off, what it had of the file is
+ * removed, and this throws.
  */
-export function ensureModel(dir: string, log: (msg: string) => void = () => {}): Promise<void> {
+export function ensureModel(dir: string, log: (msg: string) => void = () => {}, signal?: AbortSignal): Promise<void> {
 	const folder = path.resolve(dir);
 	const previous = running.get(folder) ?? Promise.resolve();
-	const run = previous.catch(() => {}).then(() => ensureFiles(folder, MODEL.files, onHuggingFace, log));
+	const run = previous
+		.catch(() => {})
+		.then(() => ensureFiles(folder, MODEL.files, onHuggingFace, log, RETRY_PAUSE_MS, signal));
 	running.set(folder, run);
 	return run.finally(() => {
 		if (running.get(folder) === run) running.delete(folder);

@@ -4,7 +4,7 @@ import { MockEngine, MOCK_TEXT, type MockEngineOptions } from '#lib/server/stt/m
 import { SttService, type SttConfig } from '#lib/server/stt/service.ts';
 import type { TranscribeOptions } from '#lib/server/stt/types.ts';
 import { acceptedKeys, VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
-import { API, AUTH, deviceBody, deviceRequest, formRequest, KEY, makeWav, until } from './helpers.ts';
+import { API, AUTH, deviceBody, deviceRequest, formRequest, KEY, makeWav, slowRequest, until } from './helpers.ts';
 
 const logs: string[] = [];
 let service: SttService | undefined;
@@ -689,6 +689,54 @@ describe('stopping', () => {
 		expect(s.health()).toEqual({ ready: false, running: 0, waiting: 0 });
 		// And a request that comes after
 		expect((await s.handle(formRequest(ONE_SECOND), 'c')).status).toBe(503);
+	});
+});
+
+describe('stopping, at an awkward moment', () => {
+	test('while an upload is still coming: 503 when it has come, not 500, and nothing in the log', async () => {
+		const { s } = await start();
+		const { promise: rest, resolve: send } = Promise.withResolvers<void>();
+		const response = s.handle(slowRequest(ONE_SECOND, rest), 'a');
+		await Bun.sleep(20);
+		await s.stop();
+		send();
+		expect(await errorOf(await response)).toMatchObject({ status: 503, code: 'server_busy' });
+		expect(logs).toEqual([]);
+		s.summarise();
+		expect(logs[0]).toContain('0 transcribed');
+		expect(logs[0]).toContain('1 busy');
+		expect(logs[0]).toContain('0 failed');
+	});
+
+	test('while the queue is still starting: none is left behind', async () => {
+		const s = new SttService({}, { log: (message) => logs.push(message) });
+		service = s;
+		const starting = s.start();
+		await s.stop();
+		await starting;
+		// (a queue that is there says '' for where it is kept)
+		expect(await s.queueFile()).toBeUndefined();
+		// and a stopped service does not start again
+		await s.start();
+		expect(await s.queueFile()).toBeUndefined();
+		expect(s.health().ready).toBe(false);
+		expect(logs).toEqual([]);
+	});
+
+	test('twice: the second call waits for the same end', async () => {
+		const { s, engine } = await start({}, { minMs: 300 });
+		let closed = false;
+		const close = engine.close.bind(engine);
+		engine.close = async () => {
+			await close();
+			await Bun.sleep(60);
+			closed = true;
+		};
+		const first = s.stop();
+		await s.stop();
+		expect(closed).toBe(true);
+		await first;
+		expect(logs).toEqual([]);
 	});
 });
 

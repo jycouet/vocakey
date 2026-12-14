@@ -119,10 +119,11 @@ describe('stopStt', () => {
 		const stopping = stopStt();
 		expect((await underWay).status).toBe(503);
 		expect(closed).toBe(false);
-		// A second call (the adapter's own shutdown event, after the signal) changes nothing
+		// A second call (the adapter's own shutdown event, after the signal) is over when the first is, not before:
+		// whoever waits for it may end the process
 		await stopStt();
-		await stopping;
 		expect(closed).toBe(true);
+		await stopping;
 		expect(sttService()).toBeUndefined();
 		expect(logs.filter((line) => line.includes('failed'))).toEqual([]);
 	});
@@ -142,8 +143,37 @@ describe('stopStt', () => {
 		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), { log, modules: slow });
 		await Bun.sleep(10);
 		await stopStt();
-		await until(() => closed);
+		// The stop is over only when that engine's threads have ended
+		expect(closed).toBe(true);
 		expect(service.health().ready).toBe(false);
 		expect(logs).toEqual([]);
+	});
+
+	test('while the model is being downloaded: the download is told, and nothing is loaded or tried again', async () => {
+		let told: AbortSignal | undefined;
+		const downloading = async (): Promise<EngineModules> => ({
+			// As model.ts's: it ends, with an error, when its signal says to
+			ensureModel: (_dir, _log, signal) =>
+				new Promise<void>((_, reject) => {
+					told = signal;
+					signal?.addEventListener('abort', () => reject(new Error('the download was stopped')));
+				}),
+			loadEngine: async () => {
+				calls.push('loadEngine');
+				return new MockEngine();
+			}
+		});
+		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), { log, modules: downloading });
+		await until(() => told !== undefined);
+		const asked = performance.now();
+		await stopStt();
+		expect(performance.now() - asked).toBeLessThan(1000);
+		expect(told!.aborted).toBe(true);
+		await Bun.sleep(20);
+		expect(calls).toEqual([]);
+		// Not "not started: …; trying again in 10 s"
+		expect(logs).toEqual([]);
+		expect(service.health().ready).toBe(false);
+		expect(await service.queueFile()).toBeUndefined();
 	});
 });

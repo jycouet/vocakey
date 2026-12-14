@@ -159,6 +159,30 @@ export function deviceRequest(wav: Uint8Array, language?: string, signal?: Abort
 	});
 }
 
+/**
+ * The device's request over a slow line: the first half of its body at once, the rest when `rest` resolves; if it
+ * never does, the upload never ends. Without a Content-Length, as a chunked upload is. `headers` adds to the
+ * key's header, or takes its place ({ authorization: '' } for none).
+ */
+export function slowRequest(wav: Uint8Array, rest: Promise<unknown>, headers: Record<string, string> = {}): Request {
+	const { body, contentType } = deviceBody(wav);
+	const half = body.length >> 1;
+	const stream = new ReadableStream<Uint8Array>({
+		async start(controller) {
+			controller.enqueue(body.subarray(0, half));
+			await rest;
+			controller.enqueue(body.subarray(half));
+			controller.close();
+		}
+	});
+	return new Request(API, {
+		method: 'POST',
+		body: stream,
+		headers: { 'content-type': contentType, ...AUTH, ...headers },
+		duplex: 'half'
+	} as RequestInit);
+}
+
 /** Waits until a condition holds, or fails after a while. */
 export async function until(condition: () => boolean | Promise<boolean>, ms = 2000): Promise<void> {
 	const end = performance.now() + ms;

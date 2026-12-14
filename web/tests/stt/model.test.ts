@@ -18,11 +18,22 @@ const served = new Map<string, Uint8Array<ArrayBuffer>>([
 ]);
 const files: ModelFile[] = [...served].map(([name, data]) => ({ name, size: data.length, sha256: sha256(data) }));
 const requests: string[] = [];
+/** A file whose download never ends: its first bytes come, and then nothing more. */
+const STALLING = 'stalling.bin';
 const server = Bun.serve({
 	port: 0,
 	fetch(request) {
 		const name = new URL(request.url).pathname.slice(1);
 		requests.push(name);
+		if (name === STALLING) {
+			return new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.enqueue(bytes(20_000, 3));
+					}
+				})
+			);
+		}
 		const data = served.get(name);
 		return data ? new Response(data) : new Response('not here', { status: 404 });
 	}
@@ -108,6 +119,32 @@ test('a download that is not the pinned file is never kept', async () => {
 	}
 	await ensure(dir);
 	expect(sha256(onDisk('graph.onnx'))).toBe(sha256(right));
+});
+
+test('a stop while a file is on its way: the download ends there and leaves nothing behind', async () => {
+	const stalling: ModelFile = { name: STALLING, size: 300_000, sha256: files[0].sha256 };
+	const stop = new AbortController();
+	const log: string[] = [];
+	const ended = ensureFiles(dir, [files[1], stalling, files[0]], urlOf, (message) => log.push(message), 0, stop.signal).then(
+		() => 'downloaded',
+		(error: unknown) => error
+	);
+	// Its first bytes are on the disk, under its temporary name
+	while (!leftovers().some((name) => fs.statSync(path.join(dir, name)).size > 0)) await Bun.sleep(5);
+	const asked = performance.now();
+	stop.abort();
+	expect(await ended).toBeInstanceOf(Error);
+	// At once: not when the download has stalled for a minute, or been tried again
+	expect(performance.now() - asked).toBeLessThan(1000);
+	expect(leftovers()).toEqual([]);
+	// The file before it is whole and stays; the stopped one has no name, and the one after it was not asked for
+	expect(fs.readdirSync(dir).sort()).toEqual(['.verified.json', 'graph.onnx']);
+	expect(requests).toEqual(['graph.onnx', STALLING]);
+	expect(log).toEqual(['graph.onnx: downloading 0.0 MB', `${STALLING}: downloading 0.3 MB`]);
+	// And once stopped, nothing is even looked at
+	requests.length = 0;
+	await expect(ensureFiles(dir, files, urlOf, undefined, 0, stop.signal)).rejects.toBeInstanceOf(Error);
+	expect(requests).toEqual([]);
 });
 
 test('what a crashed download left is cleared once it is old', async () => {

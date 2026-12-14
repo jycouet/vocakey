@@ -12,7 +12,8 @@ import type { Engine } from './types.ts';
 
 /** What gets the model onto the disk and loads it: model.ts's and engine.ts's. */
 export interface EngineModules {
-	ensureModel: (dir: string, log?: (message: string) => void) => Promise<void>;
+	/** `signal` aborts when the server stops: a download under way ends there, with an error. */
+	ensureModel: (dir: string, log?: (message: string) => void, signal?: AbortSignal) => Promise<void>;
 	loadEngine: (dir: string, options?: { threads?: number; slots?: number }) => Promise<Engine>;
 }
 
@@ -24,8 +25,12 @@ async function engineModules(): Promise<EngineModules> {
 
 interface Running {
 	service: SttService;
-	/** Ends the tries to start the engine. */
+	/** Ends the tries to start the engine, and a download of the model that is under way. */
 	stop: AbortController;
+	/** The start itself (boot()): over when the engine is there, or when it has been stopped. */
+	booting: Promise<void>;
+	/** stopStt() under way, or done. */
+	stopping?: Promise<void>;
 }
 
 // Kept on globalThis: under `vite dev` this module is loaded again on every edit, and the service must stay the one
@@ -52,33 +57,41 @@ export function startStt(settings: SttSettings, options: StartOptions = {}): Stt
 	const retrySeconds = options.retrySeconds ?? ((attempt: number) => Math.min(300, 10 * 2 ** attempt));
 	const service = new SttService(settings.service, { log });
 	const stop = new AbortController();
-	slot[KEY] = { service, stop };
-	void boot(service, settings, log, retrySeconds, options.modules ?? engineModules, stop.signal);
+	const booting = boot(service, settings, log, retrySeconds, options.modules ?? engineModules, stop.signal).catch(() => {});
+	slot[KEY] = { service, stop, booting };
 	return service;
 }
 
 /**
  * Stops the service: whoever waits or is being transcribed is answered 503, and the engine's threads are ended. It
  * is over only when they are, which the process must wait for (engine.ts: a thread cannot be cut off in the middle
- * of a model run). Safe to call more than once.
+ * of a model run). That holds for a start that is still under way too: a download of the model is broken off, and
+ * an engine that is loading is closed when it has loaded. Safe to call more than once: every call is over when the
+ * one stop is.
  */
-export async function stopStt(): Promise<void> {
+export function stopStt(): Promise<void> {
 	const running = slot[KEY];
-	if (!running) return;
-	delete slot[KEY];
-	running.stop.abort();
-	await running.service.stop();
+	if (!running) return Promise.resolve();
+	running.stopping ??= (async () => {
+		running.stop.abort();
+		await running.service.stop();
+		await running.booting;
+		if (slot[KEY] === running) delete slot[KEY];
+	})();
+	return running.stopping;
 }
 
-/** The engine the settings name, loaded. */
+/** The engine the settings name, loaded. Throws if `stopped` aborts before the model is being loaded. */
 async function engineFor(
 	settings: SttSettings,
 	log: (message: string) => void,
-	modules: () => Promise<EngineModules>
+	modules: () => Promise<EngineModules>,
+	stopped: AbortSignal
 ): Promise<Engine> {
 	if (settings.engine === 'mock') return new MockEngine(settings.mock);
 	const { ensureModel, loadEngine } = await modules();
-	await ensureModel(settings.modelDir, log);
+	await ensureModel(settings.modelDir, log, stopped);
+	stopped.throwIfAborted();
 	return loadEngine(settings.modelDir, { threads: settings.threads, slots: settings.service.slots });
 }
 
@@ -94,7 +107,9 @@ async function boot(
 	for (let attempt = 0; !stopped.aborted; attempt++) {
 		try {
 			await service.start();
-			const engine = await engineFor(settings, log, modules);
+			if (stopped.aborted) return;
+			const engine = await engineFor(settings, log, modules, stopped);
+			// Loading cannot be broken off: an engine that was loading when the stop came is closed now
 			if (stopped.aborted) {
 				await engine.close();
 				return;
@@ -104,6 +119,8 @@ async function boot(
 			log(`stt: ready after ${seconds} s: ${settings.engine} engine, ${settings.service.slots} at a time`);
 			return;
 		} catch (error) {
+			// Stopped (the download was broken off): not a start that failed, and nothing to try again
+			if (stopped.aborted) return;
 			const wait = retrySeconds(attempt);
 			const message = error instanceof Error ? error.message : String(error);
 			log(`stt: not started: ${message.split('\n')[0].slice(0, 200)}; trying again in ${wait} s`);

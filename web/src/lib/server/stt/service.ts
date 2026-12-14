@@ -135,6 +135,9 @@ export class SttService {
 	#summary: ReturnType<typeof setInterval> | undefined;
 	/** stop() was called: what still runs is answered 503, not 500. */
 	#stopping = false;
+	/** start() and stop() under way: each is one thing, however often it is asked for. */
+	#starting: Promise<void> | undefined;
+	#stopped: Promise<void> | undefined;
 
 	constructor(config: Partial<SttConfig> = {}, options: SttServiceOptions = {}) {
 		this.config = { ...DEFAULTS, ...config };
@@ -143,16 +146,27 @@ export class SttService {
 		this.#keys = new Keys(this.config.keys);
 	}
 
-	/** Starts the queue. The service answers 503 until it also has an engine. */
+	/** Starts the queue. The service answers 503 until it also has an engine. Once stopped, it starts nothing. */
 	async start(): Promise<void> {
-		if (this.#queue) return;
-		this.#queue = await startQueue({
+		if (this.#queue || this.#stopping) return;
+		this.#starting ??= this.#startQueue().finally(() => {
+			this.#starting = undefined;
+		});
+		await this.#starting;
+	}
+
+	async #startQueue(): Promise<void> {
+		const queue = await startQueue({
 			concurrency: this.config.slots,
 			run: (id) => this.#run(id),
 			// Long after any job that was let in should be done
 			expireSeconds: Math.ceil(this.config.deadlineSeconds * 2 + 30),
 			onError: (error) => this.#log(`stt: queue: ${firstLine(error)}`)
 		});
+		// stop() came while the queue was starting and found none to stop. This one is not kept: its timers
+		// would hold the process up for good
+		if (this.#stopping) return queue.stop();
+		this.#queue = queue;
 		this.#summary = setInterval(() => this.summarise(), SUMMARY_MS);
 		this.#summary.unref?.();
 	}
@@ -165,9 +179,15 @@ export class SttService {
 	/**
 	 * Stops the service, for good. Whoever waits is answered 503 now, and so is whoever is being transcribed: the
 	 * engine's close() fails its clips at once. It then waits for the engine's threads to end, which the process
-	 * must do before it exits (engine.ts): up to some seconds when one is in the middle of a model run.
+	 * must do before it exits (engine.ts): up to some seconds when one is in the middle of a model run. Every call
+	 * waits for that same end.
 	 */
-	async stop(): Promise<void> {
+	stop(): Promise<void> {
+		this.#stopped ??= this.#stop();
+		return this.#stopped;
+	}
+
+	async #stop(): Promise<void> {
 		this.#stopping = true;
 		clearInterval(this.#summary);
 		for (const job of [...this.#jobs.values()]) {
@@ -178,6 +198,8 @@ export class SttService {
 		const engine = this.#engine;
 		this.#engine = undefined;
 		await engine?.close();
+		// A queue that is still starting stops by itself when it has started (#startQueue)
+		await this.#starting?.catch(() => {});
 		await this.#queue?.stop();
 		this.#queue = undefined;
 	}
@@ -256,6 +278,11 @@ export class SttService {
 				else this.#counts.refused++;
 				return error.response();
 			}
+			// Whatever went wrong under a service that is stopping (its queue is closed) is the stop, not a failure
+			if (this.#stopping) {
+				this.#counts.busy++;
+				return busy().response();
+			}
 			this.#counts.failed++;
 			this.#log(`stt: a request failed: ${firstLine(error)}`);
 			return failed().response();
@@ -272,6 +299,8 @@ export class SttService {
 		// Before the upload is read: is the queue so long that even an empty recording would be late?
 		this.#admit(arrived, 0);
 		const { audio, seconds, format, language } = await this.#take(request);
+		// An upload takes its time, and the service may have been stopped meanwhile: its queue takes no more jobs
+		if (this.#stopping) throw busy();
 
 		// With its real length, and in one step with being counted (below, with nothing awaited between): requests
 		// whose uploads end at the same moment would otherwise all be let in on the same count, each as if it were
