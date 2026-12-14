@@ -14,7 +14,9 @@ performance and audio code is the way it is, measured on the board; comments cit
 There is no ESP-IDF on the host. Builds run in the pinned `espressif/idf:v6.1.1` container. That tag is also in
 `.github/workflows/deploy.yml`, `test/host/Makefile` and `tools/release.sh`; change all four together. The
 settings page is built on the host by [Bun](https://bun.sh) (pinned in `frontend/package.json`): `tools/idf.sh` builds
-it before every firmware build, so a firmware build needs Bun as well as Docker.
+it before every firmware build, so a firmware build needs Bun as well as Docker. The website is built, tested and run
+by Bun too, pinned in `web/package.json` and as the base image's tag in `web/Dockerfile`: change the two together (the
+image's build stops if they differ).
 
 ```sh
 git submodule update --init                 # once: third_party/HaloWatch is needed to build
@@ -46,10 +48,16 @@ tools/idf.sh size --format json2 --output-file build/size.json \
 cd test/host && make equiv-clips            # the level stage vs its frozen copy, on scripts/audio-tap/clips/ (local)
 cd test/host && make equiv-mutants          # broken copies of the streamed level stage that test_cleanup_equiv must fail
 
-cd web && npm ci                            # once, and after package-lock.json changes (Node 22.17+ or 24+)
-cd web && npm run dev                       # the website; its installer flashes what release.sh put in static/firmware/
-cd web && npm run check                     # svelte-check; CI runs it
-cd web && npm run build                     # -> web/build/, served from the domain root (BASE_PATH for a prefix)
+cd web && bun install                       # once, and after bun.lock changes
+cd web && bun run dev                       # the website, and the transcription API with the mock engine (no model);
+                                            # its installer flashes what release.sh put in static/firmware/
+cd web && bun run check                     # svelte-check; CI runs it
+cd web && bun run test                      # the transcription API's unit tests (mock engine, ~6 s)
+cd web && bun run build                     # -> web/build/, a Bun server, for the domain root (BASE_PATH for a prefix)
+cd web && bun run preview                   # that server on :3000 with the mock engine (bun run start: with the model)
+cd web && bun run check:links               # every link in the built pages
+cd web && bun run check:server              # the built server answers as nginx did, and the API answers
+cd web && bun run e2e                       # builds, then the API over HTTP against the built server
 build/assets-venv/bin/python tools/site_screens.py   # build/video/takes-site/<scene> -> the 3D device's screen frames
 ```
 
@@ -67,12 +75,16 @@ third, main's, for the size report's comparison, below), and both refuse to buil
   (`tools/web_firmware.py assemble`, held to `build/flash_args` and checked before any is copied). It merges them into
   one image and checks both (`tools/web_firmware.py check --merged`).
 
-The website builds alongside them (`npm run check`, `npm run build`). The firmware is then put next to the site's
-`manifest.json`, checked again, and built with it into an nginx image (`web/Dockerfile`, `web/nginx.conf`). Only on
-`main`, or in a manual run, does the image go to GHCR (`ghcr.io/khromov/vocakey-site`), and CapRover runs it as the
-app `vocakey` at https://vocakey.dev/ (secrets `CAPROVER_SERVER`, `CAPROVER_APP_TOKEN`). The check holds the
-partition table to `partitions.csv`, and NVS to where installed boards keep it (`INSTALLED_NVS`, 0x9000 + 0x6000): a
-table that moves it fails, since an update from the site would lose the settings.
+The website builds alongside them, with Bun: `bun run check`, `test`, `build`, `check:links`, `check:server` and the
+API's tests against the built server (`bun test e2e`). The firmware is then put next to the site's `manifest.json`
+(`web/build/client/firmware/`), checked again (`tools/web_firmware.py check web/build/client`), and built with the
+site into an image (`web/Dockerfile`: Bun, the built server, its run-time packages). The image is started there with
+the mock engine and checked from inside its container (`check-server.ts --firmware`: every file, each firmware part
+whole and with its compressed copies, the API) before it goes anywhere. Only on `main`, or in a manual run, does the
+image go to GHCR (`ghcr.io/khromov/vocakey-site`), and CapRover runs it as the app `vocakey` at https://vocakey.dev/
+(secrets `CAPROVER_SERVER`, `CAPROVER_APP_TOKEN`). The firmware check holds the partition table to `partitions.csv`,
+and NVS to where installed boards keep it (`INSTALLED_NVS`, 0x9000 + 0x6000): a table that moves it fails, since an
+update from the site would lose the settings.
 
 The size report is report-only and never fails CI. It compares the image and the static RAM (DIRAM
 .text/.data/.bss, `_heap_start`, IRAM, PSRAM .bss) with the ceilings in `tools/size_budget.json`. The table goes on
@@ -283,10 +295,10 @@ root. A patch that stops applying fails the build and names itself.
 
 ### Website
 
-SvelteKit 3 in `web/`: config in `web/vite.config.ts` (no `svelte.config.js`), Svelte 5 runes, adapter-static, one
-prerendered page. Imports use the `#lib` alias with the file extension (`'#lib/story.ts'`). The chapters in
-`web/src/lib/story.ts` drive the copy, the three.js stage and the screen player. The device's screen plays frames cut
-by `tools/site_screens.py` from captures of `tools/video/scenes/site-*.scene`, `dictation` and `undo`.
+SvelteKit 3 in `web/`: config in `web/vite.config.ts` (no `svelte.config.js`), Svelte 5 runes, adapter-bun (a Bun
+server, below), every page prerendered. Imports use the `#lib` alias with the file extension (`'#lib/story.ts'`). The
+chapters in `web/src/lib/story.ts` drive the copy, the three.js stage and the screen player. The device's screen plays
+frames cut by `tools/site_screens.py` from captures of `tools/video/scenes/site-*.scene`, `dictation` and `undo`.
 `web/static/manifest.json` points at four parts in `firmware/` (bootloader, partition table, blank otadata, app), which
 CI (or `tools/release.sh`) supplies; they are never committed. Each is written at its own offset, never over NVS, so an
 update from the site keeps the settings; ESP Web Tools' own "Erase device" box (`new_install_prompt_erase`) is the fresh
@@ -302,7 +314,8 @@ Then the bootloader's port (303a:1001) goes to ESP Web Tools' dialog. Any other 
 Tools' own `connect()` sends it. The share image `web/static/og.png` and
 the share video `web/static/og.mp4` (its first frame is the image, which is also its poster) are rendered from the
 `/og/` page by `web/scripts/og.mjs` and `web/scripts/og-video.mjs` (Playwright installed with `--no-save`; the video
-also needs ffmpeg). Whenever `og.png` changes, run `og-video.mjs` too, and commit both. Likewise `favicon.ico` is
+also needs ffmpeg; these, `favicon.mjs` and `placeholder.mjs` are the site's only scripts that run on Node, which is
+what Playwright supports). Whenever `og.png` changes, run `og-video.mjs` too, and commit both. Likewise `favicon.ico` is
 rendered from `favicon.svg` by `web/scripts/favicon.mjs`: run it whenever the SVG changes. Until the 3D stage draws its
 first frame, the home page shows that frame as a picture, the screen on boot's Ready (`DevicePlaceholder.svelte`; the
 intro's is inlined into the page's CSS so it comes with the first paint): `web/src/lib/stage/placeholder/`, rendered
@@ -316,7 +329,7 @@ The docs pages (`/docs/<slug>/`) render `docs/*.md` at build time (`web/src/lib/
 the Markdown stays the one source and reads the same on GitHub. Headings get GitHub's ids (`server/headings.js`, which
 the link check shares); links to another published doc go to its page, anything else in the repo to GitHub, and a link
 or anchor that does not resolve fails the build. Raw HTML shows as text, and a link may leave the repo only by http(s)
-or mailto. `npm run check:links` (in CI after the build) checks every link in the built site. To publish a doc: add it
+or mailto. `bun run check:links` (in CI after the build) checks every link in the built site. To publish a doc: add it
 to `DOCS` in `web/src/lib/docs.ts` and its name and one-line description to `docs.pages` in `copy.ts`; an image it
 shows must be in `IMAGES` in `server/docs.ts`. `docs/streaming-transcription.md` is deliberately not published.
 
@@ -326,6 +339,94 @@ works inside. The site's Hardware and Security pages are `docs/boards.md` and `d
 decision they are not published, they keep their names because the code and this file cite them, and each short page
 ends with a link to its reference. The owner's line for the Security page: it says that the device saves the API key
 and the Wi-Fi password, to keep in mind if it is lost or given away, without drama and without a word on encryption.
+
+### The site's server
+
+`bun run build` makes a Bun server in `web/build/` (`@sveltejs/adapter-bun`; `bun ./build` runs it): the pages in
+`prerendered/`, every other file in `client/`, each text file with its `.br` and `.gz` copies, the server's code in
+`server/`. It took nginx's place, and answers as nginx did. `web/scripts/check-server.ts` holds the built server to
+that, file by file, in CI and again inside the image:
+
+- The pages, `manifest.json` and the firmware keep their names from one release to the next, so each must be asked
+  about again before it is used (`Cache-Control: no-cache`): an install must never write the last release's firmware
+  from a cache. Only `/_app/immutable/`, named after its content, is kept (`public, max-age=31536000, immutable`).
+- adapter-bun sets no `Cache-Control` on a page or a static file, and answers them before SvelteKit and its hooks see
+  the request. So `web/src/lib/server/front.ts` goes around the adapter's own call to `Bun.serve`, from
+  `web/src/instrumentation.server.ts` (the file SvelteKit runs before the server starts), and adds `no-cache` to
+  whatever does not say otherwise, and `charset=utf-8` to every text type. A new adapter-bun that hands Bun its files
+  another way would lose that without a word: `check-server.ts` is what says so.
+- The front serves the firmware itself, from `build/client/firmware/` as it is when the server starts. The adapter's
+  table of files is made at build time, CI adds the firmware afterwards, and the adapter compresses no `.bin`:
+  `web/scripts/compress.ts` makes the firmware's `.gz` and `.br` copies, in the image's build.
+- `/docs/hardware` goes to `/docs/hardware/` by a path alone (`./hardware/`), never by a URL with this server's own
+  scheme and port, which would leave https. The pages' links are relative (`paths.relative`), so they need that slash.
+- Only what the built server loads when it runs is in `dependencies`; the image installs those and nothing else. What
+  the pages use (three.js, the fonts, ESP Web Tools) is bundled at build time: `devDependencies`.
+
+The image (`web/Dockerfile`) is `oven/bun:<version>-slim`: Debian, because the speech engine is a native addon built
+for glibc. The server listens on port 80 in its container, where CapRover expects the app, and runs as root. It keeps
+the model in `/data/model` (`MODEL_DIR`): `/data` is to be a persistent directory of the CapRover app, or the model is
+downloaded again at every deploy. CapRover's nginx is the one proxy in front, so the image sets
+`ADDRESS_HEADER=X-Forwarded-For` and `XFF_DEPTH=1` (adapter-bun's settings): the address nginx adds, the last in the
+header, is the client's. With another proxy in front of that one `XFF_DEPTH` is 2. Without the header (the image run
+by hand) every client counts as one address.
+
+### The transcription API
+
+The same server answers `POST /v1/audio/transcriptions` (https://vocakey.dev/v1/audio/transcriptions): OpenAI's
+transcription request, free and best effort. The code is `web/src/lib/server/stt/` (pure of SvelteKit, so `bun test`
+runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has the order a request goes through.
+
+- **The key.** A request must carry `Authorization: Bearer <key>`, the key every VocaKey firmware carries
+  (`stt/key.ts`). It is a speed bump, not a secret: it turns away a client that is not VocaKey and found the address.
+  The repository and the firmware keep it in base64 only, to have the phrase out of plain sight: never write it
+  decoded, anywhere (tests decode it when they run). It is checked first, and a request without it gets 401, "Update
+  the VocaKey firmware.", and takes nothing: no place in the queue, none of its address's share. `VOCAKEY_KEYS`
+  (base64 keys, separated by commas) replaces the built-in key with a list, so that a new key can be taken beside the
+  old one during a change; taking the old one off the list cuts off every firmware that still carries it.
+- **The request** is OpenAI's multipart form. `file` is a PCM WAV: the device's 16 kHz mono 16-bit, or any other
+  (8/16/24/32-bit integers, 32-bit floats, any channels, any rate), averaged to one channel and resampled (`wav.ts`).
+  Anything else is a 400 that says only WAV is accepted. `language` goes to the engine when it is one of the engine's
+  own (`types.ts`), else the engine detects it; `response_format` is `json` (the default), `text` or `verbose_json`;
+  `model`, `prompt` and `temperature` are ignored.
+- **The answers.** Errors are OpenAI's `{"error": {"message", "type", "code"}}`, and each message is one short
+  sentence, for the device's screen. The device maps the status: 401 no key, 400 a request that cannot be used, 413
+  over 120 s of audio or 4 MiB, 429 the address already has two requests in flight, 503 busy or not ready yet, 500
+  the transcription failed. `GET /v1/health` says `{"ready", "running", "waiting"}`, needs no key, and tells nothing
+  about anyone.
+- **The queue** is the owner's [bun-boss](https://github.com/khromov/bun-boss) on SQLite in memory (`queue.ts`): no
+  database server, nothing on disk. Two transcriptions at a time (`STT_SLOTS`), the rest wait in the order they came,
+  nothing is retried. A job is an id; the recording stays in the service's memory, and the job's row is deleted when
+  the job ends. bun-boss's workers poll, and SQLite has no LISTEN/NOTIFY, so adding a job wakes them (`notifyWorker`):
+  a job reaches an idle worker in about 2 ms, where the poll alone took a second.
+- **Refusing early.** The device stops waiting after 60 s (`STT_TIMEOUT_MS`, `main/stt_client.c`). So the server
+  works out when a recording would be done, from the jobs ahead of it and what a second of audio costs (a moving
+  average over the jobs that finished; `STT_COST_SEED` until the first has), and answers 503 at once if that is past
+  `STT_DEADLINE_S` from when the request arrived. A job whose deadline passes while it still waits is answered 503
+  then and leaves the queue; so does the job of a client that hung up. A job that has started runs to its end (the
+  engine cannot be stopped), and its address stays counted until then. An IPv6 address counts by its /64.
+- **Early answers still read the upload**, to its end, and throw it away. Bun closes the connection under a client
+  that is still sending, and a device, which reads the answer only once it has sent everything, would see a broken
+  connection in place of the status (so would nginx: a 502). Keep `drain()` in `service.ts`.
+- **Nothing of a request is kept**, and that is the service's promise: the recording is in memory until its job ends,
+  the transcript goes into the response and nowhere else, an address is remembered only while it has a request in
+  flight. The log gets one line of counts and timings every five minutes, and never an address, a recording, a
+  transcript or a header. Do not add a log line per request.
+- **The engine** is behind `types.ts`'s `Engine`. `STT_ENGINE=onnx` (the default) downloads the model into `MODEL_DIR`
+  if it is not there (`model.ts`) and loads it (`engine.ts`); `mock` answers a fixed text after a wait in proportion
+  to the audio, and is the default under `bun run dev` and what every test runs. The server never waits for the
+  engine: the site answers from the first moment, the API answers 503 until the engine has loaded, and an engine that
+  does not start is tried again, ever more rarely.
+
+Its settings, all from the environment (`stt/config.ts`; a value that cannot be used stops the server at its start):
+`STT_ENGINE`, `MODEL_DIR` (`./model`; `/data/model` in the image), `STT_SLOTS` (2: transcriptions at a time),
+`STT_THREADS` (1: the engine's threads for each), `STT_PER_IP` (2), `STT_DEADLINE_S` (50), `STT_COST_SEED` (0.3 s of
+work for a second of audio), `VOCAKEY_KEYS`, and for the mock `STT_MOCK_COST` and `STT_MOCK_TEXT`. Three limits are
+the build's, in `web/vite.config.ts`: Bun reads 8 MiB of a body at most (the API's own limit, 4 MiB, answers in
+OpenAI's shape below that), it gives a silent connection 120 s (Bun's default, 10 s, would cut a transcription off:
+raise `CONNECTION_IDLE_TIMEOUT` with `STT_DEADLINE_S`), and SvelteKit's check of a form's origin is off
+(`csrf.trustedOrigins: ['*']`), because a device sends no `Origin` and the site has no login, cookies or form actions
+for that check to protect. Do not add any without turning it back on for them.
 
 ## Working with the physical board
 
