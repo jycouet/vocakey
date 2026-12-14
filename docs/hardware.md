@@ -2,8 +2,9 @@
 
 ## Which board
 
-Waveshare ships **two different boards under one product name**. They share
-every pin and differ in the panel and the touch controller:
+Two boards have been sold under this product name: V1 first, then V2, the only
+one Waveshare sells now. They share every pin and differ in the panel and the
+touch controller:
 
 | Revision | Display | Touch (I²C) | This firmware |
 |---|---|---|---|

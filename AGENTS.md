@@ -269,6 +269,11 @@ root. A patch that stops applying fails the build and names itself.
 - App options are the `CONFIG_VOCAKEY_*` entries in `main/Kconfig.projbuild`.
 - The version is `VOCAKEY_RELEASE` plus the git hash (`CMakeLists.txt`). `tools/idf.sh` passes it in because the
   container cannot read git from a worktree.
+- Transcription profiles (`core/sttprof.h`): up to four, each a whole Transcription section, profile 0 under the NVS
+  keys a single service always had (older firmware still reads it). `app_config_t.stt` is the profile in use, read by
+  `config_load()`; `config_save()` writes neither it nor which one is in use: `config_save_profile()` and
+  `config_use_profile()` do. The page sends profile 0's fields under their old names (`url`, `key`, ...) and the
+  others' with a suffix (`url1`, ...), and `prof` only when it changed the one in use there.
 - `main/secrets.h` (copy of `secrets.example.h`) optionally seeds NVS for bench builds. It is gitignored, and no
   image built with it may be shared.
 - An install from the site keeps NVS, so it can hold a string too long for this firmware's field (TapTalk's, or a
@@ -314,6 +319,13 @@ or anchor that does not resolve fails the build. Raw HTML shows as text, and a l
 or mailto. `npm run check:links` (in CI after the build) checks every link in the built site. To publish a doc: add it
 to `DOCS` in `web/src/lib/docs.ts` and its name and one-line description to `docs.pages` in `copy.ts`; an image it
 shows must be in `IMAGES` in `server/docs.ts`. `docs/streaming-transcription.md` is deliberately not published.
+
+The published docs are for people who use the device and are not technical: very simple language, nothing about how it
+works inside. The site's Hardware and Security pages are `docs/boards.md` and `docs/what-is-saved.md` (the slugs stay
+`hardware` and `security`). `docs/hardware.md` and `docs/security.md` are the developer's references: by the owner's
+decision they are not published, they keep their names because the code and this file cite them, and each short page
+ends with a link to its reference. The owner's line for the Security page: it says that the device saves the API key
+and the Wi-Fi password, to keep in mind if it is lost or given away, without drama and without a word on encryption.
 
 ## Working with the physical board
 
