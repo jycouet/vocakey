@@ -337,8 +337,13 @@ root. A patch that stops applying fails the build and names itself.
   or a later VocaKey's), by the owner's decision, since no device but the owner's own is in use. A setting that is not
   stored gets its default, which is how a new device starts and how a new setting appears. A stored string that does
   not fit its field, or that is not a string, is taken as not stored (`get_str()` in `main/config_store.c`), and a
-  number out of range as the default: nothing stored may stop the boot. What stays for the owner's device is the NVS
-  namespace (`taptalk`) and every key's name: never rename one.
+  number out of range as the default: nothing stored may stop the boot.
+- Three things stay as they are for the device in use: the NVS namespace (`taptalk`), every key's name, and the size
+  of every stored string's field. Never rename a key, and **never make a field smaller** (it may grow). A stored
+  value that no longer fits reads as not stored, so firmware with a shorter endpoint field would take a long endpoint
+  for none: profile 1's recordings would go to the VocaKey server unasked, and the other profiles would be gone,
+  deleted for good by the next save from the settings page. `main/config_store.c` holds each field, and the phrases'
+  count and space, to a floor (`NEVER_SMALLER`): raise the floor when a field grows, never lower one.
 
 ### Website
 

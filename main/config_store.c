@@ -22,6 +22,30 @@ _Static_assert(CONFIG_PROFILES == STTPROF_COUNT, "one count of profiles");
  * page's build reads it, and in core, which knows the VocaKey server by it. */
 _Static_assert(__builtin_strcmp(CONFIG_DEFAULT_STT_URL, VKSERVER_URL) == 0, "the default endpoint is the VocaKey server's");
 
+/* No stored string's field may ever get smaller than it is here. A stored
+ * value that does not fit its field reads as not stored (get_str() below), so
+ * firmware with a shorter endpoint field would take a long endpoint for none:
+ * profile 1's recordings would go to the default service unasked, and any
+ * other profile would be gone, deleted for good by the next save from the
+ * settings page. A shorter key, name, network or password field loses that
+ * value the same way, and fewer or shorter phrases lose the ones that no
+ * longer fit. A field may grow: raise its floor here in the same commit. */
+#define NEVER_SMALLER(field, floor)                                                                                    \
+    _Static_assert((field) >= (floor),                                                                                 \
+                   #field " must never get smaller than " #floor ": a stored value that no longer fits it reads as "  \
+                          "not stored")
+NEVER_SMALLER(CONFIG_SSID_CAP, 33);
+NEVER_SMALLER(CONFIG_PASS_CAP, 65);
+NEVER_SMALLER(CONFIG_API_KEY_CAP, 256);
+NEVER_SMALLER(CONFIG_STT_URL_CAP, 256);
+NEVER_SMALLER(CONFIG_STT_MODEL_CAP, 64);
+NEVER_SMALLER(CONFIG_STT_LANGUAGE_CAP, 16);
+NEVER_SMALLER(CONFIG_PROFILE_NAME_CAP, 25);
+NEVER_SMALLER(CONFIG_KBD_LAYOUT_CAP, 16);
+NEVER_SMALLER(PHRASES_MAX, 10);
+NEVER_SMALLER(PHRASES_BYTES_MAX, 4000);
+#undef NEVER_SMALLER
+
 static const char *TAG = "config";
 
 /* The project's old name, kept on purpose: renaming it would wipe the settings of boards in use. */
