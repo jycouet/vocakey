@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/vkserver.h"
+
 /* Profile 0's are the keys a single service was always stored under (main/config_store.c), the name aside, which is
  * new. Never rename one: that would lose what boards in use have stored. */
 static const sttprof_keys_t KEYS[STTPROF_COUNT] = {
@@ -46,6 +48,11 @@ void sttprof_title(int k, const char *name, const char *url, char *out, size_t c
     /* A name of spaces is none, as the settings page takes it */
     if (name[strspn(name, " ")] != '\0') {
         snprintf(out, cap, "%s", name);
+        return;
+    }
+    /* The VocaKey server by its name, not by its host: "vocakey.dev" would say little to who never typed it */
+    if (vkserver_is(url)) {
+        snprintf(out, cap, "%s", VKSERVER_NAME);
         return;
     }
     sttprof_host(url, out, cap);
