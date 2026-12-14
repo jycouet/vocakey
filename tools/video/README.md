@@ -353,6 +353,8 @@ change moves the marks with it. Where things are tied to the scenes:
 The 3D device on the website plays real captures on its screen: `scenes/site-boot`, `dictation`, `undo`, `site-usb`,
 `site-pair`, `site-phrases` and `site-setup`, captured into `build/video/takes-site/<scene>/` and cut by `tools/site_screens.py`.
 `site-smooth` is the 60 fps callout's loop: the same tool renders it to `web/static/media/smooth.mp4` with `render.py`.
+The promo video (`web/static/media/vocakey-promo.mp4`, filmed from the site by `web/scripts/promo-video.mjs`) plays the
+same frames on its 3D device: after cutting them again, film it again too.
 
 ```sh
 PY=build/assets-venv/bin/python
