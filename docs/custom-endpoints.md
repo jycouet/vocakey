@@ -1,5 +1,10 @@
 # Custom transcription endpoints
 
+To use a speech service of your choice, or a server of your own, open the
+settings page and, under **Transcription**, choose **Use my server**. The
+endpoint, the model and the API key are then yours to fill in, and start as
+OpenAI's. Each of the four profiles makes that choice for itself.
+
 VocaKey sends a `multipart/form-data` request compatible with OpenAI's
 `POST /v1/audio/transcriptions` endpoint. The form contains:
 
@@ -18,7 +23,7 @@ works.
 
 | Backend | Endpoint | Model | API key |
 | --- | --- | --- | --- |
-| OpenAI | `https://api.openai.com/v1/audio/transcriptions` | `gpt-transcribe` | required |
+| OpenAI (what **Use my server** starts as) | `https://api.openai.com/v1/audio/transcriptions` | `gpt-transcribe` | required |
 | Local OpenAI-compatible server | `http://192.168.1.50:8000/v1/audio/transcriptions` | server-specific | optional |
 | The same, with a self-signed certificate | `https://192.168.1.50:8443/v1/audio/transcriptions`, **Accept any certificate** on | server-specific | optional |
 
@@ -43,7 +48,7 @@ The device then checks nothing about the server it reaches. Anyone who can
 come between the two can read your audio and API key, so this is no safer than
 plain HTTP, and belongs on the same trusted network. The switch is offered
 only for an `https://` endpoint, and applies only to the server it was turned
-on for: changing the endpoint to another server, or resetting it to the
-default, turns it off. Each transcription profile has its own switch, for its
+on for: changing the endpoint to another server, or resetting it to
+OpenAI's, turns it off. Each transcription profile has its own switch, for its
 own endpoint, so a profile for your own server can accept its certificate
 while the others check theirs.

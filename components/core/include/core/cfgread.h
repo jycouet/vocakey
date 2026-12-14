@@ -4,8 +4,8 @@
  * (main/config_store.c) leaves such a field empty and marks it in a mask that is never stored. What follows from the
  * mask is here, pure, so that the host tests hold it:
  *
- *  - An empty field usually means the default, but an unreadable endpoint is not OpenAI's. Nothing is uploaded while
- *    the endpoint or the key is unknown, and the screen says which.
+ *  - An empty field usually means the default, but an unreadable endpoint is not the default one (the VocaKey
+ *    server's). Nothing is uploaded while the endpoint or the key is unknown, and the screen says which.
  *  - A key belongs to the endpoint it was stored with. With that endpoint unknown, the key is withheld as well: never
  *    sent, shown on the settings page or carried over to an endpoint the page names in its place.
  *  - A save leaves an unreadable value stored as it is, for the firmware that wrote it, until someone gives the field
@@ -30,8 +30,10 @@ enum {
 unsigned cfgread_withhold(unsigned unread);
 
 /* Why nothing may be uploaded, as the screen says it, or NULL when the endpoint and the key are known. Without the
- * endpoint, the default would send the recordings, and the key, to OpenAI unasked. Without the key, every request
- * would fail as unauthorised. */
+ * endpoint, the default would send the recordings to the VocaKey server unasked. Without the key, every request
+ * would fail as unauthorised. That is not so at the VocaKey server, which is sent the firmware's own key
+ * (core/vkserver.h), but there is no exception for it, by the owner's decision: a save of that profile from the
+ * settings page deletes the stored key. */
 const char *cfgread_upload_refusal(unsigned unread);
 
 /* A save leaves the stored value of `field` as it is: it could not be read (or was withheld) at the load, and `value`

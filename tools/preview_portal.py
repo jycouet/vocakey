@@ -14,11 +14,14 @@ run at once:
 
   http://127.0.0.1:4174  the setup hotspot: no PIN, a mock /scan that includes
                          the kind of SSIDs a hostile neighbour would broadcast.
-                         Starts as a fresh device; a save there is remembered.
+                         Starts as a fresh device, with no service stored: the
+                         firmware's default, the VocaKey server, which the page
+                         shows as "Use VocaKey server". A save is remembered.
   http://127.0.0.1:4175  the home network: the PIN step first, then the
-                         settings of an already set-up device. The PIN is
-                         printed at start; five wrong ones lock the page, as on
-                         the device.
+                         settings of an already set-up device, whose one
+                         profile is the person's own account ("Use my server":
+                         OpenAI, with a key). The PIN is printed at start; five
+                         wrong ones lock the page, as on the device.
 
 The mock answers as provisioning.c does: the same status codes, the same JSON,
 the same refusal texts (the PIN's read from the C file, post_save's copied into
@@ -41,6 +44,11 @@ Transcription profiles: /config and /unlock carry every slot ("profiles") and
 the one in use ("prof"); a save takes each profile's fields (url, url1, ...),
 keeps a slot whose endpoint the form leaves out, and deletes one whose endpoint
 is empty, as save_form() does. The home network's device has one profile.
+Whether a profile is on the VocaKey server is not stored: it is one whose
+endpoint is that server's (CONFIG_DEFAULT_STT_URL in config_store.h), and the
+device stores what the page sends for it as it stores any other, but for
+"Accept any certificate": never stored on for an endpoint at that server's
+host, whoever sends it (vkserver_any_cert() in components/core/vkserver.c).
 
 Bluetooth: the hotspot's device starts with nothing paired ("Ready to pair"),
 the home network's with a computer connected. /bt answers as post_bt() does.
@@ -84,8 +92,8 @@ MOCK_SCAN = [
     {"s": "openguest", "p": 0},
 ]
 
-# A transcription profile (stt_profile_t). Profile 0 always exists, its empty endpoint and model the defaults; any
-# other exists while it has an endpoint.
+# A transcription profile (stt_profile_t). Profile 0 always exists, its empty endpoint and model the defaults (the
+# VocaKey server's: the fresh device's, below); any other exists while it has an endpoint.
 NO_PROFILE = {"name": "", "url": "", "model": "", "lang": "", "key": "", "insecure": 0}
 
 
@@ -99,8 +107,6 @@ FRESH = {"ssid": "", "pass": "", "layout": "", "sendkey": 0, "orient": 0, "unask
 SET_UP = {"ssid": "HomeWiFi-5G", "pass": "correct horse", "layout": "se-mac",
           "sendkey": 1, "orient": 4, "unasked": 0, "saver": 0,
           "phrases": ["On my way!", 'Quote " and back\\slash', "Sounds good, thanks!"], "prof": 0}
-SET_UP_PROFILE = {"key": "sk-mock-0000", "url": "https://api.openai.com/v1/audio/transcriptions",
-                  "model": "gpt-transcribe"}
 # The preferences set on the device itself (ui_prefs_t), but for the Bluetooth switch, which is the mock's bt_on: the
 # defaults (UI_PREFS_DEFAULT_*), which an erase puts back, and the set-up device's.
 FRESH_PREFS = {"bright": 6, "aon": 1, "dim": 30, "beep": 65}
@@ -163,6 +169,14 @@ def define(path: Path, name: str) -> int:
     return int(m.group(1))
 
 
+def define_text(path: Path, name: str) -> str:
+    """A #define that is one string literal."""
+    m = re.search(rf'^[ \t]*#define\s+{name}\s+"((?:[^"\\\n]|\\.)*)"', uncommented(path), re.M)
+    if not m:
+        sys.exit(f"could not find {name} in {path}")
+    return decode_c_escapes(m.group(1)).decode("utf-8")
+
+
 def expression(name: str, depth: int = 0) -> int:
     """A #define of provisioning.c that is arithmetic on other defines (MAX_BODY), worked out: each name in it is a
     define of provisioning.c, config_store.h or phrases.h, itself a number or such an expression."""
@@ -179,6 +193,27 @@ def expression(name: str, depth: int = 0) -> int:
     if not re.fullmatch(r"[\d\s()+*/-]+", expr):
         sys.exit(f"{name}: not arithmetic: {m.group(1)}")
     return int(eval(expr))  # digits, spaces, parentheses and + - * / only, checked above
+
+
+# The set-up device's one profile: the person's own account, as "Use my server" on the page starts (OpenAI's endpoint
+# and model, which the page's build reads from the same defines), with a key.
+SET_UP_PROFILE = {"key": "sk-mock-0000", "url": define_text(CAPS, "CONFIG_MY_SERVER_STT_URL"),
+                  "model": define_text(CAPS, "CONFIG_MY_SERVER_STT_MODEL")}
+
+# The VocaKey server's host, from the firmware's default endpoint ("vocakey.dev").
+VOCAKEY_HOST = define_text(CAPS, "CONFIG_DEFAULT_STT_URL").split("://", 1)[1].split("/", 1)[0]
+
+
+def vkserver_host(url: str) -> bool:
+    """vkserver_host() in components/core/vkserver.c: whether an endpoint is at the VocaKey server's host, whatever
+    its scheme, port and path, and however the host is spelled. The end-to-end tests hold this to the cases of
+    test/host/test_vkserver.c."""
+    m = re.match(r"[A-Za-z0-9+.-]*://", url)
+    authority = re.split(r"[/?#]", url[m.end():] if m else url, maxsplit=1)[0]
+    host = authority.rsplit("@", 1)[-1].split(":", 1)[0]
+    if host.endswith("."):
+        host = host[:-1]
+    return host.lower() == VOCAKEY_HOST
 
 
 PHRASES_MAX = define(PHRASES_H, "PHRASES_MAX")
@@ -598,7 +633,8 @@ class Handler(BaseHTTPRequestHandler):
                 "url": url, "model": f[f"model{s}"], "lang": f[f"lang{s}"] or "",
                 # Empty keeps the slot's stored key, unless the page asked for it to go
                 "key": key or ("" if f[f"clearkey{s}"] else old["profiles"][k]["key"]),
-                "insecure": int(f[f"insecure{s}"] == "1" and url.startswith("https://"))})
+                # Only for an https:// endpoint, and never for the VocaKey server's (config_save_profile())
+                "insecure": int(f[f"insecure{s}"] == "1" and url.startswith("https://") and not vkserver_host(url))})
         prof = old["prof"] if prof is None else prof
         new = dict(FRESH, ssid=f["ssid"], layout=f["layout"] or "", unasked=old_unasked(d, f["unasked"]),
                    saver=d.cfg.get("saver", 0) if saver is None else saver,

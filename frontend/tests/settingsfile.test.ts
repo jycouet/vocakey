@@ -104,6 +104,59 @@ describe('the settings file, written', () => {
     });
   });
 
+  test('a profile on the VocaKey server: that server’s endpoint and model and no key, whatever is stored beside it', () => {
+    const vk = { name: 'Free', endpoint: d.url, model: d.model, language: 'nl', apiKey: '', acceptAnyCertificate: false };
+    const written = (p: object) => {
+      const f = toFile({ ...STORED, prof: 0, profiles: [{ ...NONE, name: 'Free', lang: 'nl', ...p }, NONE, NONE, NONE] }, LIMITS, NOW);
+      if (typeof f == 'string') throw new Error(f);
+      return f;
+    };
+    // As the page leaves it
+    expect(written({ url: d.url, model: d.model }).transcription.profiles[0]).toEqual(vk);
+    // A key, another model and the certificate switch beside that endpoint (the address typed into Use my server, an
+    // older page, a settings file): none of it is the VocaKey server's, and the key the page does not show is not
+    // written where the person would not look for it
+    const stray = written({ url: d.url, model: 'gpt-transcribe', key: 'sk-stray', insecure: 1, has_key: 1 });
+    expect(stray.transcription.profiles[0]).toEqual(vk);
+    expect(fileText(stray)).not.toContain('sk-stray');
+    // A device from before the VocaKey server was the default: a key, and no endpoint or model
+    const old = written({ url: '', model: '', key: 'sk-old', has_key: 1 });
+    expect(old.transcription.profiles[0]).toEqual(vk);
+    expect(fileText(old)).not.toContain('sk-old');
+    // The other profiles too
+    const second = toFile(
+      { ...STORED, prof: 0, profiles: [STORED.profiles![0], { ...NONE, url: d.url, model: 'x', key: 'sk-2', insecure: 1, has_key: 1 }, NONE, NONE] },
+      LIMITS,
+      NOW,
+    ) as SettingsFile;
+    expect(second.transcription.profiles[1]).toEqual({ ...vk, name: '', language: '' });
+    expect(second.transcription.profiles[0]).toMatchObject({ apiKey: 'sk-test-123', acceptAnyCertificate: true });
+    // Read back, it is a profile on the VocaKey server, as written
+    const back = readFile(fileText(stray), LIMITS);
+    if ('error' in back) throw new Error(back.error);
+    expect(back.file.profiles[0]).toEqual({ name: 'Free', url: d.url, model: d.model, lang: 'nl', key: '', insecure: false });
+  });
+
+  test('an endpoint at the VocaKey server’s host that is not its own to the letter: as stored, but never any certificate', () => {
+    // Use my server on the page, with its model and key in their fields: they are the profile's. The device checks
+    // that host's certificate whatever is stored
+    for (const url of [d.url + '/', d.url.replace('vocakey.dev', 'VOCAKEY.DEV'), d.url.replace('vocakey.dev', 'vocakey.dev:443')]) {
+      const f = toFile(
+        { ...STORED, prof: 0, profiles: [{ ...NONE, url, model: 'm-1', key: 'sk-shown', insecure: 1, has_key: 1 }, NONE, NONE, NONE] },
+        LIMITS,
+        NOW,
+      ) as SettingsFile;
+      expect(f.transcription.profiles[0]).toEqual({
+        name: '',
+        endpoint: url,
+        model: 'm-1',
+        language: '',
+        apiKey: 'sk-shown',
+        acceptAnyCertificate: false,
+      });
+    }
+  });
+
   test('a profile in use that is not set up: the first is, as on the device', () => {
     for (const prof of [1, 3, 7, -1, undefined]) expect(toFile({ ...STORED, prof }, LIMITS, NOW)).toMatchObject({ transcription: { inUse: 1 } });
   });

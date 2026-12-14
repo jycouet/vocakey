@@ -13,9 +13,14 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 
+#include "core/seed.h"
 #include "core/sttprof.h"
+#include "core/vkserver.h"
 
 _Static_assert(CONFIG_PROFILES == STTPROF_COUNT, "one count of profiles");
+/* The default endpoint is spelled twice: in config_store.h, where the settings
+ * page's build reads it, and in core, which knows the VocaKey server by it. */
+_Static_assert(__builtin_strcmp(CONFIG_DEFAULT_STT_URL, VKSERVER_URL) == 0, "the default endpoint is the VocaKey server's");
 
 static const char *TAG = "config";
 
@@ -165,12 +170,16 @@ static esp_err_t load_profile_h(nvs_handle_t h, int k, stt_profile_t *p)
     if (p->unreadable & CFGREAD_KEY) {
         memset(p->key, 0, sizeof(p->key));
     }
-    /* On only for the endpoint it was turned on for. Absent on a device set
-     * up before the switch existed: certificates are checked, as they always
-     * were. */
+    /* On only for the endpoint it was turned on for, and never for the
+     * VocaKey server's, whatever is stored beside it (core/vkserver.h): so
+     * the settings page and the log say what a request will do. Absent on a
+     * device set up before the switch existed: certificates are checked, as
+     * they always were. */
     uint32_t any_cert = 0;
     (void)nvs_get_u32(h, key->cert, &any_cert);
-    p->insecure = any_cert != 0 && !(p->unreadable & CFGREAD_URL) && any_cert == endpoint_tag(config_stt_url(p));
+    const char *url = config_stt_url(p);
+    const bool stored_on = any_cert != 0 && !(p->unreadable & CFGREAD_URL) && any_cert == endpoint_tag(url);
+    p->insecure = vkserver_any_cert(url, stored_on);
     return err;
 }
 
@@ -250,13 +259,20 @@ static esp_err_t load_locked(app_config_t *cfg)
     }
 
 #ifdef HAVE_SECRETS_SEED
-    if (!config_is_provisioned(cfg) && sizeof(VOCAKEY_WIFI_SSID) > 1 &&
-        strcmp(VOCAKEY_WIFI_SSID, "your-ssid") != 0) {
+    /* Only what was filled in (core/seed.h): the example's own text, or an
+     * emptied value, is none. */
+    if (!config_is_provisioned(cfg) && seed_given(VOCAKEY_WIFI_SSID, SEED_EXAMPLE_SSID)) {
         ESP_LOGW(TAG, "seeding NVS from main/secrets.h (development build)");
         snprintf(cfg->wifi_ssid, sizeof(cfg->wifi_ssid), "%s", VOCAKEY_WIFI_SSID);
         snprintf(cfg->wifi_pass, sizeof(cfg->wifi_pass), "%s", VOCAKEY_WIFI_PASSWORD);
-        if (strcmp(VOCAKEY_OPENAI_API_KEY, "sk-...") != 0) {
+        /* A key is OpenAI's, so its endpoint goes with it: left empty, the
+         * endpoint would be the VocaKey server's, where a profile's key is
+         * never sent. Without a key the device starts on the VocaKey server,
+         * as one set up by hand does: never on OpenAI's with none. */
+        if (seed_given(VOCAKEY_OPENAI_API_KEY, SEED_EXAMPLE_KEY)) {
             snprintf(cfg->stt.key, sizeof(cfg->stt.key), "%s", VOCAKEY_OPENAI_API_KEY);
+            snprintf(cfg->stt.url, sizeof(cfg->stt.url), "%s", CONFIG_MY_SERVER_STT_URL);
+            snprintf(cfg->stt.model, sizeof(cfg->stt.model), "%s", CONFIG_MY_SERVER_STT_MODEL);
         }
         (void)save_locked(cfg);
         if (cfg->stt_profile == 0) {
@@ -382,9 +398,11 @@ static esp_err_t save_profile_locked(int k, const stt_profile_t *p)
         if (err == ESP_OK) err = set_str(h, key->lang, p->language, CFGREAD_LANG, un);
         if (err == ESP_OK) err = set_str(h, key->key, p->key, CFGREAD_KEY, un);
         /* The switch is stored for the endpoint it was turned on for: with that
-         * endpoint kept unread, so is the switch. */
+         * endpoint kept unread, so is the switch. Never on for the VocaKey
+         * server's, whoever asks (core/vkserver.h). */
         if (err == ESP_OK && !cfgread_save_keeps(un, CFGREAD_URL, p->url)) {
-            err = nvs_set_u32(h, key->cert, p->insecure ? endpoint_tag(config_stt_url(p)) : 0);
+            const char *url = config_stt_url(p);
+            err = nvs_set_u32(h, key->cert, vkserver_any_cert(url, p->insecure) ? endpoint_tag(url) : 0);
         }
     }
     if (err == ESP_OK) err = nvs_commit(h);

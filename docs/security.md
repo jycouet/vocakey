@@ -60,6 +60,39 @@ That is not a bug. It is the result of a deliberate choice:
   can revoke it. A local endpoint may not need a key at all. A profile you no
   longer use still holds its key: remove it on the settings page.
 
+## The VocaKey server
+
+A profile set to **Use VocaKey server**, as a new device's is, sends each
+recording to `https://vocakey.dev/v1/audio/transcriptions`: the project's own
+server, free, with no account and no API key of yours. Its operator is
+then who you trust with your speech, as the provider is with a profile of your
+own. The server transcribes the recording and keeps neither it nor the
+transcript; the proxy in front of it may log the address a request came from,
+as any web server may. The connection is HTTPS, its certificate checked against
+the built-in roots like any other endpoint's, and "Accept any certificate"
+never applies to it: the settings page has no such switch for an endpoint at
+that host, and the firmware neither stores it for one nor obeys one stored
+there by other means (`vkserver_any_cert()`), so nobody who answers in that
+server's place gets a recording. No API key of
+yours ever goes there: the settings page deletes the profile's stored key with
+the save that switches it to the VocaKey server (`clearkey`), and the firmware
+never takes the profile's key for a request to that host, whatever is stored
+(`core/vkserver.c`, `test_vkserver.c`), so a settings file or a page from older
+firmware cannot send one either. Both rules go by the endpoint's host, however
+the rest of it is written, so they hold as well for a profile set to **Use my
+server** whose endpoint names `vocakey.dev`. Any other profile set to **Use my
+server** has none of this: it talks only to the endpoint you gave it.
+
+What the firmware does send to the VocaKey server, and only there, is a key of
+its own that is built in and the same in every device. It keeps out scanners
+and casual reuse of the address, and the server refuses a request without it.
+It is not a secret, and nothing relies on it being one: the source is public
+and the firmware is anyone's to download. The source holds it in base64
+(`VKSERVER_KEY_B64` in `core/vkserver.h`) only to keep it out of plain sight,
+and decodes it for each request. It is never stored in NVS, shown on the
+settings page or written to a settings file. Changing it cuts off every
+firmware built before the change: the device then says "Update the firmware".
+
 ## The setup portal
 
 When the device has no stored SSID, or when you ask for it (Settings → Wi-Fi →
@@ -318,6 +351,7 @@ both the Wi-Fi password and the key in plaintext.
 | Near the device during setup | Must break WPA2 with a random per-boot passphrase they cannot see. |
 | In Bluetooth range of a device with nothing paired (new, or just erased) and Bluetooth on | **Can pair, and then receives every dictation** instead of your computer, until you forget the pairing. Cannot once a computer is paired, except in the three minutes after power-on or after **Pair a computer**. See Bluetooth above. |
 | The computer the device is plugged into (or software on it) | Can read the log. Can ask the device to restart into its bootloader, to be flashed: once the device is up, it restarts only if someone at the device taps **Restart**. **In the second or two after the device is switched on, can reset it into its bootloader without asking** (the chip's own USB port, above). **With "Update firmware without asking" on, can flash it at any time.** Once it has flashed the device, can make it type anything into the next computer, or read the stored key and Wi-Fi password. Cannot control the screen or read it. |
+| The VocaKey server's operator, for a profile set to **Use VocaKey server** | Receives every recording made with that profile, and the address it came from. Keeps neither the recording nor the transcript, by its own word, which the device cannot check. Never receives an API key of yours: only the firmware's built-in one, the same from every device. |
 | Holding the device for 60 seconds with a USB cable | **Has your API key and endpoint.** |
 | Given or sold a board you did not erase | **Has your Wi-Fi password, API key and settings PIN**, and the board is still paired to your computer, even after they install VocaKey on it again, unless they tick **Erase device**. |
 | Holding a settings file you exported | **Has your Wi-Fi password and API key.** Not the Bluetooth pairing, which is never in the file, so cannot pose as the keyboard to your computer. |

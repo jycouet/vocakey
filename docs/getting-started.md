@@ -16,13 +16,12 @@ This guide takes you from a new board to your first dictation.
 - **A computer with the Chrome or Edge browser.** You install VocaKey from
   it.
 - **A phone**, or anything else with Wi-Fi. You set VocaKey up from it.
-- **An API key from OpenAI.** VocaKey sends each recording to a speech service
-  on the internet, which turns it into text. An API key is a long code that
-  works as a password: it lets VocaKey use the service on your account. You
-  make one at
-  [platform.openai.com/api-keys](https://platform.openai.com/api-keys), and
-  OpenAI charges for what you use. Another service, or one you run at home,
-  works too: see [Custom endpoints](custom-endpoints.md).
+
+You don't need an account anywhere. VocaKey sends each recording to a speech
+service on the internet, which turns it into text. Out of the box that is the
+free **VocaKey server**. It's recommended to switch to your own account with a
+speech service later:
+[Use your own speech service](#use-your-own-speech-service) says how.
 
 ## 1. Install VocaKey
 
@@ -54,8 +53,7 @@ board starts VocaKey by itself.
 
 ## 2. Set it up
 
-VocaKey needs to know your Wi-Fi and your API key. You tell it from your
-phone.
+VocaKey needs to know your Wi-Fi. You tell it from your phone.
 
 The first time it starts, VocaKey makes a small Wi-Fi network of its own (a
 hotspot), and shows how to join it:
@@ -69,7 +67,7 @@ hotspot), and shows how to join it:
    in the phone's browser.
 3. Under **Wi-Fi**, pick your network from the list, or type its name. Then
    enter its password.
-4. Under **Transcription**, paste your **API key**.
+4. Leave **Transcription** as it is.
 5. Under **Keyboard**, pick the layout your computer is set to. That is its
    keyboard language: English (US), Deutsch and so on. You find it in your
    computer's keyboard settings. If the two don't match, some letters and
@@ -80,8 +78,9 @@ VocaKey saves your settings and joins your Wi-Fi. When its screen says
 **Ready**, it is set up. If it says **Not ready** and **No computer
 connected**, that is fine: connecting it is the next step.
 
-VocaKey keeps your Wi-Fi password and your API key. Keep that in mind if you
-lose it or give it away: [Security](what-is-saved.md) says what to do then.
+VocaKey keeps your Wi-Fi password, and your API key if you add one later. Keep
+that in mind if you lose it or give it away: [Security](what-is-saved.md) says
+what to do then.
 
 **If something goes wrong**
 
@@ -169,9 +168,35 @@ After five wrong PINs, the page locks. To unlock it, open that Wi-Fi screen on
 VocaKey again. **New PIN** on that screen gives you a new PIN.
 
 **Keep a copy:** on the settings page, under **Settings file**, **Export
-settings** saves your settings to a file. The file holds your Wi-Fi password
-and your API key, so keep it somewhere safe. **Import settings** fills the
-page in from a file. Then save.
+settings** saves your settings to a file. The file holds your Wi-Fi password,
+and your API key if you have one, so keep it somewhere safe. **Import
+settings** fills the page in from a file. Then save.
+
+### Use your own speech service
+
+The VocaKey server is free. It runs Cohere Transcribe 2.0 Nano, an open
+speech-recognition model by Cohere, on a server in the EU. Your recordings and
+their transcripts are never saved. It understands 14 languages: English,
+French, German, Italian, Spanish, Portuguese, Greek, Dutch, Polish, Chinese,
+Japanese, Korean, Vietnamese and Arabic.
+
+It's recommended to use your own account with a speech service, such as
+OpenAI. For a language that is not in the list, you have to. You need an API
+key from that service. An API key is a long code that works as a password: it
+lets VocaKey use the service on your account. At OpenAI, you make one at
+[platform.openai.com/api-keys](https://platform.openai.com/api-keys), and
+OpenAI charges for what you use.
+
+1. Open the settings page, as above.
+2. Under **Transcription**, tap **Use my server**.
+3. Paste your **API key**.
+4. Tap **Save**.
+
+The page is filled in for OpenAI. Another service, or one you run at home,
+works too: see [Custom endpoints](custom-endpoints.md).
+
+To go back, tap **Use VocaKey server**, and save. VocaKey then forgets the
+API key.
 
 ## 6. Update
 

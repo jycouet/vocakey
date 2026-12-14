@@ -911,7 +911,8 @@ static void profile_from_form(const char *body, size_t len, int k, stt_profile_t
      * is. Absent -- switched off, or a page cached from older firmware --
      * means certificates are checked. On only as the page sends it, "1", and
      * only for an https:// endpoint: nothing else has a certificate to
-     * accept. */
+     * accept. (And never for the VocaKey server's, which this page does not
+     * send: config_save_profile() stores it off whoever sends it.) */
     f->ins = form_get_k(body, len, "insecure", k, v, sizeof(v));
     p->insecure = f->ins > 0 && strcmp(v, "1") == 0 && strncmp(p->url, "https://", 8) == 0;
 }

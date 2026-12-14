@@ -35,8 +35,9 @@ int sttprof_in_use(int stored, unsigned used);
  * "10.0.0.2:8000"). Empty for an empty endpoint. Cut to fit `cap`. */
 void sttprof_host(const char *url, char *out, size_t cap);
 
-/* What the screens call profile k: its name; without one (or with one of spaces only), its endpoint's host; without
- * that, "Profile N" (N = k + 1).
+/* What the screens call profile k: its name; without one (or with one of spaces only), "VocaKey server" when its
+ * endpoint is that server's (core/vkserver.h), else its endpoint's host; without that, "Profile N" (N = k + 1). The
+ * settings page calls it the same (title() in frontend/src/lib/profiles.ts).
  * `url` is the endpoint as used, the default spelled out for profile 0. Cut to fit `cap`. */
 void sttprof_title(int k, const char *name, const char *url, char *out, size_t cap);
 

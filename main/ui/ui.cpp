@@ -528,8 +528,9 @@ static void profiles_refresh() {
     char host[sizeof(n.sub[0])];
     sttprof_title(k, p.name, url, n.title[k], sizeof(n.title[k]));
     sttprof_host(url, host, sizeof(host));
-    // The host, or the model when the host is the title already; and the language, if one is set: two profiles of one
-    // service that differ only in it are then told apart
+    // The title is the name, or without one "VocaKey server" for that server's endpoint, or the host (core/sttprof.c).
+    // Under it the host, or the model when the host is the title already; and the language, if one is set: two
+    // profiles of one service that differ only in it are then told apart
     const char *what = unread ? "Endpoint unreadable" : strcmp(host, n.title[k]) ? host : config_stt_model(&p);
     strlcpy(n.sub[k], what, sizeof(n.sub[k]));  // cut to fit, as the card cuts it again to its width
     if (p.language[0]) {

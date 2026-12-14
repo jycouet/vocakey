@@ -43,8 +43,10 @@ tools/idf.sh size --format json2 --output-file build/size.json \
     && python3 tools/size_report.py build --size-json build/size.json   # CI's size report on build/ (ceilings: tools/size_budget.json)
 
 # The measurement harness (test/device/README.md), on a bring-up board: boot, heap, stacks, CPU, uploads
-# (`stt bench`, never types), frame rate into JSON; compare runs; screen snapshots. With esptool's Python (pyserial)
+# (`stt bench`, never types), frame rate into JSON; compare runs; screen snapshots. With esptool's Python (pyserial).
+# It refuses to bench a board whose endpoint is the VocaKey server (--vocakey-server, or --no-stt for the rest)
 ~/.local/share/uv/tools/esptool/bin/python test/device/perf_run.py run -o build-perf-x/run-1.json
+python3 test/device/perf_run_test.py        # what of the harness needs no board: where a bench uploads, and that rule
 cd test/host && make equiv-clips            # the level stage vs its frozen copy, on scripts/audio-tap/clips/ (local)
 cd test/host && make equiv-mutants          # broken copies of the streamed level stage that test_cleanup_equiv must fail
 
@@ -71,9 +73,10 @@ build/assets-venv/bin/python tools/site_screens.py   # build/video/takes-site/<s
 passed on macOS and failed CI).
 
 CI (`deploy.yml`) runs the host tests and a smoke test of the measurement harness (`perf_run.py` compiles; its
-`--help` and every subcommand's parse), and the settings page's job: `bun run build`, whose page both firmware builds
-take as an artifact, then `typecheck`, `test` and `e2e`. Then two firmware builds run in parallel (on a pull request a
-third, main's, for the size report's comparison, below), and both refuse to build if `main/secrets.h` exists:
+`--help` and every subcommand's parse; `perf_run_test.py`), and the settings page's job: `bun run build`, whose page
+both firmware builds take as an artifact, then `typecheck`, `test` and `e2e`. Then two firmware builds run in parallel
+(on a pull request a third, main's, for the size report's comparison, below), and both refuse to build if
+`main/secrets.h` exists:
 
 - The bring-up build is the only one that compiles the harness's firmware side and the debug code. Nothing of it
   is published.
@@ -298,12 +301,44 @@ root. A patch that stops applying fails the build and names itself.
   `config_load()`; `config_save()` writes neither it nor which one is in use: `config_save_profile()` and
   `config_use_profile()` do. The page sends profile 0's fields under their old names (`url`, `key`, ...) and the
   others' with a suffix (`url1`, ...), and `prof` only when it changed the one in use there.
+- The default service is the VocaKey server, the free one at vocakey.dev (`CONFIG_DEFAULT_STT_URL` and `_MODEL` in
+  `main/config_store.h`; `core/vkserver.h`): the owner's decision, with no migration from OpenAI's, the default
+  before it. The model a request there names is `vocakey`, an alias that means the VocaKey server's current model:
+  the server chooses the real one and can change it without a firmware update, so never put a model's own name
+  there. On the settings page each profile is **Use VocaKey server** or **Use my server**
+  (`frontend/src/lib/profiles.ts`). Nothing is stored for the choice: a VocaKey profile is one whose endpoint is that
+  URL, and a new device or profile starts as one. `CONFIG_MY_SERVER_STT_URL` and `_MODEL` (OpenAI's) are what **Use my
+  server** starts from. A profile's own API key never goes to the VocaKey server: the page sends `clearkey` with every
+  save of such a profile, and for any request to its host (`vkserver_host()`) `stt_client.c` sends the firmware's
+  built-in key in its place, whatever is stored. Copy about the server says that recordings and their transcripts
+  are never saved (or not kept), and never "nothing is saved" or "no logging": the server writes log lines about its
+  work (timings, never a recording or a transcript), and the proxy in front of it logs connections.
+- What guards or reads a request to the VocaKey server goes by the endpoint's **host** (`vkserver_host()`: any
+  scheme, port, path or capitals), never by the URL to the letter (`vkserver_is()`, which only names a profile): the
+  key, as above; "Accept any certificate", never stored, read back or used for that host (`vkserver_any_cert()`); and
+  the screen's line for a refusal (`sttresp_refusal()`: its 429 and 503 read "Server busy - try again", since the
+  device never has two requests under way). A new rule about that server goes by the host too. The page has the same
+  test (`atVocaKey()` in `profiles.ts`), and so have the mock device and `perf_run.py`; each is held to the
+  `vkserver_host()` cases of `test/host/test_vkserver.c`, so add a case there, not a fourth list.
+- A key that comes with a profile on the VocaKey server (stored beside that endpoint, or in a settings file) is
+  never shown or sent there, and an export leaves it out; **Use my server** puts it in the key field, at OpenAI's, to
+  keep or to clear (`moded()` in `profiles.ts`).
+- The built-in key (`VKSERVER_KEY_B64` in `core/vkserver.h`, decoded for each request by `vkserver_key()`) is a speed
+  bump against scanners and casual reuse of the address, the same in every device, and not a secret: never call it
+  one. The repo holds it in base64 only. **Never write it out decoded anywhere in the repo**: not in code, a test, a
+  comment, a document or a commit message (the host test checks its length and that it is printable, no more). It is
+  never stored in NVS, shown on the settings page or written to a settings file. Changing it cuts off older firmware,
+  whose 401 from that host reads "Update the firmware".
 - `main/secrets.h` (copy of `secrets.example.h`) optionally seeds NVS for bench builds. It is gitignored, and no
-  image built with it may be shared.
+  image built with it may be shared. Only a value that was filled in counts (`core/seed.h`): with an API key the
+  seed sets profile 1 to OpenAI's; without one (left as the example has it, or emptied) the device starts on the
+  VocaKey server.
 - An install from the site keeps NVS, so it can hold a string too long for this firmware's field (TapTalk's, or a
   later VocaKey's). `config_load()` leaves it empty and marks it in `app_config_t.unreadable` (`core/cfgread.h`), never
   a default in its place: while the endpoint or the key is unreadable nothing is uploaded and a press says so, a key
-  whose endpoint is unreadable is withheld, and a save leaves an unreadable value stored until the field gets one.
+  whose endpoint is unreadable is withheld, and a save leaves an unreadable value stored until the field gets one. An
+  unreadable key stops a profile on the VocaKey server too, though none of the profile's is sent there: by the owner's
+  decision there is no exception for it, and a save of that profile from the page deletes the key.
 
 ### Website
 
@@ -351,6 +386,16 @@ works inside. The site's Hardware and Security pages are `docs/boards.md` and `d
 decision they are not published, they keep their names because the code and this file cite them, and each short page
 ends with a link to its reference. The owner's line for the Security page: it says that the device saves the API key
 and the Wi-Fi password, to keep in mind if it is lost or given away, without drama and without a word on encryption.
+
+The owner's rule for the VocaKey server in what people read: it is described once, and named almost nowhere else.
+The published docs have it in two places, both in `docs/getting-started.md`: one short sentence in the introduction
+(out of the box it is the free VocaKey server), and the one full description at the top of "Use your own speech
+service" (free; Cohere Transcribe 2.0 Nano, an open speech-recognition model by Cohere, on a server in the EU;
+recordings and their transcripts never saved; its 14 languages), which also recommends an account of one's own. Setup's
+step 4 only says to leave Transcription as it is. `docs/what-is-saved.md`, `docs/custom-endpoints.md` and
+`docs/boards.md` do not mention it, and `README.md` names it once, with a link to that section. Do not explain it
+anywhere else, and do not add a line about it to the Security page. The developer's references (`docs/security.md`,
+this file, `frontend/README.md`) keep their detail.
 
 ### The site's server
 
@@ -401,7 +446,8 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   the VocaKey firmware.", and takes no place in the queue and none of its address's share. It is not free: its upload
   is still read to its end and thrown away, like every early answer's (below). `VOCAKEY_KEYS`
   (base64 keys, separated by commas) replaces the built-in key with a list, so that a new key can be taken beside the
-  old one during a change; taking the old one off the list cuts off every firmware that still carries it.
+  old one during a change; taking the old one off the list cuts off every firmware that still carries it. The firmware carries the same base64
+  (`VKSERVER_KEY_B64`, `core/vkserver.h`), and `test/host/vkkey.py` (in `make test`, so in CI) fails if the two differ.
 - **The request** is OpenAI's multipart form. `file` is a PCM WAV: the device's 16 kHz mono 16-bit, or any other
   (8/16/24/32-bit integers, 32-bit floats, any channels, 8 to 48 kHz), averaged to one channel and resampled
   (`wav.ts`). Anything else is a 400 that says what is accepted. `language` goes to the engine when it is one of the

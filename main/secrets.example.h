@@ -14,5 +14,7 @@
 #define VOCAKEY_WIFI_SSID     "your-ssid"
 #define VOCAKEY_WIFI_PASSWORD "your-password"
 
-/* Unused until the STT client lands in chunk 2. */
+/* Optional: an OpenAI API key. With one, profile 1 is set to OpenAI ("Use my
+ * server"); left as it is, or emptied, the device starts on the VocaKey
+ * server, which needs no key. (What counts as left as it is: core/seed.h.) */
 #define VOCAKEY_OPENAI_API_KEY "sk-..."

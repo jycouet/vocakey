@@ -1,5 +1,7 @@
 // The settings page on the setup hotspot: no PIN, a fresh device, the networks the device found.
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   AP,
   attr,
@@ -9,12 +11,14 @@ import {
   device,
   downloaded,
   focused,
+  inView,
   open,
   page,
   posted,
   posts,
   prop,
   retype,
+  saveInSight,
   settingsFile,
   setup,
   set,
@@ -25,9 +29,19 @@ import {
   untilVisible,
   value,
   visible,
+  WINDOWS,
 } from './harness';
 
+/** What "Use my server" starts from: OpenAI's endpoint, with the model gpt-transcribe. */
 const URL0 = 'https://api.openai.com/v1/audio/transcriptions';
+/** The VocaKey server, which a fresh device and a new profile are on, and the model a request there names: an alias
+ *  for that server's current model, whichever it is. */
+const VK_URL = 'https://vocakey.dev/v1/audio/transcriptions';
+const VK_MODEL = 'vocakey';
+/** What a save sends for a profile on the VocaKey server (`s` its suffix: '' for the first, '1' ...): its endpoint and
+ *  model, and its key to delete, whatever is stored. */
+const vkFields = (s = '', name = '', lang = '') =>
+  `pname${s}=${name}&url${s}=${encodeURIComponent(VK_URL)}&model${s}=${VK_MODEL}&lang${s}=${lang}&clearkey${s}=1&key${s}=`;
 const EMPTY_PHRASES = Array.from({ length: 10 }, (_, i) => `ph${i}=`).join('&');
 /** What a save sends for the profiles that are not set up, 1 to 3: their empty endpoints. */
 const NO_MORE = '&url1=&url2=&url3=';
@@ -48,6 +62,16 @@ async function load() {
   await untilVisible('#ubt');
 }
 
+/** "Use my server" on a profile (`s` its suffix), which shows its endpoint, model and key. A page from before the
+ *  choice (E2E_ROOT) has only that. */
+async function mine(s = '') {
+  if (await page.$(`#my${s}`)) await page.click(`#my${s}`);
+}
+
+/** Which of the two a profile is on, as its radio buttons say it. */
+const onVocaKey = async (s = '') =>
+  (await attr(`#vk${s}`, 'aria-checked')) == 'true' && (await attr(`#my${s}`, 'aria-checked')) == 'false';
+
 setup();
 
 describe('hotspot', () => {
@@ -57,14 +81,21 @@ describe('hotspot', () => {
     expect(await text('h1')).toBe('VocaKey setup');
     expect(await visible('#gate')).toBe(false);
     expect(await visible('#set')).toBe(true);
-    expect(await text('#set .sub')).toBe('Connect it to your Wi-Fi and to a transcription service.');
+    expect(await text('#set .sub')).toBe('Connect it to your Wi-Fi. The rest can stay as it is.');
     expect(await text('#sb')).toBe('Save and connect');
+    // On the VocaKey server, which needs nothing: no endpoint, model or key to fill in
+    expect(await onVocaKey()).toBe(true);
+    for (const id of ['#url', '#model', '#key', '#kh', '#ru', '#rm']) expect(await page.$(id)).toBe(null);
+    expect(await value('#ssid')).toBe('');
+    expect(await value('#pass')).toBe('');
+    expect(await value('#pname')).toBe('');
+    expect(await value('#lang')).toBe('');
+    // "Use my server" starts from OpenAI's, with no key
+    await mine();
     expect(await value('#url')).toBe(URL0);
     expect(await value('#model')).toBe('gpt-transcribe');
     expect(await visible('#ru')).toBe(false);
     expect(await visible('#rm')).toBe(false);
-    expect(await value('#ssid')).toBe('');
-    expect(await value('#pass')).toBe('');
     expect(await value('#key')).toBe('');
     expect(await text('#kh')).toBe('Not needed by most local servers.');
     expect(await value('#layout')).toBe('us');
@@ -84,6 +115,7 @@ describe('hotspot', () => {
 
   test('the fields keep the limits the firmware has', async () => {
     await load();
+    await mine();
     const max: Record<string, number> = { ssid: 32, pass: 64, url: 255, model: 63, lang: 15, key: 255, ph0: 4000, ph9: 4000 };
     for (const [id, n] of Object.entries(max)) expect(await prop<number>(`#${id}`, 'maxLength')).toBe(n);
     expect(await prop<boolean>('#ssid', 'required')).toBe(true);
@@ -123,6 +155,7 @@ describe('hotspot', () => {
 
   test('the endpoint and model reset buttons, and the certificate switch', async () => {
     await load();
+    await mine();
     await page.click('#adv');
     expect(await visible('#advs')).toBe(true);
     expect(await prop<boolean>('#ins', 'disabled')).toBe(false);
@@ -163,6 +196,7 @@ describe('hotspot', () => {
 
   test('Show and Hide', async () => {
     await load();
+    await mine();
     for (const [btn, field, label] of [
       ['#tp', '#pass', 'Show password'],
       ['#tk', '#key', 'Show API key'],
@@ -223,6 +257,7 @@ describe('hotspot', () => {
 
   test('Save sends the form as the device reads it, and shows its answer', async () => {
     await load();
+    await mine();
     await page.type('#ssid', 'MyNet');
     await page.type('#pass', ' secret pw ');
     await page.type('#key', '  sk-abc  ');
@@ -254,6 +289,7 @@ describe('hotspot', () => {
 
   test('a stored configuration fills the form, and the certificate switch opens Advanced', async () => {
     await load();
+    await mine();
     await page.type('#ssid', 'MyNet');
     await page.type('#key', 'sk-1');
     await page.click('#adv');
@@ -274,7 +310,11 @@ describe('hotspot', () => {
     expect(await visible('#ph1')).toBe(true);
     expect(await visible('#ph2')).toBe(false);
     expect(await value('#ph1')).toBe('Two');
-    // Emptying the key asks the device to delete it.
+    // Emptying the key asks the device to delete it, and the note under the field says what Save will now do.
+    await retype('#key', '');
+    expect(await text('#kh')).toBe('Saving deletes the stored key.');
+    await page.type('#key', 'sk-2');
+    expect(await text('#kh')).toBe('Clear the field to delete the stored key.');
     await retype('#key', '');
     posts.length = 0;
     await page.click('#sb');
@@ -344,6 +384,7 @@ describe('hotspot', () => {
     expect(posts.filter((p) => p.path == '/save')).toEqual([]);
     expect(await page.$eval('#ssid', (e) => (e as HTMLInputElement).matches(':invalid'))).toBe(true);
     await page.type('#ssid', 'Net');
+    await mine();
     await retype('#url', 'ftp://nope');
     await page.click('#sb');
     await Bun.sleep(300);
@@ -859,9 +900,12 @@ withProfiles('hotspot: transcription profiles', () => {
 
   test('one profile: no tab says In use, and nothing offers to switch', async () => {
     await load();
-    expect(await tabs()).toEqual(['1 Profile 1: api.openai.com', '2 Profile 2: Add', '3 Profile 3: Add', '4 Profile 4: Add']);
+    expect(await tabs()).toEqual(['1 Profile 1: VocaKey server', '2 Profile 2: Add', '3 Profile 3: Add', '4 Profile 4: Add']);
     expect(await page.$('#pq0')).toBe(null);
     expect(await page.$('#puse0')).toBe(null);
+    // Without a name, a profile on a server of the person's own goes by that server's host
+    await mine();
+    expect(await tabs()).toEqual(['1 Profile 1: api.openai.com', '2 Profile 2: Add', '3 Profile 3: Add', '4 Profile 4: Add']);
   });
 
   test('Add profile, then Save: the exact body, and the device has it', async () => {
@@ -869,7 +913,9 @@ withProfiles('hotspot: transcription profiles', () => {
     await page.type('#ssid', 'Net');
     await page.click('#pt1');
     await page.click('#padd1');
-    expect(await focused()).toBe('pname1');
+    // It starts on the VocaKey server, and the focus is on that choice; "Use my server" starts from OpenAI's
+    expect(await focused()).toBe('vk1');
+    await mine('1');
     expect(await value('#url1')).toBe(URL0);
     expect(await value('#model1')).toBe('gpt-transcribe');
     await page.type('#pname1', 'Groq');
@@ -877,10 +923,10 @@ withProfiles('hotspot: transcription profiles', () => {
     await retype('#model1', 'whisper-large-v3');
     await page.type('#key1', ' gsk-1 ');
     // Two now: which one the device uses is said
-    expect(await tabs()).toEqual(['1 Profile 1: api.openai.com In use', '2 Profile 2: Groq', '3 Profile 3: Add', '4 Profile 4: Add']);
+    expect(await tabs()).toEqual(['1 Profile 1: VocaKey server In use', '2 Profile 2: Groq', '3 Profile 3: Add', '4 Profile 4: Add']);
     await page.click('#sb');
     expect(await posted('/save')).toBe(
-      `ssid=Net&pass=&pname=&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=&key=` +
+      `ssid=Net&pass=&${vkFields()}` +
         `&pname1=Groq&url1=${GROQ}&model1=whisper-large-v3&lang1=&key1=gsk-1&url2=&url3=` +
         '&layout=us&sendkey=0&' +
         EMPTY_PHRASES +
@@ -957,6 +1003,7 @@ withProfiles('hotspot: transcription profiles', () => {
     await load();
     await page.click('#pt1');
     await set('#key1', '  ');
+    expect(await text('#kh1')).toBe('Saving deletes the stored key.'); // spaces are no key
     await page.click('#sb');
     expect(await posted('/save')).toContain('&lang1=&clearkey1=1&key1=&url2=');
     await untilText('h1', 'Saved');
@@ -968,6 +1015,7 @@ withProfiles('hotspot: transcription profiles', () => {
     await page.click('#pt1');
     await page.click('#prm1');
     await page.click('#padd1');
+    await mine('1');
     // Its field has no key to delete: the save deletes the stored one anyway
     expect(await text('#kh1')).toBe('Not needed by most local servers.');
     posts.length = 0;
@@ -1071,6 +1119,7 @@ withProfiles('hotspot: transcription profiles', () => {
     await saveDirect(TWO(0));
     await page.click('#pt1');
     await page.click('#padd1');
+    await mine('1');
     await set('#url1', 'http://whisper.lan:8000/v1/audio/transcriptions');
     await page.click('#sb');
     expect(await posted('/save')).toContain('&lang1=&clearkey1=1&key1=&');
@@ -1189,6 +1238,514 @@ withProfiles('hotspot: the settings file’s profiles', () => {
   });
 });
 
+// Not on the old page (E2E_ROOT), which had no such choice: every profile was a server of the person's own.
+describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Use VocaKey server or Use my server', () => {
+  const DISCLAIMER = 'A free service so you can get started with VocaKey quickly. Recordings and transcripts are not kept.';
+  const DELETES = 'Saving deletes the API key stored for this profile.';
+  /** A device whose one profile is the person's own account: OpenAI, with a name, a language and a key. */
+  const OWN = `ssid=Net&pname=Work&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=sv&key=sk-0&layout=us&ph0=&orient=0`;
+  const OWN_FIELDS = `pname=Work&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=sv&key=sk-0`;
+  /** The rest of a save's body when nothing else was touched. */
+  const REST = `&layout=us&sendkey=0&${EMPTY_PHRASES}&orient=0`;
+  const notes = async () => {
+    await until('the notes', `document.querySelectorAll('#xm p').length > 0`);
+    return page.$$eval('#xm p', (p) => p.map((x) => x.textContent));
+  };
+
+  test('a fresh device is on the VocaKey server: what the choice shows, and what it hides', async () => {
+    await load();
+    // Two radio buttons in a group, at the top of the profile; Tab stops at the chosen one
+    expect(await attr('#sg', 'role')).toBe('radiogroup');
+    expect(await attr('#sg', 'aria-label')).toBe('Server for profile 1');
+    expect(await page.$eval('#pp0', (e) => e.firstElementChild!.id)).toBe('sg');
+    expect(
+      await page.$$eval('#sg [role=radio]', (b) =>
+        b.map((x) => [x.id, x.textContent, x.getAttribute('aria-checked'), (x as HTMLElement).tabIndex]),
+      ),
+    ).toEqual([
+      ['vk', 'Use VocaKey server', 'true', 0],
+      ['my', 'Use my server', 'false', -1],
+    ]);
+    expect((await text('#vh')).replace(/\s+/g, ' ')).toBe(DISCLAIMER);
+    expect(await page.$('#vd')).toBe(null); // no key is stored, so none to delete
+    // The name and the language are the profile's on either server; the language's note names the ones this one takes
+    expect(await visible('#pname')).toBe(true);
+    expect(await visible('#lang')).toBe(true);
+    expect(await text('#lh')).toBe(
+      'Optional: en, fr, de, it, es, pt, el, nl, pl, zh, ja, ko, vi or ar. With another, or none, the language is detected from speech.',
+    );
+    // What is hidden goes as hidden fields, where the fields themselves would be: the key as one to delete
+    expect(await page.$$eval('#pp0 input', (i) => i.map((x) => [x.type, x.name, x.value]))).toEqual([
+      ['text', 'pname', ''],
+      ['hidden', 'url', VK_URL],
+      ['hidden', 'model', VK_MODEL],
+      ['text', 'lang', ''],
+      ['hidden', 'clearkey', '1'],
+      ['hidden', 'key', ''],
+    ]);
+    // Its certificate is always checked: Advanced has no switch for it
+    await page.click('#adv');
+    expect(await visible('#ib')).toBe(false);
+    expect(await visible('#advs > .h')).toBe(false);
+    expect(await prop<boolean>('#ins', 'disabled')).toBe(true);
+    expect(await visible('#ua')).toBe(true);
+    // "Use my server" is the page as it always was
+    await page.click('#my');
+    expect(await onVocaKey()).toBe(false);
+    expect(await page.$('#vh')).toBe(null);
+    expect(await visible('#ib')).toBe(true);
+    expect(await prop<boolean>('#ins', 'disabled')).toBe(false);
+    expect(await text('#lh')).toBe('Optional: a code such as en or pt.');
+    expect(await page.$$eval('#pp0 input', (i) => i.map((x) => [x.type, x.name]))).toEqual([
+      ['text', 'pname'],
+      ['url', 'url'],
+      ['text', 'model'],
+      ['text', 'lang'],
+      ['password', 'key'],
+    ]);
+  });
+
+  test('a fresh device, saved as it is: the exact body, and it is on the VocaKey server', async () => {
+    await load();
+    await page.type('#ssid', 'Net');
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(`ssid=Net&pass=&${vkFields()}${NO_MORE}${REST}`);
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toEqual({ name: '', url: VK_URL, model: VK_MODEL, lang: '', key: '', insecure: 0, has_key: 0 });
+    // Opened again, it is what the device has: with a name and a language now
+    await load();
+    expect(await onVocaKey()).toBe(true);
+    expect(await tabs()).toEqual(['1 Profile 1: VocaKey server', '2 Profile 2: Add', '3 Profile 3: Add', '4 Profile 4: Add']);
+    await page.type('#pname', 'Deutsch');
+    await page.type('#lang', 'de');
+    expect(await tabs()).toEqual(['1 Profile 1: Deutsch', '2 Profile 2: Add', '3 Profile 3: Add', '4 Profile 4: Add']);
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(`ssid=Net&pass=&${vkFields('', 'Deutsch', 'de')}${NO_MORE}${REST}`);
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toMatchObject({ name: 'Deutsch', url: VK_URL, model: VK_MODEL, lang: 'de', key: '' });
+  });
+
+  test('the two buttons are radio buttons: an arrow chooses the other, and Tab stops at the chosen one', async () => {
+    await load();
+    await page.focus('#vk');
+    await page.keyboard.press('ArrowRight');
+    expect(await focused()).toBe('my');
+    expect(await onVocaKey()).toBe(false);
+    expect([await prop<number>('#vk', 'tabIndex'), await prop<number>('#my', 'tabIndex')]).toEqual([-1, 0]);
+    expect(await visible('#url')).toBe(true);
+    await page.keyboard.press('ArrowLeft');
+    expect(await focused()).toBe('vk');
+    expect(await onVocaKey()).toBe(true);
+    await page.keyboard.press('ArrowDown');
+    expect(await focused()).toBe('my');
+    await page.keyboard.press('ArrowUp');
+    expect(await focused()).toBe('vk');
+    expect(await onVocaKey()).toBe(true);
+    // Tab goes on to the name, not to the other button; and back from it to the chosen one
+    await page.keyboard.press('Tab');
+    expect(await focused()).toBe('pname');
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('Tab');
+    await page.keyboard.up('Shift');
+    expect(await focused()).toBe('vk');
+    // Space and Enter on the chosen one change nothing
+    await page.keyboard.press('Space');
+    expect(await onVocaKey()).toBe(true);
+  });
+
+  test('a profile with a key, switched to the VocaKey server: the save deletes the key (clearkey)', async () => {
+    await saveDirect(OWN);
+    await load();
+    expect(await onVocaKey()).toBe(false);
+    expect(await value('#key')).toBe('sk-0');
+    expect(await page.$('#vd')).toBe(null);
+    await page.click('#vk');
+    expect(await onVocaKey()).toBe(true);
+    expect(await focused()).toBe('vk');
+    expect((await text('#vh')).replace(/\s+/g, ' ')).toBe(DISCLAIMER);
+    expect(await text('#vd')).toBe(DELETES);
+    for (const id of ['#url', '#model', '#key']) expect(await page.$(id)).toBe(null);
+    // The name and the language stay
+    expect(await value('#pname')).toBe('Work');
+    expect(await value('#lang')).toBe('sv');
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(`ssid=Net&pass=&${vkFields('', 'Work', 'sv')}${NO_MORE}${REST}`);
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toEqual({ name: 'Work', url: VK_URL, model: VK_MODEL, lang: 'sv', key: '', insecure: 0, has_key: 0 });
+    // And nothing more to delete the next time
+    await load();
+    expect(await onVocaKey()).toBe(true);
+    expect(await page.$('#vd')).toBe(null);
+  });
+
+  test('to my server and back: nothing typed is lost, and a save sends the one chosen', async () => {
+    await load();
+    await page.type('#ssid', 'Net');
+    await page.type('#pname', 'Home');
+    await page.click('#my');
+    await set('#url', 'https://whisper.example/v1/audio/transcriptions');
+    await retype('#model', 'whisper-large');
+    await page.type('#key', 'typed-key');
+    await page.click('#tk');
+    await page.click('#adv');
+    await page.click('#ins');
+    // To the VocaKey server: none of it shows, the certificate switch neither
+    await page.click('#vk');
+    expect(await onVocaKey()).toBe(true);
+    for (const id of ['#url', '#model', '#key']) expect(await page.$(id)).toBe(null);
+    expect(await visible('#ib')).toBe(false);
+    expect(await page.$('#vd')).toBe(null); // typed, not stored: nothing on the device to delete
+    expect(await value('#pname')).toBe('Home');
+    await page.type('#lang', 'pt');
+    // And to my server again: as it was left, the key hidden again, and what was typed meanwhile kept
+    await page.click('#my');
+    expect(await value('#url')).toBe('https://whisper.example/v1/audio/transcriptions');
+    expect(await value('#model')).toBe('whisper-large');
+    expect(await value('#key')).toBe('typed-key');
+    expect(await attr('#key', 'type')).toBe('password');
+    expect(await visible('#ru')).toBe(true);
+    expect(await visible('#rm')).toBe(true);
+    expect(await prop<boolean>('#ins', 'checked')).toBe(true);
+    expect(await value('#pname')).toBe('Home');
+    expect(await value('#lang')).toBe('pt');
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      'ssid=Net&pass=&pname=Home&url=https%3A%2F%2Fwhisper.example%2Fv1%2Faudio%2Ftranscriptions' +
+        `&model=whisper-large&lang=pt&key=typed-key${NO_MORE}&insecure=1${REST}`,
+    );
+    await untilText('h1', 'Saved');
+    // The other way, from what the device has stored: there and back, then saved on the VocaKey server
+    await load();
+    expect(await onVocaKey()).toBe(false);
+    await page.click('#vk');
+    expect(await text('#vd')).toBe(DELETES);
+    await page.click('#my');
+    expect(await value('#url')).toBe('https://whisper.example/v1/audio/transcriptions');
+    expect(await value('#key')).toBe('typed-key');
+    expect(await prop<boolean>('#ins', 'checked')).toBe(true);
+    await page.click('#vk');
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(`ssid=Net&pass=&${vkFields('', 'Home', 'pt')}${NO_MORE}${REST}`);
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toEqual({ name: 'Home', url: VK_URL, model: VK_MODEL, lang: 'pt', key: '', insecure: 0, has_key: 0 });
+  });
+
+  test('Use my server on a profile the device has on the VocaKey server starts from OpenAI’s, and its reset buttons put that back', async () => {
+    await load();
+    await page.type('#ssid', 'Net');
+    await page.click('#my');
+    expect(await value('#url')).toBe(URL0);
+    expect(await value('#model')).toBe('gpt-transcribe');
+    await set('#url', 'https://other.example/v1');
+    await retype('#model', 'x');
+    expect(await attr('#ru', 'title')).toBe(`Reset to ${URL0}`);
+    expect(await attr('#rm', 'title')).toBe('Reset to gpt-transcribe');
+    await page.click('#ru');
+    await page.click('#rm');
+    expect(await value('#url')).toBe(URL0);
+    expect(await value('#model')).toBe('gpt-transcribe');
+    await page.type('#key', 'sk-new');
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      `ssid=Net&pass=&pname=&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=&key=sk-new${NO_MORE}${REST}`,
+    );
+    await untilText('h1', 'Saved');
+  });
+
+  test('Add profile: the new one is on the VocaKey server; the exact body, and the device has it', async () => {
+    await saveDirect(OWN);
+    await load();
+    await page.click('#pt1');
+    await page.click('#padd1');
+    expect(await focused()).toBe('vk1');
+    expect(await onVocaKey('1')).toBe(true);
+    expect(await attr('#sg1', 'aria-label')).toBe('Server for profile 2');
+    expect((await text('#vh1')).replace(/\s+/g, ' ')).toBe(DISCLAIMER);
+    expect(await page.$('#vd1')).toBe(null);
+    for (const id of ['#url1', '#model1', '#key1']) expect(await page.$(id)).toBe(null);
+    expect(await tabs()).toEqual(['1 Profile 1: Work In use', '2 Profile 2: VocaKey server', '3 Profile 3: Add', '4 Profile 4: Add']);
+    await page.type('#lang1', 'de');
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(`ssid=Net&pass=&${OWN_FIELDS}&${vkFields('1', '', 'de')}&url2=&url3=${REST}`);
+    await untilText('h1', 'Saved');
+    const c = await stored(AP);
+    expect(c.prof).toBe(0);
+    expect(c.profiles[0]).toMatchObject({ name: 'Work', url: URL0, key: 'sk-0' });
+    expect(c.profiles[1]).toEqual({ name: '', url: VK_URL, model: VK_MODEL, lang: 'de', key: '', insecure: 0, has_key: 0 });
+    // Each profile's choice is its own
+    await load();
+    expect(await onVocaKey()).toBe(false);
+    await page.click('#pt1');
+    expect(await onVocaKey('1')).toBe(true);
+  });
+
+  test('a settings file that names the VocaKey server: the profile is on it, without the key or the certificate switch the file gives it', async () => {
+    await saveDirect(OWN);
+    await load();
+    // As the file has them otherwise: a key, and Accept any certificate on
+    await chooseFile(
+      settingsFile((f) => {
+        f.transcription.endpoint = VK_URL;
+        f.transcription.model = 'some-model';
+      }),
+    );
+    const said = await notes();
+    expect(said).toContain('Recordings will go to the VocaKey server (vocakey.dev).');
+    expect(said.some((n) => /API key|certificate/.test(n!))).toBe(false);
+    expect(await onVocaKey()).toBe(true);
+    expect(await page.$('#key')).toBe(null);
+    expect(await value('#lang')).toBe('de');
+    expect(await visible('#advs')).toBe(false);
+    await page.click('#sb');
+    const body = await posted('/save');
+    expect(body).toStartWith(`ssid=Cabin&pass=pine%20cones&${vkFields('', 'Work', 'de')}${NO_MORE}&prof=0&unasked=0&layout=de&`);
+    expect(body).not.toContain('insecure');
+    expect(body).not.toContain('sk-file-1');
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toEqual({ name: 'Work', url: VK_URL, model: VK_MODEL, lang: 'de', key: '', insecure: 0, has_key: 0 });
+  });
+
+  test('a file with profiles on both: each in the mode its endpoint says, and said so', async () => {
+    await saveDirect(OWN);
+    await load();
+    const file = JSON.parse(settingsFile());
+    file.version = 2;
+    file.transcription = {
+      inUse: 2,
+      profiles: [
+        { name: 'Cloud', endpoint: 'https://stt.example.com/v1/audio/transcriptions', model: 'whisper-1', language: 'de', apiKey: 'sk-file-1', acceptAnyCertificate: false },
+        { name: '', endpoint: VK_URL, model: VK_MODEL, language: 'fr', apiKey: '', acceptAnyCertificate: false },
+        null,
+        null,
+      ],
+    };
+    await chooseFile(JSON.stringify(file));
+    const said = await notes();
+    expect(said).toContain('Profile 1 sends recordings, and its API key, to stt.example.com.');
+    expect(said).toContain('Profile 2 sends recordings to the VocaKey server (vocakey.dev).');
+    expect(await tabs()).toEqual(['1 Profile 1: Cloud', '2 Profile 2: VocaKey server In use', '3 Profile 3: Add', '4 Profile 4: Add']);
+    expect(await onVocaKey('1')).toBe(true);
+    await page.click('#pt0');
+    expect(await onVocaKey()).toBe(false);
+    await page.click('#sb');
+    expect(await posted('/save')).toContain(`&key=sk-file-1&${vkFields('1', '', 'fr')}&url2=&url3=&prof=1&unasked=0&`);
+    await untilText('h1', 'Saved');
+    const c = await stored(AP);
+    expect(c.prof).toBe(1);
+    expect(c.profiles[1]).toEqual({ name: '', url: VK_URL, model: VK_MODEL, lang: 'fr', key: '', insecure: 0, has_key: 0 });
+  });
+
+  test('exported, a device on the VocaKey server writes its endpoint and model and no key; imported, the profile is on it again', async () => {
+    await load();
+    await page.type('#ssid', 'Net');
+    await page.type('#lang', 'nl');
+    await page.click('#sb');
+    await untilText('h1', 'Saved');
+    await load();
+    await catchDownloads();
+    await page.click('#xe');
+    await page.click('#xo');
+    await untilText('#xd', SAVED_FILE);
+    const [file] = await downloaded();
+    expect(JSON.parse(file.text).transcription).toEqual({
+      inUse: 1,
+      profiles: [{ name: '', endpoint: VK_URL, model: VK_MODEL, language: 'nl', apiKey: '', acceptAnyCertificate: false }, null, null, null],
+    });
+    // Onto a device that has an account of its own
+    await saveDirect(OWN);
+    await load();
+    expect(await onVocaKey()).toBe(false);
+    await chooseFile(file.text);
+    expect(await notes()).toContain('Recordings will go to the VocaKey server (vocakey.dev).');
+    expect(await onVocaKey()).toBe(true);
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toStartWith(`ssid=Net&clearpass=1&pass=&${vkFields('', '', 'nl')}${NO_MORE}&prof=0&unasked=0&layout=us&`);
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toEqual({ name: '', url: VK_URL, model: VK_MODEL, lang: 'nl', key: '', insecure: 0, has_key: 0 });
+  });
+
+  test('the VocaKey server’s address typed into Use my server: the choice stays under the hand, and the next visit opens on the VocaKey server', async () => {
+    await load();
+    await page.type('#ssid', 'Net');
+    await page.click('#my');
+    await set('#url', VK_URL);
+    await page.type('#key', 'sk-stray');
+    // Still "Use my server", its fields still there; the tab calls it what the device will
+    expect(await onVocaKey()).toBe(false);
+    expect(await value('#url')).toBe(VK_URL);
+    expect(await visible('#key')).toBe(true);
+    expect(await tabs()).toEqual(['1 Profile 1: VocaKey server', '2 Profile 2: Add', '3 Profile 3: Add', '4 Profile 4: Add']);
+    await page.click('#sb');
+    await untilText('h1', 'Saved');
+    // The device stores what it was sent. (It never sends that key to that server: main/stt_client.c.)
+    expect((await stored(AP)).profiles[0]).toMatchObject({ url: VK_URL, model: 'gpt-transcribe', key: 'sk-stray', has_key: 1 });
+    await load();
+    expect(await onVocaKey()).toBe(true);
+    expect(await text('#vd')).toBe(DELETES);
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(`ssid=Net&pass=&${vkFields()}${NO_MORE}${REST}`);
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toEqual({ name: '', url: VK_URL, model: VK_MODEL, lang: '', key: '', insecure: 0, has_key: 0 });
+  });
+
+  test('a key stored beside the VocaKey server’s endpoint: Use my server brings it back, and its save keeps it', async () => {
+    // A key and a model beside the VocaKey server's endpoint, as a save through Use my server leaves them (above), or
+    // a settings file, or an older page
+    await saveDirect(`ssid=Net&pname=&url=${encodeURIComponent(VK_URL)}&model=whisper-1&lang=&key=sk-real&layout=us&ph0=&orient=0`);
+    expect((await stored(AP)).profiles[0]).toMatchObject({ url: VK_URL, model: 'whisper-1', key: 'sk-real', has_key: 1 });
+    await load();
+    expect(await onVocaKey()).toBe(true);
+    expect(await text('#vd')).toBe(DELETES);
+    // To my server: the service it starts from, with the stored key in its field, to keep or to clear
+    await page.click('#my');
+    expect(await value('#url')).toBe(URL0);
+    expect(await value('#model')).toBe('gpt-transcribe');
+    expect(await value('#key')).toBe('sk-real');
+    expect(await attr('#key', 'type')).toBe('password');
+    expect(await text('#kh')).toBe('Clear the field to delete the stored key.');
+    // Back and forth changes nothing: the VocaKey server still says its save deletes the key, my server still has it
+    await page.click('#vk');
+    expect(await text('#vd')).toBe(DELETES);
+    await page.click('#my');
+    expect(await value('#key')).toBe('sk-real');
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      `ssid=Net&pass=&pname=&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=&key=sk-real${NO_MORE}${REST}`,
+    );
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toMatchObject({ url: URL0, model: 'gpt-transcribe', key: 'sk-real', has_key: 1 });
+    // The same device again, the field cleared this time: the note says what Save will do, and Save does it
+    await saveDirect(`ssid=Net&pname=&url=${encodeURIComponent(VK_URL)}&model=whisper-1&lang=&key=sk-real&layout=us&ph0=&orient=0`);
+    await load();
+    await page.click('#my');
+    await retype('#key', '');
+    expect(await text('#kh')).toBe('Saving deletes the stored key.');
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      `ssid=Net&pass=&pname=&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=&clearkey=1&key=${NO_MORE}${REST}`,
+    );
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toMatchObject({ url: URL0, key: '', has_key: 0 });
+    // And left on the VocaKey server, the save deletes it, as it says
+    await saveDirect(`ssid=Net&pname=&url=${encodeURIComponent(VK_URL)}&model=whisper-1&lang=&key=sk-real&layout=us&ph0=&orient=0`);
+    await load();
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(`ssid=Net&pass=&${vkFields()}${NO_MORE}${REST}`);
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toEqual({ name: '', url: VK_URL, model: VK_MODEL, lang: '', key: '', insecure: 0, has_key: 0 });
+  });
+
+  test('exported, a profile on the VocaKey server is that server’s endpoint and model with no key, whatever is stored beside it', async () => {
+    // Profile 1: a key and another model beside the VocaKey server's endpoint. Profile 2: the same host spelled
+    // otherwise, so Use my server, whose key and model are its own to keep
+    const OTHER = 'https://VOCAKEY.DEV/v1/audio/transcriptions';
+    await saveDirect(
+      `ssid=Net&pname=&url=${encodeURIComponent(VK_URL)}&model=whisper-1&lang=nl&key=sk-hidden` +
+        `&pname1=Caps&url1=${encodeURIComponent(OTHER)}&model1=m-1&lang1=&key1=sk-shown&insecure1=1&layout=us&ph0=&orient=0`,
+    );
+    await load();
+    expect(await onVocaKey()).toBe(true);
+    await catchDownloads();
+    await page.click('#xe');
+    await page.click('#xo');
+    await untilText('#xd', SAVED_FILE);
+    const [file] = await downloaded();
+    expect(file.text).not.toContain('sk-hidden');
+    expect(file.text).not.toContain('whisper-1');
+    expect(JSON.parse(file.text).transcription).toEqual({
+      inUse: 1,
+      profiles: [
+        { name: '', endpoint: VK_URL, model: VK_MODEL, language: 'nl', apiKey: '', acceptAnyCertificate: false },
+        { name: 'Caps', endpoint: OTHER, model: 'm-1', language: '', apiKey: 'sk-shown', acceptAnyCertificate: false },
+        null,
+        null,
+      ],
+    });
+  });
+
+  test('an endpoint at the VocaKey server typed into Use my server has no certificate switch, however it is spelled, and sends none', async () => {
+    await load();
+    await page.type('#ssid', 'Net');
+    await page.click('#my');
+    await page.click('#adv');
+    // A server of one's own, with the switch on
+    await set('#url', 'https://whisper.example/v1/audio/transcriptions');
+    await page.click('#ins');
+    expect(await prop<boolean>('#ins', 'checked')).toBe(true);
+    for (const url of [
+      VK_URL,
+      'https://VOCAKEY.DEV/v1/audio/transcriptions',
+      'https://vocakey.dev:443/v1/audio/transcriptions',
+      'https://vocakey.dev./v1/audio/transcriptions',
+      'https://vocakey.dev/v2/other',
+    ]) {
+      await set('#url', url);
+      // Still Use my server, its fields there: but no switch, and nothing of it to send
+      expect([url, await onVocaKey()]).toEqual([url, false]);
+      expect([url, await visible('#ib')]).toEqual([url, false]);
+      expect([url, await visible('#advs > .h')]).toEqual([url, false]);
+      expect([url, await prop<boolean>('#ins', 'disabled')]).toEqual([url, true]);
+      expect([url, await prop<boolean>('#ins', 'checked')]).toEqual([url, false]);
+      expect(await visible('#ua')).toBe(true);
+    }
+    // A host that only begins like it is someone's own server: its switch is there, off until switched on again
+    await set('#url', 'https://vocakey.dev.example.com/v1/audio/transcriptions');
+    expect(await visible('#ib')).toBe(true);
+    expect(await prop<boolean>('#ins', 'disabled')).toBe(false);
+    expect(await prop<boolean>('#ins', 'checked')).toBe(false);
+    await page.click('#ins');
+    await set('#url', 'https://VOCAKEY.DEV:443/v1/audio/transcriptions');
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      `ssid=Net&pass=&pname=&url=${encodeURIComponent('https://VOCAKEY.DEV:443/v1/audio/transcriptions')}` +
+        `&model=gpt-transcribe&lang=&key=${NO_MORE}${REST}`,
+    );
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toMatchObject({ url: 'https://VOCAKEY.DEV:443/v1/audio/transcriptions', insecure: 0 });
+    // The next visit: Use my server (the address is not the VocaKey server's to the letter), still with no switch,
+    // and Advanced options closed
+    await load();
+    expect(await onVocaKey()).toBe(false);
+    expect(await prop<boolean>('#adv', 'checked')).toBe(false);
+    await page.click('#adv');
+    expect(await visible('#ib')).toBe(false);
+    expect(await prop<boolean>('#ins', 'disabled')).toBe(true);
+  });
+
+  test('the device never stores Accept any certificate for the VocaKey server’s host, whoever sends it', async () => {
+    // As a page cached from older firmware, or anything else that posts a form, could send it. The mock stores what
+    // the firmware would (vkserver_any_cert() in components/core/vkserver.c), on the cases the firmware's own host
+    // test holds vkserver_host() to: the ones a save accepts (http:// or https://, no '@'), each sent as https://
+    const cases = [
+      ...readFileSync(join(import.meta.dir, '..', '..', 'test/host/test_vkserver.c'), 'utf8').matchAll(
+        /CHECK\((!?)vkserver_host\("((?:[^"\\]|\\.)*)"\)\)/g,
+      ),
+    ]
+      .map(([, no, url]) => ({ at: no == '', url }))
+      .filter(({ url }) => /^https:\/\/[!-?A-~]+$/.test(url));
+    expect(cases.filter((c) => c.at).length).toBeGreaterThanOrEqual(10);
+    expect(cases.filter((c) => !c.at).length).toBeGreaterThanOrEqual(10);
+    for (const { at, url } of cases) {
+      await saveDirect(`ssid=Net&pname=&url=${encodeURIComponent(url)}&model=m&lang=&key=&insecure=1&layout=us&ph0=&orient=0`);
+      expect([url, (await stored(AP)).profiles[0].insecure]).toEqual([url, at ? 0 : 1]);
+    }
+    // The VocaKey server's own endpoint, with the switch sent on: the page finds it off, and says nothing of it
+    await saveDirect(`ssid=Net&pname=&url=${encodeURIComponent(VK_URL)}&model=${VK_MODEL}&lang=&key=&insecure=1&layout=us&ph0=&orient=0`);
+    expect((await stored(AP)).profiles[0]).toMatchObject({ url: VK_URL, insecure: 0 });
+    await load();
+    expect(await onVocaKey()).toBe(true);
+    expect(await prop<boolean>('#adv', 'checked')).toBe(false);
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(`ssid=Net&pass=&${vkFields()}${NO_MORE}${REST}`);
+  });
+});
+
 // Not on the old page (E2E_ROOT), which had no such switch.
 describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Battery saver', () => {
   const NOTE =
@@ -1203,10 +1760,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Battery saver', () => {
     // Left alone, a save says nothing of it: the device keeps what it has (off, on a new one)
     await page.type('#ssid', 'Net');
     await page.click('#sb');
-    expect(await posted('/save')).toBe(
-      `ssid=Net&pass=&pname=&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=&key=&url1=&url2=&url3=` +
-        `&layout=us&sendkey=0&${EMPTY_PHRASES}&orient=0`,
-    );
+    expect(await posted('/save')).toBe(`ssid=Net&pass=&${vkFields()}&url1=&url2=&url3=&layout=us&sendkey=0&${EMPTY_PHRASES}&orient=0`);
     await untilText('h1', 'Saved');
     expect((await stored(AP)).saver).toBe(0);
     // Switched on: sent, after the rotation, and stored
@@ -1349,4 +1903,29 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Battery saver', () => {
     await untilText('h1', 'Saved');
     expect((await stored(AP)).saver).toBe(1);
   });
+});
+
+// Not on the old page (E2E_ROOT), whose Save was at the end of the form and nowhere else.
+describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Save stays in sight', () => {
+  for (const [window, width, height] of WINDOWS)
+    test(`${window}: at the top, in the middle and at the end; a refusal shows with it; the answer page has none`, async () => {
+      await page.setViewport({ width, height });
+      await load();
+      expect(await text('#sb')).toBe('Save and connect');
+      await saveInSight();
+      // Back at the top, a save the device refuses: why is in sight too, in the bar, and not at the far end
+      await page.type('#ssid', 'Net');
+      await set('#lang', 'has space');
+      await page.click('#sb');
+      await untilText('#se', 'The language code must have no spaces, as in en or pt.');
+      expect(await page.evaluate(() => Math.round(scrollY))).toBe(0);
+      expect(await inView('#se')).toBe(true);
+      expect(await inView('#sb')).toBe(true);
+      // Saved: the device's answer is another page, with no form and no bar
+      await set('#lang', '');
+      await page.click('#sb');
+      await untilText('h1', 'Saved');
+      expect(await page.$('.sv')).toBeNull();
+      expect(await page.$('#sb')).toBeNull();
+    });
 });

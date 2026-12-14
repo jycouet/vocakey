@@ -257,7 +257,7 @@ const text: SiteCopy = {
 		},
 		setup: {
 			title: 'Scan the code',
-			body: 'Scan it with your phone to join its Wi-Fi, then choose your Wi-Fi and add your API key.',
+			body: 'Scan it with your phone to join its Wi-Fi, then choose your Wi-Fi. No account needed.',
 			guide: 'Every step, in more detail: Getting started.'
 		}
 	},
@@ -275,7 +275,7 @@ const text: SiteCopy = {
 	},
 	speech: {
 		title: 'Choose who\nlistens.',
-		body: 'OpenAI by default. Or a server on your own network, so your voice stays at home.',
+		body: 'The free VocaKey server by default, no account needed. Or your own account with OpenAI, or a server on your own network, so your voice stays at home.',
 		cloud: 'In the cloud',
 		local: 'On your own network',
 		any: 'Any OpenAI-compatible transcription API'

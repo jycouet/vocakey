@@ -7,6 +7,7 @@ import {
   device,
   downloaded,
   focused,
+  inView,
   LAN,
   open,
   page,
@@ -15,6 +16,7 @@ import {
   posts,
   prop,
   retype,
+  saveInSight,
   settingsFile,
   setup,
   set,
@@ -26,6 +28,7 @@ import {
   untilVisible,
   value,
   visible,
+  WINDOWS,
 } from './harness';
 
 const savedPin = () => page.evaluate(() => localStorage.getItem('taptalk.pin'));
@@ -208,6 +211,37 @@ describe('home network', () => {
     const c = await stored(LAN);
     expect(c.profiles[0].has_key).toBe(0);
     expect(c.has_pass).toBe(0);
+  });
+
+  // Not on the old page (E2E_ROOT), which had no such choice.
+  test.skipIf(!!process.env.E2E_ROOT)('the set-up device is on a server of its own; switched to the VocaKey server, the save deletes its key, the PIN last', async () => {
+    await unlock();
+    expect([await attr('#vk', 'aria-checked'), await attr('#my', 'aria-checked')]).toEqual(['false', 'true']);
+    expect(await value('#url')).toBe('https://api.openai.com/v1/audio/transcriptions');
+    expect(await page.$('#vh')).toBe(null);
+    await page.click('#vk');
+    expect([await attr('#vk', 'aria-checked'), await attr('#my', 'aria-checked')]).toEqual(['true', 'false']);
+    expect(await text('#vd')).toBe('Saving deletes the API key stored for this profile.');
+    expect(await page.$('#key')).toBe(null);
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      'ssid=HomeWiFi-5G&pass=correct%20horse&pname=&url=https%3A%2F%2Fvocakey.dev%2Fv1%2Faudio%2Ftranscriptions' +
+        '&model=vocakey&lang=&clearkey=1&key=&url1=&url2=&url3=&layout=se-mac&sendkey=1' +
+        '&ph0=On%20my%20way!&ph1=Quote%20%22%20and%20back%5Cslash&ph2=Sounds%20good%2C%20thanks!' +
+        `&ph3=&ph4=&ph5=&ph6=&ph7=&ph8=&ph9=&orient=4&pin=${PIN}`,
+    );
+    await untilText('h1', 'Saved');
+    expect(await text('main')).toContain('The device is using the new settings now.');
+    expect((await stored(LAN)).profiles[0]).toEqual({
+      name: '',
+      url: 'https://vocakey.dev/v1/audio/transcriptions',
+      model: 'vocakey',
+      lang: '',
+      key: '',
+      insecure: 0,
+      has_key: 0,
+    });
   });
 
   test('a new network says the page will stop answering', async () => {
@@ -478,4 +512,29 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: Battery saver', () => {
     await untilText('h1', 'Saved');
     expect((await stored(LAN)).saver).toBe(1);
   });
+});
+
+// Not on the old page (E2E_ROOT), whose Save was at the end of the form and nowhere else.
+describe.skipIf(!!process.env.E2E_ROOT)('home network: Save stays in sight', () => {
+  for (const [window, width, height] of WINDOWS)
+    test(`${window}: not at the PIN step; with the settings, at the top, in the middle and at the end`, async () => {
+      await page.setViewport({ width, height });
+      await open(LAN);
+      // The PIN step has its own button, Unlock, and nothing at the window's bottom edge
+      expect(await visible('#gate')).toBe(true);
+      expect(await visible('.sv')).toBe(false);
+      expect(await visible('#sb')).toBe(false);
+      expect(await inView('#sb')).toBe(false);
+      expect(await inView('#gf .b')).toBe(true);
+      await page.type('#pi', PIN);
+      await untilVisible('#sf');
+      expect(await text('#sb')).toBe('Save');
+      await saveInSight();
+      // A PIN the device no longer takes puts the PIN step back, and the bar goes with the form
+      await device(LAN, '/__device/new-pin?pin=654321');
+      await page.click('#sb');
+      await untilVisible('#gate');
+      expect(await visible('.sv')).toBe(false);
+      expect(await inView('#sb')).toBe(false);
+    });
 });

@@ -322,6 +322,29 @@ code {
   color: #ffb95c;
   box-shadow: inset 0 0 0 2px #ffb95c;
 }
+/* Save stays in sight: the bar that holds it, and a refused save's reason above it, sticks to the bottom of the
+ * window while the form goes on under it, and comes to rest at the form's end, where the button always was. It is as
+ * wide as the page (the profiles' frame reaches into the margin) and black like it, fading in at the top so that
+ * what scrolls under it goes out softly; on a phone it stays clear of the home indicator. A field that takes the
+ * focus scrolls clear of the bar (scroll-padding). Where sticky is missing, Save is at the end, as before. */
+html {
+  scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+.sv {
+  position: -webkit-sticky;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: 12px -16px 0;
+  padding: 16px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(transparent, #000 16px);
+}
+.sv .b {
+  margin: 0;
+}
+.sv .err {
+  margin: 0 0 12px;
+}
 /* The device's own grey pills, for what acts at once rather than on Save. */
 .q {
   margin-top: 8px;
@@ -356,6 +379,10 @@ button:focus {
   }
   .pt button:not(.on):hover {
     background: #121315;
+    color: #fff8ee;
+  }
+  .sg button:not(.on):hover {
+    background: #3a3c41;
     color: #fff8ee;
   }
 }
@@ -619,6 +646,37 @@ textarea:focus {
   min-height: 15px;
   color: #34d399;
   font-size: 11px;
+}
+/* Where a profile's recordings go, at the top of its frame: two buttons side by side in one grey pill, the chosen
+ * one emerald, as a switch that is on. On a small phone a label takes two lines. */
+.sg {
+  display: flex;
+  margin-top: 8px;
+  padding: 4px;
+  border-radius: 28px;
+  background: #2e3034;
+}
+.sg button {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 24px;
+  background: none;
+  color: #c4c7c5;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.sg .on {
+  background: #34d399;
+  color: #022c22;
+  font-weight: 700;
+}
+/* The focus ring's emerald would not show around the emerald one. */
+.sg .on:focus {
+  outline-color: #fff8ee;
 }
 /* Words for a screen reader only. */
 .sr {

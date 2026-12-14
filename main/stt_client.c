@@ -8,6 +8,7 @@
 #include "core/multipart.h"
 #include "core/sttresp.h"
 #include "core/textnorm.h"
+#include "core/vkserver.h"
 #include "esp_check.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -310,14 +311,29 @@ static void stt_task(void *arg)
         return;
     }
 
-    if (s_key[0]) {
+    /* The key the request shows the server. At the VocaKey server's host it
+     * is the firmware's own, built in and the same in every device
+     * (core/vkserver.h), and never the profile's: the settings page deletes
+     * a profile's key when it switches the profile there, but one can be
+     * stored beside that endpoint all the same (a settings file, a page from
+     * older firmware, main/secrets.h). Anywhere else it is the profile's, if
+     * it has one. The built-in key is decoded here, for this request, and is
+     * nowhere else: not in NVS, not on the settings page. */
+    char builtin[VKSERVER_KEY_CAP] = "";
+    const char *key = s_key;
+    if (vkserver_host(s_url)) {
+        (void)vkserver_key(builtin, sizeof(builtin));
+        key = builtin;
+    }
+    if (key[0]) {
         char auth[CONFIG_API_KEY_CAP + 16]; /* "Bearer " + key + NUL */
-        snprintf(auth, sizeof(auth), "Bearer %s", s_key);
+        snprintf(auth, sizeof(auth), "Bearer %s", key);
         esp_http_client_set_header(c, "Authorization", auth);
         /* The header is copied into the client; do not leave a second copy of
          * the key sitting on this task's stack. */
         memset(auth, 0, sizeof(auth));
     }
+    memset(builtin, 0, sizeof(builtin));
 
     esp_http_client_set_header(c, "Content-Type", mp.content_type);
     bool succeeded = false, kept = false;
@@ -380,12 +396,15 @@ static void stt_task(void *arg)
         char body[192] = {0};
         const int n = esp_http_client_read_response(c, body, sizeof(body) - 1);
         ESP_LOGE(TAG, "HTTP %d: %.*s", status, n > 0 ? n : 0, body);
-        switch (status) {
-        case 401: fail("API key rejected"); break;
-        case 429: fail("Rate limited or out of credit"); break;
-        case 413: fail("Recording too long"); break;
-        default:  snprintf(s_error, sizeof(s_error), "Server error %d", status);
-                  report(EV_STT_FAIL);
+        /* One line on the main screen (ui_record.h), so short: the words
+         * for a status that has any, the VocaKey server's own for an answer
+         * from its host (core/sttresp.h), else the number. */
+        const char *why = sttresp_refusal(s_url, status);
+        if (why != NULL) {
+            fail(why);
+        } else {
+            snprintf(s_error, sizeof(s_error), "Server error %d", status);
+            report(EV_STT_FAIL);
         }
         goto done;
     }
@@ -507,7 +526,10 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
     s_url     = config_stt_url(s_prof);
     s_model   = config_stt_model(s_prof);
     s_language = s_prof->language;
-    s_insecure = s_prof->insecure;
+    /* The VocaKey server's certificate is checked whatever the profile says:
+     * config_load() never reads the switch back on for that host, and this
+     * holds for a profile that came any other way (core/vkserver.h). */
+    s_insecure = vkserver_any_cert(s_url, s_prof->insecure);
     s_wav     = wav;
     s_wav_len = wav_len;
 #if PERF_HARNESS

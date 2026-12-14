@@ -1,6 +1,7 @@
 #include <string.h>
 
 #include "core/sttprof.h"
+#include "core/vkserver.h"
 #include "test_util.h"
 
 TEST_MAIN("sttprof", {
@@ -67,6 +68,17 @@ TEST_MAIN("sttprof", {
     CHECK_EQ_STR(s, "api.groq.com");
     sttprof_title(2, "", "", s, sizeof(s));
     CHECK_EQ_STR(s, "Profile 3");
+    /* The VocaKey server is called that, not "vocakey.dev": only its own endpoint, and only without a name */
+    sttprof_title(0, "", VKSERVER_URL, s, sizeof(s));
+    CHECK_EQ_STR(s, "VocaKey server");
+    sttprof_title(3, "  ", VKSERVER_URL, s, sizeof(s));
+    CHECK_EQ_STR(s, "VocaKey server");
+    sttprof_title(0, "Work", VKSERVER_URL, s, sizeof(s));
+    CHECK_EQ_STR(s, "Work");
+    sttprof_title(1, "", "https://vocakey.dev/v2/other", s, sizeof(s));
+    CHECK_EQ_STR(s, "vocakey.dev");
+    sttprof_title(0, "", VKSERVER_URL, s, 8);
+    CHECK_EQ_STR(s, "VocaKey");
     sttprof_title(1, "   ", "https://api.groq.com/openai/v1/audio/transcriptions", s, sizeof(s));
     CHECK_EQ_STR(s, "api.groq.com"); /* spaces are no name, as the page has it */
     /* A name at its limit (24 bytes of UTF-8) fits the name's own buffer whole */

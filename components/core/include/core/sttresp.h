@@ -1,4 +1,5 @@
-/* The transcript out of a transcription service's answer.
+/* The transcript out of a transcription service's answer; and, of an answer
+ * that is a refusal, what the screen says (sttresp_refusal(), at the end).
  *
  * VocaKey asks for response_format=json: OpenAI's gpt-4o-transcribe and
  * gpt-4o-mini-transcribe accept nothing else, and every OpenAI-compatible
@@ -27,3 +28,21 @@
  * or -1 for a JSON object without a "text" string, or one broken before it
  * (out is then ""). body may be NULL for an empty answer. */
 int sttresp_text(const char *body, size_t len, char *out, size_t cap);
+
+/* What the main screen says of an answer whose status is not 200, from the
+ * endpoint `url`: one short line (main/ui/ui_record.h), or NULL for a status
+ * with no words of its own, which the caller shows as its number.
+ *
+ * At the VocaKey server's host the words are that server's (vkserver_host()
+ * in core/vkserver.h: by the host, as the request's key is chosen, however
+ * the rest of the endpoint is spelled). It has no accounts, so nothing there
+ * is about a key or credit of the person's:
+ *  - 401 refuses the firmware's built-in key, which the server does once
+ *    that key has been changed. Only newer firmware has the new one, and
+ *    nothing in the settings can help.
+ *  - 429 is its limit on requests at once from one address. The device never
+ *    has two requests under way (main/stt_client.c refuses a second), so the
+ *    others are other devices behind the same address: nothing the person
+ *    did, and nothing to do but try again. It reads as 503 does, which is
+ *    the server busy or not ready. */
+const char *sttresp_refusal(const char *url, int status);
