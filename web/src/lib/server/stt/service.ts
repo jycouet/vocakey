@@ -75,7 +75,8 @@ export const DEFAULTS: SttConfig = {
 	// As long as a device waits for its answer at all (STT_TIMEOUT_MS)
 	drainSeconds: 60,
 	// The same: a device's upload takes some seconds (PERF_REPORT.md), and Bun's own idle timeout starts again at
-	// every byte, so without this an upload that trickled would be read for as long as it liked
+	// every byte, so without this an upload that trickled would be read, and what came of it held, for as long as it
+	// liked. Past it the upload is let go of and answered 408; the connection stays, as after drain()'s end
 	uploadSeconds: 60,
 	// An upload takes about 3.5 times its size at its peak, while it is read and taken apart (measured on Bun
 	// 1.4.5): 64 MiB of them, 16 recordings of 4 MiB at once, take some 220 MiB, in the process that also serves the
@@ -455,9 +456,11 @@ export class SttService {
 
 /**
  * Reads what is left of a request's upload and keeps none of it, for `ms` at most. An upload that is still coming
- * then is let go of, and Bun closes the connection once the answer is out. Without that end, a client could hold a
- * connection for as long as it liked by sending a byte now and then, and one without the key at no cost at all:
- * such a request takes none of its address's share.
+ * then is let go of, and the answer goes out. Bun keeps the connection all the same, and throws away whatever more
+ * comes on it without holding any of it (memory stayed flat, on Bun 1.4.5), until the client closes it or is silent
+ * for Bun's idle timeout. Without that end, a client that sent a byte now and then would have its request read, and
+ * its answer held back, for as long as it liked, and one without the key at no cost at all: such a request takes
+ * none of its address's share.
  */
 async function drain(request: Request, ms: number): Promise<void> {
 	const body = request.body;
@@ -479,7 +482,8 @@ async function drain(request: Request, ms: number): Promise<void> {
  * of its length (a chunked upload) is refused at the byte that makes it too large, and not once all of it is in
  * memory, which could be twice the limit (Bun itself stops at 8 MiB). What has come by then is let go of; the rest
  * is for drain() to throw away. Each piece is also counted by `hold`, which throws to refuse it. A body still coming
- * after `seconds` is let go of, and answered 408.
+ * after `seconds` is let go of, and answered 408: as after drain()'s end, Bun keeps the connection, and throws away
+ * what more comes on it.
  */
 async function readBody(
 	request: Request,

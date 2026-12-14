@@ -892,8 +892,8 @@ describe('the uploads being read', () => {
 
 	test('hold so many bytes at most: past them 503, before the upload is read or as it comes', async () => {
 		const size = small.body.length;
-		// Room for one whole form and 200 bytes more
-		const { s, engine } = await start({ maxUploadBytes: size + 200 });
+		// Room for one whole form and 200 bytes more, and uploads of that size at most
+		const { s, engine } = await start({ maxUploadBytes: size + 200, maxBodyBytes: size + 200 });
 		// Two uploads under way, each from an address of its own: 300 bytes of one, all but 100 of the other's form.
 		// Each holds what has come of it, and no more
 		const a = piecewise(small.contentType);
@@ -904,8 +904,14 @@ describe('the uploads being read', () => {
 		await until(() => s.uploadBytes() === size + 200);
 
 		// At the budget: a third address, whose share is untouched, and a queue with every place free, is answered at
-		// once, and its upload read to its end and thrown away, so that the client is not cut off while it sends
-		const upload = noForm();
+		// once, and its upload read to its end and thrown away, so that the client is not cut off while it sends.
+		// Its one piece is over the size limit, which is looked at before the budget: had any of it been read for its
+		// form, the answer would be 413
+		const upload = new Request(API, {
+			method: 'POST',
+			body: new Uint8Array(2 * size),
+			headers: { ...AUTH, 'content-type': small.contentType }
+		});
 		const refused = await s.handle(upload, 'c');
 		expect(await errorOf(refused)).toEqual(busy);
 		expect(refused.headers.get('retry-after')).toBe('5');

@@ -538,18 +538,26 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   size at its peak, while it is read and taken apart (measured on Bun 1.4.5), so 64 MiB, 16 recordings of 4 MiB at
   once, take some 220 MiB, in the process that also serves the site. An address's share alone would let many
   addresses take as much as they liked. What is counted is the bytes that have come, piece by piece, and not the
-  number of uploads or what they say their length is: a slow upload holds next to nothing, and turns nobody away (a
-  count of uploads did, in PR #48's first version: 32 that sent a byte every few seconds took every place). A request
-  that finds the 64 MiB held gets the full queue's 503 at once, and one whose next piece would pass them gets it then;
-  either upload is thrown away as every early answer's is, and what it held is let go of when it is answered.
+  number of uploads or what they say their length is: an upload that is slow from its start holds next to nothing,
+  and turns nobody away (a count of uploads did, in PR #48's first version: 32 that sent a byte every few seconds
+  took every place). A request that finds the 64 MiB held gets the full queue's 503 at once, and one whose next piece
+  would pass them gets it then; either upload is thrown away as every early answer's is, and what it held is let go
+  of when it is answered. **The budget bounds memory, and no more.** Senders that send nearly 4 MiB each at full
+  speed and then stall hold it until their 408, and can come again: 8 addresses with two connections each held all
+  64 MiB for 75 s, at about 1.1 MB/s, and an honest device got 503 throughout. What protects against that is
+  CapRover's nginx, which reads a request's whole body before Bun sees any of it (`proxy_request_buffering on`, its
+  default): behind nginx the same senders held nothing, and the device got 200 every time. So Bun must never be
+  reached directly, and that buffering must not be turned off.
 - **Early answers still read the upload**, to its end, and throw it away. Bun closes the connection under a client
   that is still sending, and a device, which reads the answer only once it has sent everything, would see a broken
   connection in place of the status (so would nginx: a 502). Keep `drain()` in `service.ts`. It waits 60 s at most
   (`drainSeconds`, as long as a device waits for anything) and then lets go of the upload: a client that sends a
-  byte now and then would otherwise hold a connection for as long as it liked, and without the key at no cost. An
-  upload that is read for its form has 60 s too (`uploadSeconds`), however it trickles (Bun's idle timeout starts
-  again at every byte): one still coming then is let go of and answered 408, "Upload too slow: 60 seconds at most."
-  A device's takes some seconds (`PERF_REPORT.md`).
+  byte now and then would otherwise have its request read, and its answer held back, for as long as it liked, and
+  without the key at no cost. An upload that is read for its form has 60 s too (`uploadSeconds`), however it
+  trickles (Bun's idle timeout starts again at every byte): one still coming then is let go of and answered 408,
+  "Upload too slow: 60 seconds at most." A device's takes some seconds (`PERF_REPORT.md`). After either end the
+  answer goes out, and Bun keeps the connection all the same: it throws away whatever more comes on it, holding none
+  of it (memory stayed flat, measured on Bun 1.4.5), until the client closes it or is silent for 120 s.
 - **Nothing of a request is kept**, and that is the service's promise: the recording is in memory until its job ends,
   the transcript goes into the response and nowhere else, an address is remembered only while it has a request in
   flight. The log gets one line for each transcription, by the owner's decision: when (UTC), how many seconds of
