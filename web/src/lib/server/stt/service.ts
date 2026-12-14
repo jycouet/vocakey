@@ -12,7 +12,8 @@
 // 3. The queue is full, `queueMax` recordings waiting and every slot at work: 503, at once, with the upload left
 //    unparsed.
 // 4. The form: multipart with `file`, a PCM WAV (wav.ts), and optionally `language` and `response_format`. `model`,
-//    `prompt`, `temperature` and anything else are accepted and ignored. Not a WAV, a bad field, or more parts than
+//    `prompt`, `temperature` and anything else are accepted and ignored (the firmware's `model` is `vocakey`: this
+//    server's own model, whatever it is). Not a WAV, a bad field, or more parts than
 //    any client sends: 400. Over `maxAudioSeconds` of audio, or an upload over `maxBodyBytes`, counted as it comes:
 //    413. Of the recording only the header is read here; the engine converts it, on its own threads.
 // 5. Is there still a place? The queue may have filled while the upload came: 503 then. If not, the job is counted

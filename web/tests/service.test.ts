@@ -118,6 +118,17 @@ describe('the answer', () => {
 		expect(await response.json()).toEqual({ text: 'Hello there.' });
 	});
 
+	test("the firmware's model, vocakey, is this server's own model, as is any other name", async () => {
+		// The firmware sends `vocakey` for a VocaKey profile: whatever this server runs. Any other name is taken the
+		// same way, so the server can change its model without a firmware update
+		const { s } = await start({}, { text: 'Hello there.' });
+		for (const model of ['vocakey', 'cohere-transcribe-2.0-nano', 'whisper-1', '']) {
+			const response = await s.handle(formRequest(ONE_SECOND, { model }), 'a');
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ text: 'Hello there.' });
+		}
+	});
+
 	test('text', async () => {
 		const { s } = await start({}, { text: 'Hello there.' });
 		const response = await s.handle(formRequest(ONE_SECOND, { response_format: 'text' }), 'a');
