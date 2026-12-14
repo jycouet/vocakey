@@ -102,7 +102,11 @@ function units(text: string, plain: boolean): string[] {
 	return /\s/.test(tidy) ? tidy.split(/\s+/) : [...tidy];
 }
 
-/** The fewest words to substitute, delete or insert to make `text` the reference, and the reference's words. */
+/**
+ * How far a transcript is from the reference: the fewest words to substitute, delete or insert to make `text` the
+ * reference, and the reference's words (their ratio is the word error rate). As written, capitals and punctuation
+ * count ("nights. Thanks" against "nights, thanks" is two errors); `plain` compares the words alone.
+ */
 export function wordErrors(referenceText: string, text: string, plain = false): { errors: number; words: number } {
 	const a = units(referenceText, plain);
 	const b = units(text, plain);
@@ -115,14 +119,4 @@ export function wordErrors(referenceText: string, text: string, plain = false): 
 		row = next;
 	}
 	return { errors: row[b.length], words: a.length };
-}
-
-/**
- * How far a transcript is from the reference: the word error rate, errors / reference words. As written, capitals
- * and punctuation count ("nights. Thanks" against "nights, thanks" is two errors); `plain` compares the words alone.
- * Against an empty reference any text is 1.
- */
-export function wordErrorRate(referenceText: string, text: string, plain = false): number {
-	const { errors, words } = wordErrors(referenceText, text, plain);
-	return words === 0 ? Math.min(errors, 1) : errors / words;
 }

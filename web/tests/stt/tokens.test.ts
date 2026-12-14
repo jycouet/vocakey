@@ -4,7 +4,20 @@
 import { expect, test } from 'bun:test';
 import { MAX_TOKENS, Vocabulary } from '../../src/lib/server/stt/tokens.ts';
 
-const special = ['<unk>', '<|nospeech|>', '<pad>', '<|endoftext|>', '<|startoftranscript|>', '<|pnc|>', '<|startofcontext|>', '<|unklang|>', '<|en|>', '<|ja|>', '<|verbatim|>', '<|clean|>'];
+const special = [
+	'<unk>',
+	'<|nospeech|>',
+	'<pad>',
+	'<|endoftext|>',
+	'<|startoftranscript|>',
+	'<|pnc|>',
+	'<|startofcontext|>',
+	'<|unklang|>',
+	'<|en|>',
+	'<|ja|>',
+	'<|verbatim|>',
+	'<|clean|>'
+];
 const bytes = Array.from({ length: 256 }, (_, byte) => `<0x${byte.toString(16).toUpperCase().padStart(2, '0')}>`);
 const pieces = ['▁', '▁Hello', ',', '▁wor', 'ld', '.', '今日', 'は', '▁▁'];
 const all = [...special, ...bytes, ...pieces];
@@ -28,8 +41,8 @@ test('a word start becomes a space, and the first one goes', () => {
 test('special tokens are left out, wherever they are', () => {
 	// a sequence as the reference's generate() returns it: the prompt, the text, the end, padding. The prompt's
 	// first token is a word start, not a special token: its space is the one that goes.
-	const prompt = vocabulary.prompt('en', 'verbatim');
-	expect(vocabulary.decode([...prompt, ...ids('▁Hello', '.'), vocabulary.endOfText, ...ids('<pad>', '<pad>')])).toBe(' Hello.');
+	const generated = [...vocabulary.prompt('en', 'verbatim'), ...ids('▁Hello', '.', '<|endoftext|>', '<pad>', '<pad>')];
+	expect(vocabulary.decode(generated)).toBe(' Hello.');
 	expect(vocabulary.decode([...ids('<|en|>', '▁Hello', '<pad>', '.'), vocabulary.endOfText])).toBe('Hello.');
 	expect(vocabulary.decode(ids('<|nospeech|>'))).toBe('');
 });

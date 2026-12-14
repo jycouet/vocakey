@@ -31,7 +31,9 @@ const { values, positionals } = parseArgs({
 	allowPositionals: true
 });
 if (!values['model-dir']) {
-	console.error('usage: bun web/scripts/stt-bench.ts --model-dir DIR [--threads 1] [--slots 2] [--language en] [--text] [clips.wav ...]');
+	console.error(
+		'usage: bun web/scripts/stt-bench.ts --model-dir DIR [--threads 1] [--slots 2] [--language en] [--text] [clips.wav ...]'
+	);
 	process.exit(2);
 }
 const modelDir = path.resolve(values['model-dir']);
@@ -85,7 +87,14 @@ let aloneMs = 0;
 let togetherMs = 0;
 let aloneLag = 0;
 let togetherLag = 0;
-console.log(`\n${'clip'.padEnd(28)} ${'audio'.padStart(8)} ${'alone'.padStart(9)} ${'per s'.padStart(7)} ${`${slots} at once`.padStart(10)} ${'per s'.padStart(7)}`);
+/** A line of the table: the clip, its length, and the time and the time per second of audio, alone and together. */
+const row = (clip: string, audio: string, alone: string, aloneRate: string, together: string, togetherRate: string) =>
+	console.log(
+		`${clip.slice(0, 28).padEnd(28)} ${audio.padStart(8)} ${alone.padStart(9)} ${aloneRate.padStart(7)} ` +
+			`${together.padStart(10)} ${togetherRate.padStart(7)}`
+	);
+console.log('');
+row('clip', 'audio', 'alone', 'per s', `${slots} at once`, 'per s');
 for (const clip of clips) {
 	const length = clip.audio.length / SAMPLE_RATE;
 	const options = { language: clip.language };
@@ -105,9 +114,8 @@ for (const clip of clips) {
 	audioSeconds += length;
 	aloneMs += alone;
 	togetherMs += together;
-	console.log(
-		`${clip.name.slice(0, 28).padEnd(28)} ${`${length.toFixed(1)} s`.padStart(8)} ${seconds(alone).padStart(9)} ${(alone / 1000 / length).toFixed(3).padStart(7)} ${seconds(together).padStart(10)} ${(together / 1000 / length).toFixed(3).padStart(7)}`
-	);
+	const rate = (ms: number) => (ms / 1000 / length).toFixed(3);
+	row(clip.name, `${length.toFixed(1)} s`, seconds(alone), rate(alone), seconds(together), rate(together));
 	if (values.text) console.log(`  ${text}`);
 }
 
@@ -118,6 +126,9 @@ console.log(
 		`${(togetherMs / 1000 / audioSeconds).toFixed(3)} with ${slots} at once ` +
 		`(${slots} at once took ${(togetherMs / aloneMs).toFixed(2)}× as long as one alone; 1× is fully parallel)`
 );
-console.log(`main thread: a 10 ms timer was at most ${aloneLag.toFixed(0)} ms late with one clip, ${togetherLag.toFixed(0)} ms with ${slots}`);
+console.log(
+	`main thread: a 10 ms timer was at most ${aloneLag.toFixed(0)} ms late with one clip, ` +
+		`${togetherLag.toFixed(0)} ms with ${slots}`
+);
 console.log(`memory: peak RSS ${megabytes(sampleRss())}, now ${megabytes(process.memoryUsage().rss)}`);
 await engine.close();

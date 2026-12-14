@@ -90,7 +90,8 @@ test('a download that is not the pinned file is never kept', async () => {
 	try {
 		// the right length, other bytes: every attempt fails on the hash, and nothing is left under any name
 		served.set('graph.onnx', bytes(right.length, 9));
-		await expect(ensure(dir, (message) => log.push(message))).rejects.toThrow('graph.onnx: download failed (SHA-256');
+		const failed = ensure(dir, (message) => log.push(message));
+		await expect(failed).rejects.toThrow('graph.onnx: download failed (SHA-256');
 		expect(requests.filter((name) => name === 'graph.onnx').length).toBe(3);
 		expect(fs.existsSync(path.join(dir, 'graph.onnx'))).toBe(false);
 		expect(leftovers()).toEqual([]);
@@ -122,7 +123,13 @@ test('what a crashed download left is cleared once it is old', async () => {
 });
 
 test('the pinned model is the 4-bit export and Cohere\'s tokenizer, 295 MB', () => {
-	expect(MODEL.files.map((file) => file.name)).toEqual(['encoder.onnx', 'encoder.onnx.data', 'decoder.onnx', 'decoder.onnx.data', 'tokenizer.json']);
+	expect(MODEL.files.map((file) => file.name)).toEqual([
+		'encoder.onnx',
+		'encoder.onnx.data',
+		'decoder.onnx',
+		'decoder.onnx.data',
+		'tokenizer.json'
+	]);
 	for (const file of MODEL.files) expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
 	expect(MODEL.commit).toMatch(/^[0-9a-f]{40}$/);
 	expect(MODEL.files.reduce((sum, file) => sum + file.size, 0)).toBe(295_153_286);

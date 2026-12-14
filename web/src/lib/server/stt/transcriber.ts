@@ -53,8 +53,9 @@ export class Transcriber {
 	) {}
 
 	/** Loads the model from a folder that ensureModel() (model.ts) has filled. About a second and a half. */
-	static async load(modelDir: string, { threads = 1, mode = TRANSCRIPT_MODE }: TranscriberOptions = {}): Promise<Transcriber> {
-		const options: ort.InferenceSession.SessionOptions = {
+	static async load(modelDir: string, options: TranscriberOptions = {}): Promise<Transcriber> {
+		const { threads = 1, mode = TRANSCRIPT_MODE } = options;
+		const session: ort.InferenceSession.SessionOptions = {
 			executionProviders: ['cpu'],
 			graphOptimizationLevel: 'all',
 			intraOpNumThreads: threads,
@@ -73,8 +74,8 @@ export class Transcriber {
 		};
 		const vocabulary = new Vocabulary(fs.readFileSync(path.join(modelDir, 'tokenizer.json'), 'utf8'));
 		// From a path, so that ONNX Runtime finds each graph's weights beside it (<name>.data).
-		const encoder = await ort.InferenceSession.create(path.join(modelDir, 'encoder.onnx'), options);
-		const decoder = await ort.InferenceSession.create(path.join(modelDir, 'decoder.onnx'), options);
+		const encoder = await ort.InferenceSession.create(path.join(modelDir, 'encoder.onnx'), session);
+		const decoder = await ort.InferenceSession.create(path.join(modelDir, 'decoder.onnx'), session);
 		return new Transcriber(encoder, decoder, vocabulary, mode);
 	}
 

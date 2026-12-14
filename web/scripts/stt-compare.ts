@@ -72,7 +72,8 @@ async function compare(title: string, mode: TranscriptMode, cases: Case[]): Prom
 		`\n${title}: ${total.exact} of ${cases.length} exact; word error rate ${rate(total.errors, total.words)} as written, ` +
 			`${rate(total.plainErrors, total.plainWords)} on the words alone (${total.words} reference words)`
 	);
-	const off = rows.filter((row) => row.text !== row.expected).sort((a, b) => b.errors / Math.max(1, b.words) - a.errors / Math.max(1, a.words));
+	const share = (row: { errors: number; words: number }) => row.errors / Math.max(1, row.words);
+	const off = rows.filter((row) => row.text !== row.expected).sort((a, b) => share(b) - share(a));
 	for (const row of off.slice(0, Number(values.worst))) {
 		console.log(`  ${row.name}: ${row.errors} of ${row.words}`);
 		console.log(`    reference: ${row.expected}`);

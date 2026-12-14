@@ -62,7 +62,11 @@ describe.skipIf(!present)('the engine, with the model', () => {
 		}
 	});
 
-	test("the fixtures in their languages are the reference's, within what 4-bit weights change", () => againstReference(false), 10 * MINUTES);
+	test(
+		"the fixtures in their languages are the reference's, within what 4-bit weights change",
+		() => againstReference(false),
+		10 * MINUTES
+	);
 
 	test("with the language left to the model they are the reference's too", () => againstReference(true), 10 * MINUTES);
 
@@ -149,7 +153,12 @@ describe.skipIf(!present)('the engine, with the model', () => {
 		const other = await loadEngine(modelDir as string, { slots: 1 });
 		const short = fixtureAudio(clips.find((clip) => clip.name === 'en-samantha')!);
 		// one in progress and one waiting when it closes: both fail, and so does one that comes after
-		const pending = [other.transcribe(short), other.transcribe(short)].map((text) => text.then(() => 'text', () => 'refused'));
+		const pending = [other.transcribe(short), other.transcribe(short)].map((text) =>
+			text.then(
+				() => 'text',
+				() => 'refused'
+			)
+		);
 		await other.close();
 		expect(await Promise.all(pending)).toEqual(['refused', 'refused']);
 		expect(other.transcribe(short)).rejects.toThrow('closed');
