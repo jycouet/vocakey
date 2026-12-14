@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import adapter from '@sveltejs/adapter-static';
+import adapter from '@sveltejs/adapter-bun';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig, type Plugin } from 'vite';
 
-// The site is served from the root of its domain (https://vocakey.dev/), as are local dev and `vite preview`.
+// The site is served from the root of its domain (https://vocakey.dev/), as is local dev.
 // BASE_PATH (/prefix) builds it for a host that serves it under a path instead.
 const base = (process.env.BASE_PATH ?? '') as '' | `/${string}`;
 
@@ -59,10 +59,12 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			// One prerendered page. The firmware parts that static/manifest.json points at are added by CI
-			// (and tools/release.sh) after the build, so the prerenderer must not try to follow them.
-			adapter: adapter({ strict: true }),
+			// A Bun server (`bun ./build`): the pages, all prerendered, with .br and .gz copies beside them and the
+			// assets. src/instrumentation.server.ts puts the site's headers and the firmware around it.
+			adapter: adapter({ precompress: true }),
 			paths: { base, relative: true },
+			// The firmware parts that static/manifest.json points at are added by CI (and tools/release.sh) after
+			// the build, so the prerenderer must not try to follow them.
 			prerender: {
 				handleHttpError: ({ path, message }) => {
 					if (path.includes('/firmware/')) return;

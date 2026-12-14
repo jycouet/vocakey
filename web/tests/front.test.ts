@@ -1,0 +1,250 @@
+// The front around the adapter's server: the cache rule, the charset, and the firmware folder, over real HTTP.
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { encodingFor, finish, front, type ServeOptions } from '#lib/server/front.ts';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vocakey-front-'));
+const firmwareDir = path.join(dir, 'firmware');
+const APP = new Uint8Array(40_000).map((_, i) => (i * 31) % 251);
+const BOOT = new Uint8Array(3_000).map((_, i) => (i * 7) % 256);
+
+let server: ReturnType<typeof Bun.serve>;
+let origin: string;
+/** How often the stand-in for the adapter was asked. */
+let asked = 0;
+
+/** What adapter-bun gives Bun.serve, in small: a table of files, and a handler for the rest. */
+function adapter(): ServeOptions {
+	const page = (request: Request): Response =>
+		new Response('<h1>page</h1>', {
+			headers: { 'content-type': 'text/html;charset=utf-8', etag: '"page"', 'x-url': request.url }
+		});
+	return {
+		port: 0,
+		hostname: '127.0.0.1',
+		routes: {
+			'/': { GET: page },
+			'/docs': { GET: () => new Response(null, { status: 308, headers: { location: './docs/' } }) },
+			'/favicon.svg': { GET: () => new Response('<svg/>', { headers: { 'content-type': 'image/svg+xml' } }) },
+			'/_app/immutable/a.js': {
+				GET: new Response('export {}', {
+					headers: { 'content-type': 'text/javascript;charset=utf-8', 'cache-control': 'public,max-age=31536000,immutable' }
+				})
+			},
+			'/moved': { GET: new Response(null, { status: 308, headers: { location: '/' } }) },
+			// As if the firmware had been in static/ when the site was built
+			'/firmware/app.bin': { GET: () => new Response('the adapter has an old copy') }
+		},
+		fetch: async (request: Request) => {
+			asked++;
+			const { pathname } = new URL(request.url);
+			if (pathname === '/v1/health') {
+				return Response.json({ ready: true }, { headers: { 'cache-control': 'no-store' } });
+			}
+			if (pathname === '/plain') return new Response('plain', { headers: { 'content-type': 'text/plain' } });
+			if (pathname === '/upstream') return fetch(`${origin}/`);
+			return new Response('<h1>404</h1>', { status: 404, headers: { 'content-type': 'text/html' } });
+		}
+	};
+}
+
+beforeAll(() => {
+	fs.mkdirSync(firmwareDir);
+	fs.writeFileSync(path.join(firmwareDir, 'app.bin'), APP);
+	fs.writeFileSync(path.join(firmwareDir, 'app.bin.gz'), zlib.gzipSync(APP));
+	fs.writeFileSync(path.join(firmwareDir, 'app.bin.br'), zlib.brotliCompressSync(APP));
+	fs.writeFileSync(path.join(firmwareDir, 'boot.bin'), BOOT);
+	fs.writeFileSync(path.join(firmwareDir, '.hidden'), 'no');
+	fs.writeFileSync(path.join(firmwareDir, 'odd name.bin'), 'no');
+	fs.mkdirSync(path.join(firmwareDir, 'folder.bin'));
+	fs.writeFileSync(path.join(dir, 'secret.txt'), 'outside the folder');
+	server = Bun.serve(front(adapter(), { base: '', firmwareDir }) as Parameters<typeof Bun.serve>[0]);
+	origin = `http://127.0.0.1:${server.port}`;
+});
+
+afterAll(async () => {
+	await server.stop(true);
+	fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** Without the client's own unpacking, to see what was sent. */
+const get = (pathname: string, headers: Record<string, string> = {}, method = 'GET'): Promise<Response> =>
+	fetch(origin + pathname, { method, headers: { 'accept-encoding': 'identity', ...headers }, redirect: 'manual', decompress: false });
+
+describe('every response', () => {
+	test('is asked about again before it is used from a cache, unless it says otherwise', async () => {
+		for (const pathname of ['/', '/docs', '/favicon.svg', '/moved', '/plain', '/nowhere', '/upstream']) {
+			expect((await get(pathname)).headers.get('cache-control')).toBe('no-cache');
+		}
+		expect((await get('/_app/immutable/a.js')).headers.get('cache-control')).toBe('public,max-age=31536000,immutable');
+		expect((await get('/v1/health')).headers.get('cache-control')).toBe('no-store');
+	});
+
+	test('says utf-8 when it is text', async () => {
+		expect((await get('/')).headers.get('content-type')).toBe('text/html;charset=utf-8');
+		expect((await get('/favicon.svg')).headers.get('content-type')).toBe('image/svg+xml; charset=utf-8');
+		expect((await get('/plain')).headers.get('content-type')).toBe('text/plain; charset=utf-8');
+		expect((await get('/nowhere')).headers.get('content-type')).toBe('text/html; charset=utf-8');
+		expect((await get('/firmware/app.bin')).headers.get('content-type')).toBe('application/octet-stream');
+	});
+
+	test('keeps its status, its body and its other headers', async () => {
+		const page = await get('/');
+		expect([page.status, page.headers.get('etag'), await page.text()]).toEqual([200, '"page"', '<h1>page</h1>']);
+		const moved = await get('/docs');
+		expect([moved.status, moved.headers.get('location')]).toEqual([308, './docs/']);
+		const missing = await get('/nowhere');
+		expect([missing.status, await missing.text()]).toEqual([404, '<h1>404</h1>']);
+		// One whose headers cannot be changed
+		const passed = await get('/upstream');
+		expect([passed.status, await passed.text()]).toEqual([200, '<h1>page</h1>']);
+	});
+
+	test('names no server', async () => {
+		for (const pathname of ['/', '/nowhere', '/firmware/app.bin', '/_app/immutable/a.js']) {
+			const { headers } = await get(pathname);
+			expect(headers.get('server')).toBeNull();
+			expect(headers.get('x-powered-by')).toBeNull();
+		}
+	});
+
+	test('finish leaves a response that needs nothing alone', () => {
+		const response = new Response('x', { headers: { 'cache-control': 'no-store', 'content-type': 'image/png' } });
+		expect(finish(response)).toBe(response);
+	});
+});
+
+describe('the firmware', () => {
+	test('is served from its folder as it is, whatever the adapter has', async () => {
+		const before = asked;
+		const response = await get('/firmware/app.bin');
+		expect(response.status).toBe(200);
+		expect(new Uint8Array(await response.arrayBuffer())).toEqual(APP);
+		expect(response.headers.get('cache-control')).toBe('no-cache');
+		expect(response.headers.get('content-length')).toBe(String(APP.length));
+		expect(response.headers.get('content-encoding')).toBeNull();
+		expect(response.headers.get('vary')).toBe('accept-encoding');
+		expect(response.headers.get('etag')).toMatch(/^"[0-9a-f]{16}"$/);
+		expect(response.headers.get('content-disposition')).toBe('attachment; filename="app.bin"');
+		expect(Number.isFinite(Date.parse(response.headers.get('last-modified') ?? ''))).toBe(true);
+		expect(asked).toBe(before);
+	});
+
+	test('compressed, when there is a copy the client takes', async () => {
+		const br = await get('/firmware/app.bin', { 'accept-encoding': 'gzip, deflate, br, zstd' });
+		expect(br.headers.get('content-encoding')).toBe('br');
+		expect(new Uint8Array(zlib.brotliDecompressSync(await br.arrayBuffer()))).toEqual(APP);
+		expect(br.headers.get('content-disposition')).toBe('attachment; filename="app.bin"');
+
+		const gzip = await get('/firmware/app.bin', { 'accept-encoding': 'gzip' });
+		expect(gzip.headers.get('content-encoding')).toBe('gzip');
+		expect(new Uint8Array(zlib.gunzipSync(await gzip.arrayBuffer()))).toEqual(APP);
+		// Each has its own ETag
+		const tags = new Set([br, gzip, await get('/firmware/app.bin')].map((r) => r.headers.get('etag')));
+		expect(tags.size).toBe(3);
+
+		// One with no copies
+		const boot = await get('/firmware/boot.bin', { 'accept-encoding': 'br, gzip' });
+		expect(boot.headers.get('content-encoding')).toBeNull();
+		expect(boot.headers.get('vary')).toBeNull();
+		expect(new Uint8Array(await boot.arrayBuffer())).toEqual(BOOT);
+	});
+
+	test('as a browser fetches it, unpacked', async () => {
+		const response = await fetch(`${origin}/firmware/app.bin`);
+		expect(new Uint8Array(await response.arrayBuffer())).toEqual(APP);
+	});
+
+	test('304 when the client has it', async () => {
+		const first = await get('/firmware/app.bin', { 'accept-encoding': 'br' });
+		const etag = first.headers.get('etag')!;
+		const again = await get('/firmware/app.bin', { 'accept-encoding': 'br', 'if-none-match': etag });
+		expect(again.status).toBe(304);
+		expect(again.headers.get('cache-control')).toBe('no-cache');
+		expect(again.headers.get('etag')).toBe(etag);
+		expect(await again.text()).toBe('');
+		// Another copy's tag is not this one's
+		const other = await get('/firmware/app.bin', { 'accept-encoding': 'gzip', 'if-none-match': etag });
+		expect(other.status).toBe(200);
+		const since = await get('/firmware/app.bin', { 'if-modified-since': first.headers.get('last-modified')! });
+		expect(since.status).toBe(304);
+		const old = await get('/firmware/app.bin', { 'if-modified-since': 'Thu, 01 Jan 2015 00:00:00 GMT' });
+		expect(old.status).toBe(200);
+	});
+
+	test('HEAD', async () => {
+		const head = await get('/firmware/app.bin', {}, 'HEAD');
+		expect(head.status).toBe(200);
+		expect(head.headers.get('content-length')).toBe(String(APP.length));
+		expect(head.headers.get('cache-control')).toBe('no-cache');
+		expect(await head.text()).toBe('');
+	});
+
+	test('only files of the folder, by plain names', async () => {
+		for (const pathname of [
+			'/firmware/none.bin',
+			'/firmware/app.bin.gz',
+			'/firmware/app.bin.br',
+			'/firmware/.hidden',
+			'/firmware/odd%20name.bin',
+			'/firmware/folder.bin',
+			'/firmware/',
+			'/firmware/..%2Fsecret.txt',
+			'/firmware/%2e%2e/secret.txt',
+			'/firmware/%zz'
+		]) {
+			const response = await get(pathname);
+			expect([pathname, response.status]).toEqual([pathname, 404]);
+			expect(await response.text()).toBe('<h1>404</h1>');
+		}
+		// Other methods are the adapter's to answer
+		expect((await get('/firmware/app.bin', {}, 'POST')).status).toBe(404);
+	});
+
+	test('under a base path', async () => {
+		const options = front(adapter(), { base: '/site', firmwareDir });
+		const based = Bun.serve({ ...options, port: 0 } as Parameters<typeof Bun.serve>[0]);
+		try {
+			const inside = await fetch(`http://127.0.0.1:${based.port}/site/firmware/boot.bin`);
+			expect(new Uint8Array(await inside.arrayBuffer())).toEqual(BOOT);
+			// Outside the base the adapter's own entry stands
+			const outside = await fetch(`http://127.0.0.1:${based.port}/firmware/app.bin`);
+			expect(await outside.text()).toBe('the adapter has an old copy');
+		} finally {
+			await based.stop(true);
+		}
+	});
+
+	test('a folder that is not there is no firmware', async () => {
+		const options = front(adapter(), { base: '', firmwareDir: path.join(dir, 'missing') });
+		const bare = Bun.serve({ ...options, port: 0 } as Parameters<typeof Bun.serve>[0]);
+		try {
+			expect((await fetch(`http://127.0.0.1:${bare.port}/firmware/app.bin`)).status).toBe(404);
+			expect((await fetch(`http://127.0.0.1:${bare.port}/`)).headers.get('cache-control')).toBe('no-cache');
+		} finally {
+			await bare.stop(true);
+		}
+	});
+});
+
+describe('encodingFor', () => {
+	const both = { br: true, gzip: true };
+	test('brotli before gzip, unless the client weighs gzip higher', () => {
+		expect(encodingFor('gzip, deflate, br', both)).toBe('br');
+		expect(encodingFor('br;q=0.5, gzip;q=0.9', both)).toBe('gzip');
+		expect(encodingFor('gzip', both)).toBe('gzip');
+		expect(encodingFor('*', both)).toBe('br');
+		expect(encodingFor('br;q=0, gzip', both)).toBe('gzip');
+	});
+	test('only what there is, and what the client takes', () => {
+		expect(encodingFor('br, gzip', { br: false, gzip: true })).toBe('gzip');
+		expect(encodingFor('br', { br: false, gzip: true })).toBeUndefined();
+		expect(encodingFor('identity', both)).toBeUndefined();
+		expect(encodingFor('gzip;q=0, br;q=0', both)).toBeUndefined();
+		expect(encodingFor(null, both)).toBeUndefined();
+		expect(encodingFor('', both)).toBeUndefined();
+	});
+});
