@@ -81,10 +81,18 @@ whenever the form is filled (from the device, from a file, by **Add profile**) a
 so the VocaKey server's address typed into **Use my server** does not take the fields away under the hand; the next
 visit opens that profile on the VocaKey server.
 
-**Accept any certificate** goes by the endpoint's host, as the firmware does (`atVocaKey()`, which the unit tests
-hold to the cases of `test/host/test_vkserver.c`): an endpoint at the VocaKey server's host, however it is spelled
-(capitals, a port, another path), has no switch under **Use my server** either, and `insecure` is never sent for it.
-The firmware would not store it (`vkserver_any_cert()`).
+Two things follow from a key or a switch that can be stored beside the VocaKey server's endpoint all the same (that
+address typed into **Use my server**, a settings file, a page from older firmware):
+
+- A key that comes with a profile on the VocaKey server is never shown or sent there, and a save of the profile as
+  it is deletes it (the page says so). But it is not lost before that: **Use my server** puts it in the key field, at
+  the service that button starts from, to keep with a save or to clear (`moded()` in `src/lib/profiles.ts`). The note
+  under the key field says what Save will do with a stored key: **Clear the field to delete the stored key** while
+  the field holds one, **Saving deletes the stored key** once it is empty.
+- **Accept any certificate** goes by the endpoint's host, as the firmware does (`atVocaKey()`, which the unit tests
+  hold to the cases of `test/host/test_vkserver.c`): an endpoint at the VocaKey server's host, however it is spelled
+  (capitals, a port, another path), has no switch under **Use my server** either, and `insecure` is never sent for
+  it. The firmware would not store it (`vkserver_any_cert()`).
 
 Run against another checkout with `E2E_ROOT=/path/to/checkout bun run e2e` (it uses that checkout's page and mock),
 the same tests compare two versions of the page.
@@ -134,9 +142,10 @@ form, which **Save** sends as usual. Version 2, indented JSON, every key always 
 An empty endpoint or model on the device is written as the default it stands for: the VocaKey server's. A profile on
 the VocaKey server is written as any other, with that server's endpoint and model, an empty `apiKey` and
 `acceptAnyCertificate` false, whatever the device has stored beside that endpoint: a key the page keeps out of sight
-is not written into a file. Read, a profile with that endpoint is on the VocaKey server, without the key or
-`acceptAnyCertificate` the file may give it. Any other endpoint at that server's host is written and read as it is,
-but with `acceptAnyCertificate` false.
+is not written into a file. Read, a profile with that endpoint is on the VocaKey server, without the
+`acceptAnyCertificate` the file may give it, and with the key it may give it kept only for **Use my server**, as a
+stored one is. Any other endpoint at that server's host is written and read as it is, but with
+`acceptAnyCertificate` false.
 `profiles` has one entry per slot,
 `CONFIG_PROFILES` of them, `null` where none is set up (never the first); `inUse` counts from 1, as the screens number
 them, and names one that is set up. A profile's `name` is optional, at most 24 bytes, on one line.

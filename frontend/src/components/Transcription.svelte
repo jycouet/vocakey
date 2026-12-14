@@ -103,7 +103,9 @@
   }
 
   // "Use VocaKey server" or "Use my server" for profile k. Going back and forth loses nothing typed: what "Use my
-  // server" held is kept while the VocaKey server is chosen (lib/profiles.ts), the certificate switch included.
+  // server" held is kept while the VocaKey server is chosen (lib/profiles.ts), the certificate switch included. A
+  // profile the device has on the VocaKey server with a key stored beside it gets that key back in its field, at the
+  // service "Use my server" starts from: to keep with a save, or to clear.
   function server(k: number, vk: boolean) {
     if (profiles[k].vk == vk) return;
     profiles[k] = vk ? toVocaKey(profiles[k], DEVICE) : toOwn(profiles[k], DEVICE.mine);
@@ -322,8 +324,9 @@
             : 'Optional: a code such as en or pt.'}
         </p>
         <!-- The device sends the stored key with the other settings, and it is filled in: Show shows it. Saved as it
-             is, it stays; changed, it is replaced; emptied, a save asks the device to delete it (clearkey). On the
-             VocaKey server there is none, and every save says so. -->
+             is, it stays; changed, it is replaced; emptied, a save asks the device to delete it (clearkey), and the
+             note under the field says which of these Save will do. On the VocaKey server there is none, and every
+             save says so. -->
         {#if p.vk}
           <input type="hidden" name="clearkey{s}" value="1" />
           <input type="hidden" name="key{s}" value="" />
@@ -352,7 +355,11 @@
             >
           </div>
           <p class="h" id="kh{s}">
-            {hasKey[k] && !fresh[k] ? 'Clear the field to delete the stored key.' : 'Not needed by most local servers.'}
+            {hasKey[k] && !fresh[k]
+              ? p.key.trim()
+                ? 'Clear the field to delete the stored key.'
+                : 'Saving deletes the stored key.'
+              : 'Not needed by most local servers.'}
           </p>
         {/if}
         <!-- Which one the device uses: said only once there is a choice. -->

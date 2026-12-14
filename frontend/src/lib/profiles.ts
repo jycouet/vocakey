@@ -40,7 +40,9 @@ export interface Profile extends Own {
    *  Add profile), and after that only by the two buttons: an endpoint being typed does not change it under the
    *  hand that types. */
   vk: boolean;
-  /** What "Use my server" held when "Use VocaKey server" was chosen on this page, for "Use my server" to put back. */
+  /** What "Use my server" held when "Use VocaKey server" was chosen on this page, for "Use my server" to put back.
+   *  And for a profile that came with a key beside the VocaKey server's endpoint, that key, with the service "Use my
+   *  server" starts from (moded()). */
   own?: Own;
 }
 
@@ -84,11 +86,14 @@ export function atVocaKey(url: string, d: Defaults): boolean {
 }
 
 /** A profile filled from elsewhere (the device, a file), in the mode its endpoint says. On the VocaKey server it is
- *  what a save will make it: the server's model, no key, its certificate checked. On any other endpoint at that
+ *  what a save will make it: the server's model, no key, its certificate checked. A key that came with it is not
+ *  lost, though it is never sent there: it is what "Use my server" starts with, at the service that starts from
+ *  (`start`), where a key stored beside no endpoint of its own was most likely for. On any other endpoint at that
  *  server's host, the certificate is checked as well. */
-export function moded(p: Omit<Profile, 'vk' | 'own'>, d: Defaults): Profile {
+export function moded(p: Omit<Profile, 'vk' | 'own'>, d: Defaults, start: Defaults): Profile {
   if (!isVocaKey(p.url, d)) return { ...p, vk: false, insecure: p.insecure && !atVocaKey(p.url, d) };
-  return { ...p, vk: true, model: d.model, key: '', insecure: false };
+  const vk: Profile = { ...p, vk: true, model: d.model, key: '', insecure: false };
+  return p.key ? { ...vk, own: { url: start.url, model: start.model, key: p.key, insecure: false } } : vk;
 }
 
 /** "Use VocaKey server": the server's endpoint and model, no key, its certificate checked. What "Use my server" held
@@ -100,7 +105,7 @@ export function toVocaKey(p: Profile, d: Defaults): Profile {
 }
 
 /** "Use my server": what it held before "Use VocaKey server" was chosen on this page, or, the first time, the
- *  service it starts from (`start`), with no key. */
+ *  service it starts from (`start`): with the key the profile came with (moded()), or none. */
 export function toOwn(p: Profile, start: Defaults): Profile {
   if (!p.vk) return p;
   const { own, ...rest } = p;
@@ -137,10 +142,10 @@ export const added = (d: Defaults): Profile => ({
 
 const text = (v: unknown) => (typeof v == 'string' ? v : '');
 
-/** The profiles as the device has them, `count` of them, each in the mode its endpoint says. Profile 0's empty
- *  endpoint and model are the defaults they stand for, as they always were; another profile without an endpoint is
- *  not set up. */
-export function fromStored(list: StoredProfile[] | undefined, count: number, d: Defaults): Profile[] {
+/** The profiles as the device has them, `count` of them, each in the mode its endpoint says (moded()). Profile 0's
+ *  empty endpoint and model are the defaults they stand for, as they always were; another profile without an
+ *  endpoint is not set up. */
+export function fromStored(list: StoredProfile[] | undefined, count: number, d: Defaults, start: Defaults): Profile[] {
   return Array.from({ length: count }, (_, k) => {
     const s = (Array.isArray(list) && list[k]) || {};
     const url = text(s.url);
@@ -156,6 +161,7 @@ export function fromStored(list: StoredProfile[] | undefined, count: number, d: 
         insecure: !!s.insecure,
       },
       d,
+      start,
     );
   });
 }

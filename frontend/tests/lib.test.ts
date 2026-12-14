@@ -102,8 +102,9 @@ describe("Svelte's development code switched off at build time (scripts/page.ts)
 });
 
 describe('transcription profiles (lib/profiles.ts)', () => {
-  // The firmware's default service, which is the VocaKey server
+  // The firmware's default service, which is the VocaKey server, and the one Use my server starts from
   const D = { url: 'https://default/v1', model: 'm-default' };
+  const MINE = { url: 'https://mine/v1', model: 'm-mine' };
 
   test('the form fields of profile 0 are named as before profiles, the others after their index', () => {
     expect([0, 1, 2, 3].map(suffix)).toEqual(['', '1', '2', '3']);
@@ -118,21 +119,33 @@ describe('transcription profiles (lib/profiles.ts)', () => {
       ],
       4,
       D,
+      MINE,
     );
     expect(p).toEqual([
-      // On the VocaKey server (the default endpoint): the key stored beside it is not the profile's to send
-      { used: true, name: '', url: D.url, model: D.model, lang: '', key: '', insecure: false, vk: true },
+      // On the VocaKey server (the default endpoint): the key stored beside it is not the profile's to send there,
+      // and is kept for Use my server
+      {
+        used: true,
+        name: '',
+        url: D.url,
+        model: D.model,
+        lang: '',
+        key: '',
+        insecure: false,
+        vk: true,
+        own: { url: MINE.url, model: MINE.model, key: 'sk-0', insecure: false },
+      },
       { used: true, name: 'Groq', url: 'https://groq/v1', model: 'w3', lang: 'sv', key: 'gsk', insecure: true, vk: false },
       unused(),
       unused(),
     ]);
     // Garbled: still four, profile 0 the defaults
-    expect(fromStored(undefined, 4, D)).toEqual([added(D), unused(), unused(), unused()]);
-    expect(fromStored([{ url: 5 as any, key: null as any }], 4, D)[0]).toEqual(added(D));
+    expect(fromStored(undefined, 4, D, MINE)).toEqual([added(D), unused(), unused(), unused()]);
+    expect(fromStored([{ url: 5 as any, key: null as any }], 4, D, MINE)[0]).toEqual(added(D));
   });
 
   test('the one in use is one that is set up, or the first', () => {
-    const p = fromStored([{}, { url: 'https://a/v1' }], 4, D);
+    const p = fromStored([{}, { url: 'https://a/v1' }], 4, D, MINE);
     expect(inUse(1, p)).toBe(1);
     for (const v of [2, 3, 4, -1, 1.5, '1', null, undefined]) expect(inUse(v, p)).toBe(0);
   });
@@ -218,13 +231,13 @@ describe('Use VocaKey server / Use my server (lib/profiles.ts)', () => {
 
   test('a new profile, and a device that was never given a service, are on the VocaKey server', () => {
     expect(added(D)).toEqual({ used: true, name: '', url: D.url, model: D.model, lang: '', key: '', insecure: false, vk: true });
-    expect(fromStored([{}], 4, D)[0]).toEqual(added(D));
+    expect(fromStored([{}], 4, D, MINE)[0]).toEqual(added(D));
     expect(unused().vk).toBe(false);
   });
 
   test('filled from the device or a file: the endpoint says the mode', () => {
     const stored = { used: true, name: 'N', lang: 'de' };
-    expect(moded({ ...stored, url: MINE.url, model: 'x', key: 'k', insecure: true }, D)).toEqual({
+    expect(moded({ ...stored, url: MINE.url, model: 'x', key: 'k', insecure: true }, D, MINE)).toEqual({
       ...stored,
       url: MINE.url,
       model: 'x',
@@ -233,7 +246,7 @@ describe('Use VocaKey server / Use my server (lib/profiles.ts)', () => {
       vk: false,
     });
     // On the VocaKey server a profile is what a save makes of it: the server's model, no key, its certificate checked
-    expect(moded({ ...stored, url: D.url, model: 'gpt-transcribe', key: 'sk-stray', insecure: true }, D)).toEqual({
+    expect(moded({ ...stored, url: D.url, model: D.model, key: '', insecure: false }, D, MINE)).toEqual({
       ...stored,
       url: D.url,
       model: D.model,
@@ -248,20 +261,62 @@ describe('Use VocaKey server / Use my server (lib/profiles.ts)', () => {
       ],
       4,
       D,
+      MINE,
     );
     expect(p.map((x) => x.vk)).toEqual([true, false, false, false]);
+  });
+
+  test('a key that came beside the VocaKey server’s endpoint is not lost: it is what Use my server starts with', () => {
+    // As a save through Use my server left it (the address typed in), or a settings file, or older firmware: none of
+    // it is sent to the VocaKey server, the model and the certificate switch are that server's own, and the key is
+    // kept for the service Use my server starts from
+    const stray = moded(
+      { used: true, name: 'N', lang: 'de', url: D.url, model: 'gpt-transcribe', key: 'sk-stray', insecure: true },
+      D,
+      MINE,
+    );
+    expect(stray).toEqual({
+      used: true,
+      name: 'N',
+      lang: 'de',
+      url: D.url,
+      model: D.model,
+      key: '',
+      insecure: false,
+      vk: true,
+      own: { url: MINE.url, model: MINE.model, key: 'sk-stray', insecure: false },
+    });
+    expect(toOwn(stray, MINE)).toEqual({
+      used: true,
+      name: 'N',
+      lang: 'de',
+      url: MINE.url,
+      model: MINE.model,
+      key: 'sk-stray',
+      insecure: false,
+      vk: false,
+    });
+    // A device from before the VocaKey server was the default: a key, and no endpoint or model stored
+    const old = fromStored([{ name: '', url: '', model: '', lang: '', key: 'sk-old', insecure: 0, has_key: 1 }], 4, D, MINE)[0];
+    expect(old.vk).toBe(true);
+    expect(old.key).toBe('');
+    expect(toOwn(old, MINE)).toMatchObject({ vk: false, url: MINE.url, model: MINE.model, key: 'sk-old', insecure: false });
+    // Back to the VocaKey server and to my server again: still there
+    expect(toOwn(toVocaKey(toOwn(old, MINE), D), MINE).key).toBe('sk-old');
+    // Without a key there is nothing to keep
+    expect('own' in moded({ used: true, name: '', lang: '', url: D.url, model: 'x', key: '', insecure: true }, D, MINE)).toBe(false);
   });
 
   test('Accept any certificate is never on for an endpoint at the VocaKey server’s host, in either mode', () => {
     const p = { used: true, name: '', lang: '', model: 'm', key: 'k', insecure: true };
     for (const url of ['https://VOCAKEY.TEST/v1/audio/transcriptions', 'https://vocakey.test:443/v1', D.url + '/']) {
-      const m = moded({ ...p, url }, D);
+      const m = moded({ ...p, url }, D, MINE);
       // Not the URL to the letter, so Use my server, with what it holds: but not the switch
       expect([url, m.vk, m.insecure, m.key]).toEqual([url, false, false, 'k']);
     }
-    expect(moded({ ...p, url: D.url }, D).insecure).toBe(false);
-    expect(moded({ ...p, url: 'https://vocakey.test.example.com/v1' }, D).insecure).toBe(true);
-    expect(fromStored([{ url: 'https://VOCAKEY.TEST/v1', model: 'm', insecure: 1 }], 4, D)[0].insecure).toBe(false);
+    expect(moded({ ...p, url: D.url }, D, MINE).insecure).toBe(false);
+    expect(moded({ ...p, url: 'https://vocakey.test.example.com/v1' }, D, MINE).insecure).toBe(true);
+    expect(fromStored([{ url: 'https://VOCAKEY.TEST/v1', model: 'm', insecure: 1 }], 4, D, MINE)[0].insecure).toBe(false);
   });
 
   test('Use VocaKey server: the server’s endpoint and model, no key, its certificate checked; the name and language stay', () => {
@@ -306,8 +361,8 @@ describe('Use VocaKey server / Use my server (lib/profiles.ts)', () => {
       insecure: false,
       vk: false,
     });
-    // A profile the device has on the VocaKey server: a key stored beside that endpoint does not come along
-    const stored = fromStored([{ url: D.url, model: 'old', key: 'sk-stray', has_key: 1, insecure: 1, lang: 'en' }], 4, D)[0];
+    // A profile the device has on the VocaKey server: the model stored beside that endpoint does not come along
+    const stored = fromStored([{ url: D.url, model: 'old', has_key: 0, insecure: 1, lang: 'en' }], 4, D, MINE)[0];
     expect(toOwn(stored, MINE)).toEqual({ ...stored, vk: false, url: MINE.url, model: MINE.model });
     expect(toOwn(stored, MINE).key).toBe('');
   });
@@ -317,7 +372,7 @@ describe('Use VocaKey server / Use my server (lib/profiles.ts)', () => {
     const p = { ...own(), url: D.url };
     expect(p.vk).toBe(false);
     // Loaded again, such a profile is on the VocaKey server
-    expect(moded({ ...p }, D).vk).toBe(true);
+    expect(moded({ ...p }, D, MINE).vk).toBe(true);
   });
 
   test('the languages the VocaKey server takes a code for', () => {

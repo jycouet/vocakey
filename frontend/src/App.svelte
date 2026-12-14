@@ -127,7 +127,7 @@
     stored = c;
     if (c.fw) firmware = c.fw;
     if (c.ssid) ssid = c.ssid;
-    profiles = fromStored(c.profiles, DEVICE.profiles, DEVICE);
+    profiles = fromStored(c.profiles, DEVICE.profiles, DEVICE, DEVICE.mine);
     hasKey = profiles.map((_, k) => !!c.profiles![k]?.has_key);
     prof = inUse(c.prof, profiles);
     // The device has one in use that the page shows as no profile (an endpoint too long for this firmware, written
@@ -226,12 +226,12 @@
     if (stored?.id && f.device && f.device != stored.id)
       notes.push(`The file is from ${f.device}; this device is ${stored.id}.`);
     // The profiles as the form will have them: the file's, each in the mode its endpoint says (one on the VocaKey
-    // server without the key or the certificate switch the file may give it: neither is ever sent for that server),
-    // and (from a file of one service) the rest as they are
+    // server without the key or the certificate switch the file may give it: neither is ever sent for that server;
+    // the key is kept for "Use my server", as a stored one is), and (from a file of one service) the rest as they are
     const next = profiles.map((p, k) =>
       k < f.profiles.length
         ? f.profiles[k]
-          ? moded({ ...f.profiles[k]!, name: f.profiles[k]!.name ?? p.name, used: true }, DEVICE)
+          ? moded({ ...f.profiles[k]!, name: f.profiles[k]!.name ?? p.name, used: true }, DEVICE, DEVICE.mine)
           : unused()
         : { ...p },
     );
@@ -240,7 +240,9 @@
       notes.push('The file has one service, for profile 1: the other profiles here stay as they are.');
     // Against what the device has stored, not the form: a file imported over another, or over an edit, still says
     // what Save would change on the device. Each profile against the same one stored.
-    const before = stored ? fromStored(stored.profiles, DEVICE.profiles, DEVICE) : profiles.map((_, k) => (k ? unused() : added(DEVICE)));
+    const before = stored
+      ? fromStored(stored.profiles, DEVICE.profiles, DEVICE, DEVICE.mine)
+      : profiles.map((_, k) => (k ? unused() : added(DEVICE)));
     f.profiles.forEach((_, k) => {
       const p = next[k];
       const w = before[k];

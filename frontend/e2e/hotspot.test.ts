@@ -306,7 +306,11 @@ describe('hotspot', () => {
     expect(await visible('#ph1')).toBe(true);
     expect(await visible('#ph2')).toBe(false);
     expect(await value('#ph1')).toBe('Two');
-    // Emptying the key asks the device to delete it.
+    // Emptying the key asks the device to delete it, and the note under the field says what Save will now do.
+    await retype('#key', '');
+    expect(await text('#kh')).toBe('Saving deletes the stored key.');
+    await page.type('#key', 'sk-2');
+    expect(await text('#kh')).toBe('Clear the field to delete the stored key.');
     await retype('#key', '');
     posts.length = 0;
     await page.click('#sb');
@@ -995,6 +999,7 @@ withProfiles('hotspot: transcription profiles', () => {
     await load();
     await page.click('#pt1');
     await set('#key1', '  ');
+    expect(await text('#kh1')).toBe('Saving deletes the stored key.'); // spaces are no key
     await page.click('#sb');
     expect(await posted('/save')).toContain('&lang1=&clearkey1=1&key1=&url2=');
     await untilText('h1', 'Saved');
@@ -1578,6 +1583,55 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Use VocaKey server or Use my s
     await load();
     expect(await onVocaKey()).toBe(true);
     expect(await text('#vd')).toBe(DELETES);
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(`ssid=Net&pass=&${vkFields()}${NO_MORE}${REST}`);
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toEqual({ name: '', url: VK_URL, model: VK_MODEL, lang: '', key: '', insecure: 0, has_key: 0 });
+  });
+
+  test('a key stored beside the VocaKey server’s endpoint: Use my server brings it back, and its save keeps it', async () => {
+    // A key and a model beside the VocaKey server's endpoint, as a save through Use my server leaves them (above), or
+    // a settings file, or an older page
+    await saveDirect(`ssid=Net&pname=&url=${encodeURIComponent(VK_URL)}&model=whisper-1&lang=&key=sk-real&layout=us&ph0=&orient=0`);
+    expect((await stored(AP)).profiles[0]).toMatchObject({ url: VK_URL, model: 'whisper-1', key: 'sk-real', has_key: 1 });
+    await load();
+    expect(await onVocaKey()).toBe(true);
+    expect(await text('#vd')).toBe(DELETES);
+    // To my server: the service it starts from, with the stored key in its field, to keep or to clear
+    await page.click('#my');
+    expect(await value('#url')).toBe(URL0);
+    expect(await value('#model')).toBe('gpt-transcribe');
+    expect(await value('#key')).toBe('sk-real');
+    expect(await attr('#key', 'type')).toBe('password');
+    expect(await text('#kh')).toBe('Clear the field to delete the stored key.');
+    // Back and forth changes nothing: the VocaKey server still says its save deletes the key, my server still has it
+    await page.click('#vk');
+    expect(await text('#vd')).toBe(DELETES);
+    await page.click('#my');
+    expect(await value('#key')).toBe('sk-real');
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      `ssid=Net&pass=&pname=&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=&key=sk-real${NO_MORE}${REST}`,
+    );
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toMatchObject({ url: URL0, model: 'gpt-transcribe', key: 'sk-real', has_key: 1 });
+    // The same device again, the field cleared this time: the note says what Save will do, and Save does it
+    await saveDirect(`ssid=Net&pname=&url=${encodeURIComponent(VK_URL)}&model=whisper-1&lang=&key=sk-real&layout=us&ph0=&orient=0`);
+    await load();
+    await page.click('#my');
+    await retype('#key', '');
+    expect(await text('#kh')).toBe('Saving deletes the stored key.');
+    posts.length = 0;
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      `ssid=Net&pass=&pname=&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=&clearkey=1&key=${NO_MORE}${REST}`,
+    );
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toMatchObject({ url: URL0, key: '', has_key: 0 });
+    // And left on the VocaKey server, the save deletes it, as it says
+    await saveDirect(`ssid=Net&pname=&url=${encodeURIComponent(VK_URL)}&model=whisper-1&lang=&key=sk-real&layout=us&ph0=&orient=0`);
+    await load();
     posts.length = 0;
     await page.click('#sb');
     expect(await posted('/save')).toBe(`ssid=Net&pass=&${vkFields()}${NO_MORE}${REST}`);
