@@ -65,7 +65,9 @@ const VERIFIED = '.verified.json';
 const STALE_PART_MS = 60 * 60 * 1000;
 /** A download that gets no bytes for this long is given up, and tried again. */
 const STALL_MS = 60 * 1000;
+/** A file is tried this many times, with a pause that grows by this much each time. */
 const ATTEMPTS = 3;
+const RETRY_PAUSE_MS = 2000;
 
 interface Verified {
 	sha256: string;
@@ -76,7 +78,8 @@ interface Verified {
 
 const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
 
-const urlOf = (file: ModelFile) =>
+/** Where a file is downloaded from: Hugging Face, at the pinned commit. */
+const onHuggingFace = (file: ModelFile) =>
 	`https://huggingface.co/${file.repo ?? MODEL.repo}/resolve/${file.commit ?? MODEL.commit}/${file.name}`;
 
 async function sha256Of(file: string): Promise<string> {
@@ -93,21 +96,28 @@ function readVerified(dir: string): Record<string, Verified> {
 	}
 }
 
-/** Written to a temporary name and renamed, like the model's files: a crash never leaves half a list. */
+/**
+ * Written to a temporary name and renamed, like the model's files: a crash never leaves half a list. A folder that
+ * cannot be written (a read-only mount with the model in it) just goes without: its files are hashed at every start.
+ */
 function writeVerified(dir: string, verified: Record<string, Verified>): void {
 	const temporary = path.join(dir, `${VERIFIED}.part-${process.pid}`);
-	fs.writeFileSync(temporary, `${JSON.stringify(verified, null, '\t')}\n`);
-	fs.renameSync(temporary, path.join(dir, VERIFIED));
+	try {
+		fs.writeFileSync(temporary, `${JSON.stringify(verified, null, '\t')}\n`);
+		fs.renameSync(temporary, path.join(dir, VERIFIED));
+	} catch {
+		fs.rmSync(temporary, { force: true });
+	}
 }
 
 /** Downloads a file to a temporary name, hashing it on the way, and returns that name. Throws on a wrong file. */
-async function download(file: ModelFile, dir: string): Promise<string> {
+async function download(file: ModelFile, url: string, dir: string): Promise<string> {
 	const temporary = path.join(dir, `${file.name}.part-${process.pid}-${Math.random().toString(36).slice(2, 10)}`);
 	const stalled = new AbortController();
 	let timer = setTimeout(() => stalled.abort(), STALL_MS);
 	const out = fs.createWriteStream(temporary);
 	try {
-		const response = await fetch(urlOf(file), { signal: stalled.signal, redirect: 'follow' });
+		const response = await fetch(url, { signal: stalled.signal, redirect: 'follow' });
 		if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
 		const hash = createHash('sha256');
 		let size = 0;
@@ -134,7 +144,14 @@ async function download(file: ModelFile, dir: string): Promise<string> {
 	}
 }
 
-async function ensureFile(file: ModelFile, dir: string, verified: Record<string, Verified>, log: (msg: string) => void) {
+async function ensureFile(
+	file: ModelFile,
+	url: string,
+	dir: string,
+	verified: Record<string, Verified>,
+	log: (msg: string) => void,
+	pauseMs: number
+): Promise<void> {
 	const target = path.join(dir, file.name);
 	const stat = fs.statSync(target, { throwIfNoEntry: false });
 	if (stat?.size === file.size) {
@@ -154,19 +171,41 @@ async function ensureFile(file: ModelFile, dir: string, verified: Record<string,
 	for (let attempt = 1; ; attempt++) {
 		try {
 			log(`${file.name}: downloading ${megabytes(file.size)}`);
-			const temporary = await download(file, dir);
+			const temporary = await download(file, url, dir);
 			fs.renameSync(temporary, target);
 			break;
 		} catch (error) {
 			const why = error instanceof Error ? error.message : String(error);
 			if (attempt === ATTEMPTS) throw new Error(`${file.name}: download failed (${why})`);
 			log(`${file.name}: download failed (${why}), trying again`);
-			await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+			await new Promise((resolve) => setTimeout(resolve, attempt * pauseMs));
 		}
 	}
 	const now = fs.statSync(target);
 	verified[file.name] = { sha256: file.sha256, size: now.size, mtimeMs: now.mtimeMs };
 	writeVerified(dir, verified);
+}
+
+/**
+ * ensureModel() for any files from any address: what it does, apart from which model. The tests call it with a
+ * server of their own, and without the pauses between attempts.
+ */
+export async function ensureFiles(
+	dir: string,
+	files: ModelFile[],
+	urlOf: (file: ModelFile) => string,
+	log: (msg: string) => void = () => {},
+	pauseMs = RETRY_PAUSE_MS
+): Promise<void> {
+	fs.mkdirSync(dir, { recursive: true });
+	// what a crashed download left behind (another process's download in progress is younger)
+	for (const name of fs.readdirSync(dir)) {
+		if (!/\.part-[\w-]+$/.test(name)) continue;
+		const stat = fs.statSync(path.join(dir, name), { throwIfNoEntry: false });
+		if (stat && Date.now() - stat.mtimeMs > STALE_PART_MS) fs.rmSync(path.join(dir, name), { force: true });
+	}
+	const verified = readVerified(dir);
+	for (const file of files) await ensureFile(file, urlOf(file), dir, verified, log, pauseMs);
 }
 
 /** One run at a time per folder, in this process: a second call waits for the first and then finds the files. */
@@ -183,19 +222,7 @@ const running = new Map<string, Promise<void>>();
 export function ensureModel(dir: string, log: (msg: string) => void = () => {}): Promise<void> {
 	const folder = path.resolve(dir);
 	const previous = running.get(folder) ?? Promise.resolve();
-	const run = previous
-		.catch(() => {})
-		.then(async () => {
-			fs.mkdirSync(folder, { recursive: true });
-			// what a crashed download left behind (another process's download in progress is younger)
-			for (const name of fs.readdirSync(folder)) {
-				if (!/\.part-[\w-]+$/.test(name)) continue;
-				const stat = fs.statSync(path.join(folder, name), { throwIfNoEntry: false });
-				if (stat && Date.now() - stat.mtimeMs > STALE_PART_MS) fs.rmSync(path.join(folder, name), { force: true });
-			}
-			const verified = readVerified(folder);
-			for (const file of MODEL.files) await ensureFile(file, folder, verified, log);
-		});
+	const run = previous.catch(() => {}).then(() => ensureFiles(folder, MODEL.files, onHuggingFace, log));
 	running.set(folder, run);
 	return run.finally(() => {
 		if (running.get(folder) === run) running.delete(folder);
