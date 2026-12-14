@@ -396,19 +396,15 @@ static void stt_task(void *arg)
         char body[192] = {0};
         const int n = esp_http_client_read_response(c, body, sizeof(body) - 1);
         ESP_LOGE(TAG, "HTTP %d: %.*s", status, n > 0 ? n : 0, body);
-        /* One line on the main screen (ui_record.h), so short. The VocaKey
-         * server answers 429 when this address already has two requests with
-         * it, and 503 when it is busy or not ready: neither is about an
-         * account, which it does not have. Its 401 refuses the built-in key,
-         * which it does once that key has been changed: only newer firmware
-         * has the new one, and nothing in the settings can help. */
-        switch (status) {
-        case 401: fail(vkserver_host(s_url) ? "Update the firmware" : "API key rejected"); break;
-        case 429: fail(vkserver_is(s_url) ? "Busy - one at a time" : "Rate limited or out of credit"); break;
-        case 503: fail("Server busy - try again"); break;
-        case 413: fail("Recording too long"); break;
-        default:  snprintf(s_error, sizeof(s_error), "Server error %d", status);
-                  report(EV_STT_FAIL);
+        /* One line on the main screen (ui_record.h), so short: the words
+         * for a status that has any, the VocaKey server's own for an answer
+         * from its host (core/sttresp.h), else the number. */
+        const char *why = sttresp_refusal(s_url, status);
+        if (why != NULL) {
+            fail(why);
+        } else {
+            snprintf(s_error, sizeof(s_error), "Server error %d", status);
+            report(EV_STT_FAIL);
         }
         goto done;
     }

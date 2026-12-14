@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "core/vkserver.h"
+
 typedef struct {
     const char *p, *end;
 } cursor_t;
@@ -273,4 +275,17 @@ int sttresp_text(const char *body, size_t len, char *out, size_t cap)
     }
     out[0] = '\0';
     return -1;
+}
+
+const char *sttresp_refusal(const char *url, int status)
+{
+    /* Each under the 344 pixels of the main screen's second line */
+    const bool vocakey = vkserver_host(url);
+    switch (status) {
+    case 401: return vocakey ? "Update the firmware" : "API key rejected";
+    case 429: return vocakey ? "Server busy - try again" : "Rate limited or out of credit";
+    case 503: return "Server busy - try again";
+    case 413: return "Recording too long";
+    default:  return NULL;
+    }
 }

@@ -15,6 +15,8 @@
  *  - that its certificate is always checked. "Accept any certificate" is for a server of the person's own, and the
  *    settings page has no such switch for this one, but it can be stored beside that endpoint as a key can
  *    (vkserver_any_cert());
+ *  - what its refusals say on the screen, which is not what another service's do: it has no accounts
+ *    (sttresp_refusal() in core/sttresp.h);
  *  - the key the firmware itself shows that server, the same in every device: VKSERVER_KEY_B64, below. */
 #pragma once
 
@@ -42,8 +44,8 @@ bool vkserver_is(const char *url);
 
 /* Whether an endpoint is at the VocaKey server's host, whatever its scheme, port and path, and however the host is
  * spelled (upper case, a dot at its end, a "user@" before it). A request there carries the built-in key and never
- * the profile's own, and its certificate is checked. Wider than vkserver_is() on purpose: a profile's key must not
- * reach that host by a slip in the path either. */
+ * the profile's own, its certificate is checked, and its refusals are read as that server's. Wider than
+ * vkserver_is() on purpose: a profile's key must not reach that host by a slip in the path either. */
 bool vkserver_host(const char *url);
 
 /* Whether "Accept any certificate" holds for a profile: `on`, what the profile has, but never for an endpoint at
