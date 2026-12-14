@@ -53,11 +53,12 @@ cd web && bun run dev                       # the website, and the transcription
                                             # its installer flashes what release.sh put in static/firmware/
 cd web && bun run check                     # svelte-check; CI runs it
 cd web && bun run test                      # the transcription API's unit tests (mock engine) and the speech
-                                            # engine's that need no model (~10 s)
+                                            # engine's that need no model (~15 s)
 cd web && bun run build                     # -> web/build/, a Bun server, for the domain root (BASE_PATH for a prefix)
 cd web && bun run preview                   # that server on :3000 with the mock engine (bun run start: with the model)
 cd web && bun run check:links               # every link in the built pages
 cd web && bun run check:server              # the built server answers as nginx did, and the API answers
+cd web && bun run check:runtime             # the installed ONNX Runtime loads and runs a small model (no speech model)
 cd web && bun run e2e                       # builds, then the API over HTTP against the built server
 cd web && bun scripts/stt-bench.ts --model-dir .model --text    # the speech engine here: downloads the model (295 MB)
                                             # into web/.model, times it, prints what it hears
@@ -90,11 +91,12 @@ The firmware is then put next to the site's `manifest.json` (`web/build/client/f
 (`tools/web_firmware.py check web/build/client`), and built with the site into an image (`web/Dockerfile`: Bun, the
 built server, its run-time packages). The image is started there with the mock engine and checked from inside its
 container (`check-server.ts --firmware`: every file, each firmware part whole and with its compressed copies, the
-API) before it goes anywhere. Only on `main`, or in a manual run, does the
-image go to GHCR (`ghcr.io/khromov/vocakey-site`), and CapRover runs it as the app `vocakey` at https://vocakey.dev/
-(secrets `CAPROVER_SERVER`, `CAPROVER_APP_TOKEN`). The firmware check holds the partition table to `partitions.csv`,
-and NVS to where installed boards keep it (`INSTALLED_NVS`, 0x9000 + 0x6000): a table that moves it fails, since an
-update from the site would lose the settings.
+API), and its ONNX Runtime, which the mock engine never loads, runs a small model there (`check-runtime.ts`), before
+the image goes anywhere. Only on `main`, or in a manual run, does the image go to GHCR
+(`ghcr.io/khromov/vocakey-site`), and CapRover runs it as the app `vocakey` at https://vocakey.dev/ (secrets
+`CAPROVER_SERVER`, `CAPROVER_APP_TOKEN`). The firmware check holds the partition table to `partitions.csv`, and NVS to
+where installed boards keep it (`INSTALLED_NVS`, 0x9000 + 0x6000): a table that moves it fails, since an update from
+the site would lose the settings.
 
 The size report is report-only and never fails CI. It compares the image and the static RAM (DIRAM
 .text/.data/.bss, `_heap_start`, IRAM, PSRAM .bss) with the ceilings in `tools/size_budget.json`. The table goes on
@@ -375,15 +377,16 @@ that, file by file, in CI and again inside the image:
 
 The image (`web/Dockerfile`) is `oven/bun:<version>-slim`: Debian, because ONNX Runtime, which runs the speech model,
 is built for glibc. `onnxruntime-node` comes with ONNX Runtime for every platform (297 MB): the image keeps its own
-(46 MB for linux/x64, chosen by the build's `TARGETARCH`) and drops Bun's install cache, which holds it all again. It
-runs no package's scripts, and `onnxruntime-node`'s postinstall must stay that way (it only fetches GPU providers):
-never add it to `trustedDependencies`. The server listens on port 80 in its container, where CapRover expects the
-app, and runs as root. It keeps
-the model in `/data/model` (`MODEL_DIR`): `/data` is to be a persistent directory of the CapRover app, or the model is
-downloaded again at every deploy. CapRover's nginx is the one proxy in front, so the image sets
-`ADDRESS_HEADER=X-Forwarded-For` and `XFF_DEPTH=1` (adapter-bun's settings): the address nginx adds, the last in the
-header, is the client's. With another proxy in front of that one `XFF_DEPTH` is 2. Without the header (the image run
-by hand) every client counts as one address.
+(46 MB for linux/x64, chosen by the build's `TARGETARCH`) and drops Bun's install cache, which holds it all again.
+`web/scripts/check-runtime.ts` runs a model on what is kept, on the main thread and on a worker's (CI, in the image):
+change what the image keeps only with that check. It runs no package's scripts, and `onnxruntime-node`'s postinstall
+must stay that way (it only fetches GPU providers): never add it to `trustedDependencies`. The server listens on port
+80 in its container, where CapRover expects the app, and runs as root. It keeps the model in `/data/model`
+(`MODEL_DIR`): `/data` is to be a persistent directory of the CapRover app, or the model is downloaded again at every
+deploy. CapRover's nginx is the one proxy in front, so the image sets `ADDRESS_HEADER=X-Forwarded-For` and
+`XFF_DEPTH=1` (adapter-bun's settings): the address nginx adds, the last in the header, is the client's. With another
+proxy in front of that one `XFF_DEPTH` is 2. Without the header (the image run by hand) every client counts as one
+address.
 
 ### The transcription API
 
@@ -395,14 +398,22 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   (`stt/key.ts`). It is a speed bump, not a secret: it turns away a client that is not VocaKey and found the address.
   The repository and the firmware keep it in base64 only, to have the phrase out of plain sight: never write it
   decoded, anywhere (tests decode it when they run). It is checked first, and a request without it gets 401, "Update
-  the VocaKey firmware.", and takes nothing: no place in the queue, none of its address's share. `VOCAKEY_KEYS`
+  the VocaKey firmware.", and takes no place in the queue and none of its address's share. It is not free: its upload
+  is still read to its end and thrown away, like every early answer's (below). `VOCAKEY_KEYS`
   (base64 keys, separated by commas) replaces the built-in key with a list, so that a new key can be taken beside the
   old one during a change; taking the old one off the list cuts off every firmware that still carries it.
 - **The request** is OpenAI's multipart form. `file` is a PCM WAV: the device's 16 kHz mono 16-bit, or any other
-  (8/16/24/32-bit integers, 32-bit floats, any channels, any rate), averaged to one channel and resampled (`wav.ts`).
-  Anything else is a 400 that says only WAV is accepted. `language` goes to the engine when it is one of the engine's
-  own (`types.ts`), else the engine detects it; `response_format` is `json` (the default), `text` or `verbose_json`;
-  `model`, `prompt` and `temperature` are ignored.
+  (8/16/24/32-bit integers, 32-bit floats, any channels, 8 to 48 kHz), averaged to one channel and resampled
+  (`wav.ts`). Anything else is a 400 that says what is accepted. `language` goes to the engine when it is one of the
+  engine's own (`types.ts`), else the engine detects it; `response_format` is `json` (the default), `text` or
+  `verbose_json`; `model`, `prompt` and `temperature` are ignored. The upload is read by the service itself and
+  counted as it comes, so the 4 MiB limit holds for the whole body, with or without a `Content-Length`, and for
+  whatever is in it; a form has 32 parts at most, counted before it is taken apart.
+- **Nothing heavy on the main thread**, which also serves the website. Of a recording the service reads the WAV's
+  header and no more; the job carries the file as it was uploaded, and the engine's thread converts it (mono,
+  16 kHz) when the job's turn comes, before it transcribes it: up to a quarter of a second for 4 MiB at an odd rate,
+  3 ms for the device's own. The mock engine converts where it is called. Keep it so: no `decodeWav()` in
+  `service.ts`.
 - **The answers.** Errors are OpenAI's `{"error": {"message", "type", "code"}}`, and each message is one short
   sentence, for the device's screen. The device maps the status: 401 no key, 400 a request that cannot be used, 413
   over 120 s of audio or 4 MiB, 429 the address already has two requests in flight, 503 busy or not ready yet, 500
@@ -417,15 +428,28 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   the job ends. bun-boss's workers poll, and SQLite has no LISTEN/NOTIFY, so adding a job wakes them (`notifyWorker`):
   a job reaches an idle worker in about 2 ms, where the poll alone took a second.
 - **Refusing early.** The device stops waiting after 60 s (`STT_TIMEOUT_MS`, `main/stt_client.c`). So the server
-  works out when a recording would be done, from the jobs ahead of it and what a second of audio costs (a moving
-  average over the jobs that finished; `STT_COST_SEED` until the first has), and answers 503 at once if that is past
-  `STT_DEADLINE_S` from when the request arrived. A job whose deadline passes while it still waits is answered 503
-  then and leaves the queue; so does the job of a client that hung up, and one that is being transcribed is given
-  up: the engine gets the request's signal and stops at its next step. A job that has started and still has its
-  client runs to its end. An IPv6 address counts by its /64.
+  works out when a recording would be done, from the jobs ahead of it and what a second of audio costs, and answers
+  503 at once if that is past `STT_DEADLINE_S` from when the request arrived. A request is counted in the same step
+  as it is let in, with nothing awaited between (`#transcribe`): requests that arrive together must not all be let
+  in on one count. A job whose deadline passes while it still waits is answered 503 then and leaves the queue. One
+  whose turn comes so late that it would be done clearly after its deadline (by more than a tenth of it,
+  `LATE_START`) is not started: 503 then. The job of a client that hung up leaves the queue too, and one that is
+  being transcribed is given up: the engine gets the request's signal and stops at its next step; until the engine
+  has let go, that job keeps its slot and its address's place, and `/v1/health` counts it as running. A job that has
+  started and still has its client runs to its end. An IPv6 address counts by its /64, and an IPv4 address written
+  as IPv6 (`::ffff:…`, dotted or in hex) as that IPv4 address (`address.ts`).
+- **What a second of audio costs** (`estimate.ts`) is a moving average over the jobs that finished, from
+  `STT_COST_SEED`. It decides who is let in and is made of what strangers' recordings took, so: a recording under a
+  second is not a measurement (under a tenth of a second the model is not even run); one measurement counts as
+  twice the estimate at most and half of it at least; and while nothing is measured the estimate goes back towards
+  the seed, half the way every minute, since an estimate that refuses everything gets no measurement to correct it.
+  Do not take any of the three away: each was a way to switch early refusal off, or to leave an idle server
+  answering 503.
 - **Early answers still read the upload**, to its end, and throw it away. Bun closes the connection under a client
   that is still sending, and a device, which reads the answer only once it has sent everything, would see a broken
-  connection in place of the status (so would nginx: a 502). Keep `drain()` in `service.ts`.
+  connection in place of the status (so would nginx: a 502). Keep `drain()` in `service.ts`. It waits 60 s at most
+  (`drainSeconds`, as long as a device waits for anything) and then lets go of the upload: a client that sends a
+  byte now and then would otherwise hold a connection for as long as it liked, and without the key at no cost.
 - **Nothing of a request is kept**, and that is the service's promise: the recording is in memory until its job ends,
   the transcript goes into the response and nowhere else, an address is remembered only while it has a request in
   flight. The log gets one line of counts and timings every five minutes, and never an address, a recording, a
@@ -436,19 +460,22 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   never waits for the engine: the site answers from the first moment, the API answers 503 until the engine has
   loaded, and an engine that does not start is tried again, ever more rarely.
 - **Stopping.** At SIGTERM the service stops at once (`hooks.server.ts`): whoever waits or is being transcribed gets
-  503, and the process ends when the engine's threads have. adapter-bun alone would wait for the requests under way,
-  for longer than Docker gives a container. Nothing may end the process before `stopStt()` is done: a thread cut off
-  in the middle of a model run crashes Bun.
+  503, so does a request whose upload is still coming once it has come, and the process ends when the engine's
+  threads have. adapter-bun alone would wait for the requests under way, for longer than Docker gives a container.
+  Nothing may end the process before `stopStt()` is done: a thread cut off in the middle of a model run crashes Bun.
+  `stopStt()` is one stop however often it is called, and covers a start that is still under way: the queue that is
+  starting is closed, the model's download is broken off (the stop signal goes into `ensureModel()`; what it had of
+  a file is removed), and an engine that is loading is closed when it has loaded.
 
 Its settings, all from the environment (`stt/config.ts`; a value that cannot be used stops the server at its start):
 `STT_ENGINE`, `MODEL_DIR` (`./.model`; `/data/model` in the image), `STT_SLOTS` (2: transcriptions at a time),
 `STT_THREADS` (1: the engine's threads for each), `STT_PER_IP` (2), `STT_DEADLINE_S` (50), `STT_COST_SEED` (0.3 s of
 work for a second of audio: measured, it is 0.15 on an M3 and 0.20 to 0.25 in a 2-core linux/arm64 container, so the
-seed errs towards refusing until the server has measured its own), `VOCAKEY_KEYS`, and for the mock `STT_MOCK_COST`
-and `STT_MOCK_TEXT`. Three limits are
-the build's, in `web/vite.config.ts`: Bun reads 8 MiB of a body at most (the API's own limit, 4 MiB, answers in
-OpenAI's shape below that), it gives a silent connection 120 s (Bun's default, 10 s, would cut a transcription off:
-raise `CONNECTION_IDLE_TIMEOUT` with `STT_DEADLINE_S`), and SvelteKit's check of a form's origin is off
+seed errs towards refusing until the server has measured its own, and whenever it has measured nothing for some
+minutes), `VOCAKEY_KEYS`, and for the mock `STT_MOCK_COST` and `STT_MOCK_TEXT`. Three limits are the build's, in
+`web/vite.config.ts`: Bun reads 8 MiB of a body at most (the API's own limit, 4 MiB, answers in OpenAI's shape below
+that, at the byte that passes it), it gives a silent connection 120 s (Bun's default, 10 s, would cut a transcription
+off: raise `CONNECTION_IDLE_TIMEOUT` with `STT_DEADLINE_S`), and SvelteKit's check of a form's origin is off
 (`csrf.trustedOrigins: ['*']`), because a device sends no `Origin` and the site has no login, cookies or form actions
 for that check to protect. Do not add any without turning it back on for them.
 
@@ -465,7 +492,14 @@ What transcribes is Cohere Transcribe 2.0 Nano (Apache-2.0), on the CPU, by `onn
 - **The engine** (`engine.ts`, `worker.ts`) keeps `STT_SLOTS` copies of the model, each in a worker thread of its
   own: a model run holds its thread for seconds, and on the main thread it would stop the website for as long. A run
   cannot be broken off, so a clip is given up (its signal aborts) and a thread is stopped (`close()`) only between two
-  runs: at the next decoder step, or when the encoder is through with the piece it is on, some seconds at most.
+  runs: at the next decoder step, or when the encoder is through with the piece it is on, some seconds at most. A
+  clip that was given up fails for its caller only then, when its thread has let go and the slot is free (one that
+  still waited for a slot fails at once): the service takes a call's end for a free slot, and hands out its next
+  job. The engine takes samples or a WAV file as it was uploaded (`types.ts`), which the thread converts.
+- **What a thread does** apart from the model (the messages, a clip given up, the stop) is `slot.ts`, which
+  `worker.ts` runs with the model and `tests/stt/stand-in-worker.ts` with a transcriber that only waits, in steps
+  that cannot be broken off. `tests/stt/slots.test.ts` holds the engine's handling of its threads to that with every
+  `bun run test`, with no model: who gets which clip, a clip given up, a thread that dies or will not stop.
 - **One clip** (`transcriber.ts`): the log-mel features (`features.ts`, with PyTorch's dither noise, `dither.ts`), the
   encoder, a greedy decode, the tokens back to text (`tokens.ts`). A clip over 35 s is cut where it is quiet and its
   texts are joined (`chunks.ts`). All of it is transformers' own front end written again, and held to it by the
@@ -477,8 +511,8 @@ What transcribes is Cohere Transcribe 2.0 Nano (Apache-2.0), on the CPU, by `onn
 - **The reference** is Cohere's own code on Cohere's own weights: `web/scripts/stt-reference/reference.py` (run by
   `uv`, with transformers) writes `web/tests/stt/fixtures/reference.json`, the transcripts, tokens and sample
   features of the committed clips (`make-fixtures.ts` speaks them with macOS's voices; the WAVs are committed because
-  another macOS may speak differently). `tests/stt/` holds the engine to it: `features`, `tokens` and `model` need no
-  model and run with every `bun run test`; `engine.test.ts` needs `STT_MODEL_DIR`. `web/scripts/stt-compare.ts
+  another macOS may speak differently). `tests/stt/` holds the engine to it: `features`, `tokens`, `model` and `slots`
+  need no model and run with every `bun run test`; `engine.test.ts` needs `STT_MODEL_DIR`. `web/scripts/stt-compare.ts
   --model-dir .model --fixtures` prints the engine's transcripts against the reference, clip by clip.
   `web/e2e/engine.test.ts` (with `STT_MODEL_DIR`) runs the built server with the model.
 - **How fast it is** on a machine, and what it takes: `cd web && bun install && bun scripts/stt-bench.ts --model-dir

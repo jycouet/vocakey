@@ -5,16 +5,19 @@
 // What a request goes through, in order:
 // 0. The key every VocaKey firmware carries (key.ts: a speed bump, not a secret), as `Authorization: Bearer`. Without
 //    one of the server's keys: 401, before anything else is looked at, so that such a request takes no place in the
-//    queue, none of its address's share, and no work.
+//    queue and none of its address's share. It is not free: its upload is still read to its end and thrown away, as
+//    every early answer's is (handle()), for a minute at most.
 // 1. Not ready (the model is still loading): 503.
 // 2. Its address already has `perAddress` requests in flight, uploading, waiting or being transcribed: 429.
 // 3. The queue is so long that even an empty recording would be late: 503, with the upload left unparsed.
 // 4. The form: multipart with `file`, a PCM WAV (wav.ts), and optionally `language` and `response_format`. `model`,
-//    `prompt`, `temperature` and anything else are accepted and ignored. Not a WAV, or a bad field: 400. Over
-//    `maxAudioSeconds` of audio or `maxBodyBytes`: 413.
+//    `prompt`, `temperature` and anything else are accepted and ignored. Not a WAV, a bad field, or more parts than
+//    any client sends: 400. Over `maxAudioSeconds` of audio, or an upload over `maxBodyBytes`, counted as it comes:
+//    413. Of the recording only the header is read here; the engine converts it, on its own threads.
 // 5. Would it be done in time? A client stops waiting after a fixed time (the device after 60 s), so the server
 //    estimates when this recording would be done, from the jobs ahead of it and what a second of audio costs
-//    (estimate.ts), counted from when the request arrived. Later than `deadlineSeconds`: 503, at once.
+//    (estimate.ts), counted from when the request arrived. Later than `deadlineSeconds`: 503, at once. If not, it is
+//    counted in that same step, so that no two requests are let in on the same count.
 // 6. Into the queue (queue.ts). The request waits for its own job. If its deadline passes while the job still
 //    waits, it answers 503 and the job leaves the queue; if the client goes away, the job leaves too, and one that
 //    is being transcribed is given up: the engine gets the request's signal, and stops at its next step. Either

@@ -62,8 +62,8 @@ function espWebToolsReset(): Plugin {
 	};
 }
 
-// The speech engine runs the model in worker threads, and starts each from a file:
-// `new Worker(new URL('./worker.ts', import.meta.url))` in src/lib/server/stt/engine.ts. From the sources (the dev
+// The speech engine runs the model in worker threads, and starts each from a file, which it names as
+// `new URL('./worker.ts', import.meta.url)` in src/lib/server/stt/engine.ts. From the sources (the dev
 // server, the tests, the engine's scripts) Bun runs that as it stands. The built server is bundled, though, and
 // there is no worker.ts beside the chunk the engine ends up in. So in the server's build the worker becomes a chunk
 // of its own, with what it imports (the model's front end; ONNX Runtime stays a package the image installs), and
