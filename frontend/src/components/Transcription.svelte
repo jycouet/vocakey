@@ -225,8 +225,7 @@
         </div>
         {#if p.vk}
           <p class="h" id="vh{s}">
-            A free service, offered as is: it may be slow or unavailable at times. Recordings and transcripts are not
-            kept. For dependable use, switch to your own account (Use my server).
+            A free service so you can get started with VocaKey quickly. Recordings and transcripts are not kept.
           </p>
           <!-- The stored key is not sent to the VocaKey server, and not kept for it: the save deletes it. -->
           {#if hasKey[k] && !fresh[k]}

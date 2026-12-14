@@ -1239,9 +1239,7 @@ withProfiles('hotspot: the settings file’s profiles', () => {
 
 // Not on the old page (E2E_ROOT), which had no such choice: every profile was a server of the person's own.
 describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Use VocaKey server or Use my server', () => {
-  const DISCLAIMER =
-    'A free service, offered as is: it may be slow or unavailable at times. Recordings and transcripts are not kept. ' +
-    'For dependable use, switch to your own account (Use my server).';
+  const DISCLAIMER = 'A free service so you can get started with VocaKey quickly. Recordings and transcripts are not kept.';
   const DELETES = 'Saving deletes the API key stored for this profile.';
   /** A device whose one profile is the person's own account: OpenAI, with a name, a language and a key. */
   const OWN = `ssid=Net&pname=Work&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=sv&key=sk-0&layout=us&ph0=&orient=0`;
