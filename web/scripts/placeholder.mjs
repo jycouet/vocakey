@@ -6,9 +6,10 @@
 //
 // Playwright is not one of the site's dependencies (nothing else needs it), so install it without saving, once:
 //
-//   cd web && npm i --no-save playwright && npx playwright install chromium
+//   cd web && bun add --no-save playwright && bunx playwright install chromium
 //
-// Then, with the dev server (npm run dev) or a preview server (npm run build && npm run preview) running:
+// Then, with the dev server (bun run dev) or the built site (bun run build && bun run preview) running. The script
+// itself runs on Node, which is what Playwright supports:
 //
 //   node scripts/placeholder.mjs http://localhost:5173/placeholder/
 //

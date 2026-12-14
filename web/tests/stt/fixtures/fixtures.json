@@ -1,0 +1,75 @@
+{
+	"features": "en-samantha",
+	"clips": [
+		{
+			"name": "en-samantha",
+			"file": "en-samantha.wav",
+			"language": "en",
+			"say": { "voice": "Samantha", "text": "Hi Anna, thanks for the update. I will send the report on Friday morning." }
+		},
+		{
+			"name": "en-daniel",
+			"file": "en-daniel.wav",
+			"language": "en",
+			"say": { "voice": "Daniel", "text": "Could you book a table for four at half past seven? It is a birthday dinner." }
+		},
+		{
+			"name": "en-karen",
+			"file": "en-karen.wav",
+			"language": "en",
+			"say": { "voice": "Karen", "text": "The meeting has moved to room twelve. Please bring the laptop and the printed slides." }
+		},
+		{
+			"name": "fr-thomas",
+			"file": "fr-thomas.wav",
+			"language": "fr",
+			"say": { "voice": "Thomas", "text": "Bonjour, je voudrais réserver une chambre pour deux nuits. Merci beaucoup." }
+		},
+		{
+			"name": "de-anna",
+			"file": "de-anna.wav",
+			"language": "de",
+			"say": { "voice": "Anna", "text": "Guten Morgen, das Paket kommt morgen um zehn Uhr an. Bitte unterschreiben Sie hier." }
+		},
+		{
+			"name": "es-monica",
+			"file": "es-monica.wav",
+			"language": "es",
+			"say": { "voice": "Mónica", "text": "Hola, ¿puedes enviarme el informe antes del viernes? Muchas gracias." }
+		},
+		{
+			"name": "el-melina",
+			"file": "el-melina.wav",
+			"language": "el",
+			"say": { "voice": "Melina", "text": "Καλημέρα, θα ήθελα έναν καφέ και ένα ποτήρι νερό, παρακαλώ." }
+		},
+		{
+			"name": "ja-kyoko",
+			"file": "ja-kyoko.wav",
+			"language": "ja",
+			"say": { "voice": "Kyoko", "text": "おはようございます。今日の会議は午後三時からです。" }
+		},
+		{
+			"name": "silence",
+			"file": "silence.wav",
+			"silence": 2
+		},
+		{
+			"name": "en-long",
+			"language": "en",
+			"gap": 0.7,
+			"parts": [
+				"en-samantha.wav",
+				"en-daniel.wav",
+				"en-karen.wav",
+				"en-daniel.wav",
+				"en-samantha.wav",
+				"en-karen.wav",
+				"en-samantha.wav",
+				"en-karen.wav",
+				"en-daniel.wav",
+				"en-karen.wav"
+			]
+		}
+	]
+}
