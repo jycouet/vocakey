@@ -22,6 +22,7 @@
     inUse,
     moded,
     suffix,
+    tidies,
     title,
     unused,
     VOCAKEY_NAME,
@@ -92,15 +93,37 @@
   let saving = $state(false);
   let saveError = $state('');
   // Whether there is anything to save (lib/save.ts): the form's body as compared(), now and right after the device's
-  // settings came (null until then). On the hotspot of a device that has a network, a save as it is joins it again.
+  // settings came, with the device's own values (null until then). A save as it is still does something on the
+  // hotspot of a device that has a network (it joins it again), and where the device has something stored that the
+  // form drops (a key beside the VocaKey server).
   let form: HTMLFormElement;
   let baseline = $state<string | null>(null);
   let now = $state('');
   let rejoin = $state(false);
-  const status = $derived(saveState(baseline, now, { imported: !!importedPrefs, rejoin }));
+  let tidy = $state(false);
+  const status = $derived(saveState(baseline, now, { imported: !!importedPrefs, rejoin, tidies: tidy }));
   // What the bar says while there is nothing to save, and again as an alert when Save is pressed then. On the hotspot
   // that is a device with no network yet (rejoin otherwise): the network is what it needs.
   const NOTHING = lan ? 'No changes to save yet.' : 'Enter your Wi-Fi network first.';
+  const NOT_LOADED = 'The device’s settings have not loaded, so saving now could undo them. Reload the page, then save.';
+  // The bar's alert (#se). The same words again (a second press with nothing to save, a refusal said again) would
+  // change nothing in it, and a screen reader would say nothing: so the line is emptied first and filled a moment
+  // later (it blinks, which also shows that the press was seen). The line about nothing to save waits meanwhile.
+  let saying = $state(false);
+  let sayLater: ReturnType<typeof setTimeout> | undefined;
+  function say(m: string) {
+    clearTimeout(sayLater);
+    saying = m != '' && m == saveError;
+    if (!saying) {
+      saveError = m;
+      return;
+    }
+    saveError = '';
+    sayLater = setTimeout(() => {
+      saying = false;
+      saveError = m;
+    }, 100);
+  }
   let erasing = $state(false);
   let eraseArmed = $state(false);
   let eraseError = $state('');
@@ -133,36 +156,50 @@
   // Prefills from the stored configuration, so changing one field does not mean retyping -- or silently resetting
   // -- the others. Both selects too, or saving from a reopened form silently resets them: the layout to US, the
   // send chord to Enter. An answer that is not whole fills nothing, and Save stays refused (save()).
+  //
+  // On the hotspot the form shows before the settings come, and what was typed there meanwhile (a network, picked
+  // from Nearby or filled in by a password manager, its password, a select) is kept where the device has nothing. It
+  // is a change all the same: the baseline is taken with the device's own values in those fields, then the typing goes
+  // back in.
   function fill(c: Stored) {
     if (!whole(c)) return;
     stored = c;
+    const typed = { ssid, pass, layout, sendkey, orient };
     if (c.fw) firmware = c.fw;
-    if (c.ssid) ssid = c.ssid;
+    ssid = c.ssid || '';
     profiles = fromStored(c.profiles, DEVICE.profiles, DEVICE, DEVICE.mine);
     hasKey = profiles.map((_, k) => !!c.profiles![k]?.has_key);
     prof = inUse(c.prof, profiles);
     tab = prof;
     profilesLoaded = true;
-    if (c.layout) layout = c.layout;
-    if (c.sendkey) sendkey = String(c.sendkey);
-    if (c.orient) orient = String(c.orient);
+    layout = c.layout || ANY_COMPUTER[0];
+    sendkey = String(c.sendkey || 0);
+    orient = String(c.orient || 0);
     if (Array.isArray(c.phrases)) {
       phrases = phrases.map((_, i) => c.phrases![i] || '');
       phraseCount = Math.min(c.phrases.length, phrases.length);
       phrasesLoaded = true;
     }
-    if (c.has_pass) pass = c.pass || '';
+    pass = c.has_pass ? c.pass || '' : '';
     tr.synced();
     unasked = !!c.unasked;
     saver = !!c.saver;
     networkEdited();
     if (profiles.some((p) => p.used && p.insecure) || c.unasked) advanced = true;
     bt.show(c.bt);
-    // What Save would send now is what the device has: the baseline, once the page shows the form filled
     rejoin = !lan && !!c.ssid;
+    tidy = tidies(c.profiles, profiles, DEVICE);
+    // What Save would send for what the device has: the baseline, once the page shows the form filled
     flushSync();
-    baseline = now = compared(form.elements as unknown as Field[], rules());
-    saveError = '';
+    baseline = compared(form.elements as unknown as Field[], rules());
+    if (!c.ssid) ssid = typed.ssid;
+    if (!c.has_pass) pass = typed.pass;
+    if (!c.layout) layout = typed.layout;
+    if (!c.sendkey) sendkey = typed.sendkey;
+    if (!c.orient) orient = typed.orient;
+    flushSync();
+    now = compared(form.elements as unknown as Field[], rules());
+    say('');
   }
 
   // What a save adds to the form's fields (lib/save.ts). An emptied key is deleted if the device has one stored. From a
@@ -183,7 +220,7 @@
     if (baseline == null) return;
     const was = status;
     now = compared(form.elements as unknown as Field[], rules());
-    if (status != was) saveError = '';
+    if (status != was) say('');
   }
   let queued = false;
   function changed() {
@@ -343,7 +380,7 @@
     phrasesLoaded = true;
     importedPrefs = f.prefs;
     if (profiles.some((p) => p.used && p.insecure) || unasked) advanced = true;
-    saveError = '';
+    say('');
     changed();
     return notes;
   }
@@ -377,15 +414,15 @@
   }
 
   // Before the browser checks the form (the Save button's click, which Enter in a field fires too). With nothing to
-  // save, nothing more happens: no check, nothing sent, and the bar says why. (Before the device's settings have come
-  // it goes on, and save() refuses, as it always has.) Otherwise a field the browser would refuse on a profile not
-  // shown could not be pointed at, and Save would do nothing at all: that profile is shown first. A name is counted in
-  // bytes, as the device counts it.
+  // save, or before the device's settings have come, nothing more happens: no check (it would point at an empty
+  // network, as if that were all it took), nothing sent, and the bar says why. Otherwise a field the browser would
+  // refuse on a profile not shown could not be pointed at, and Save would do nothing at all: that profile is shown
+  // first. A name is counted in bytes, as the device counts it.
   function press(e: MouseEvent) {
     refresh();
-    if (status == 'none') {
+    if (status != 'save') {
       e.preventDefault();
-      saveError = NOTHING;
+      say(status == 'wait' ? NOT_LOADED : NOTHING);
       return;
     }
     for (const x of Array.from(form.querySelectorAll<HTMLInputElement>('input[id^=pname]')))
@@ -405,26 +442,22 @@
     // included. Not sent.
     if (!stored) {
       e.preventDefault();
-      saveError = 'The device’s settings have not loaded, so saving now could undo them. Reload the page, then save.';
+      say(NOT_LOADED);
       return;
     }
     // Nothing to save (press() has stopped it already, but a save is where a body goes out)
     if (status == 'none') {
       e.preventDefault();
-      saveError = NOTHING;
+      say(NOTHING);
       return;
     }
     // Phrases over their space: the device would refuse the save, so it is not sent.
     if (phrasesLoaded && used(phrases) > DEVICE.phrasesBytes) {
       e.preventDefault();
-      saveError = 'The phrases are too long together. Shorten them to save.';
+      say('The phrases are too long together. Shorten them to save.');
       return;
     }
-    send(
-      e,
-      (on) => (saving = on),
-      (m) => (saveError = m),
-    );
+    send(e, (on) => (saving = on), say);
   }
 
   // Erasing cannot be undone, so it takes a second tap, as Forget does on the device.
@@ -710,7 +743,7 @@
            it), and a press says so again, as an alert. -->
       <div class="sv">
         <p class="err" id="se" role="alert">{saveError}</p>
-        <p class="h" id="sh">{status == 'none' && !saveError ? NOTHING : ''}</p>
+        <p class="h" id="sh">{status == 'none' && !saveError && !saying ? NOTHING : ''}</p>
         <button
           class="b"
           id="sb"

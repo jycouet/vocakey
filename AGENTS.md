@@ -277,13 +277,15 @@ root. A patch that stops applying fails the build and names itself.
   against another checkout, to compare two versions of the page. `frontend/tools/cdp.ts` drives the page one command
   at a time, on the mock or a real device, with the device's secrets masked in everything it prints.
 - Save is greyed until there is something to save (`frontend/src/lib/save.ts`, which also builds the body): the body
-  Save would send, against the one it would have sent right after the device's settings came, with the switches
-  sent only once changed here (`prof`, `unasked`, `saver`) counted by their value. An imported file is always
-  something to save, and so is the setup hotspot of a device that has a network (an unchanged "Save and connect"
-  leaves the hotspot and joins it again). Greyed means `aria-disabled`, never `disabled`: it stays in the Tab order,
-  and a press, or Enter in a field, sends nothing and says why in the bar. A new field or control that changes what
-  a save sends needs nothing more if it is in the form; anything that changes the form without an event inside it
-  (an answer, a file) calls `changed()`.
+  Save would send, against the one it would have sent right after the device's settings came, with the device's own
+  values (anything typed on the hotspot before they came is a change), and with the switches sent only once changed
+  here (`prof`, `unasked`, `saver`) counted by their value. Always something to save: an imported file, the setup
+  hotspot of a device that has a network (an unchanged "Save and connect" leaves the hotspot and joins it again), and
+  anything stored that the form drops (a key beside the VocaKey server: `tidies()` in `profiles.ts`). Greyed means
+  `aria-disabled`, never `disabled`: it stays in the Tab order, and a press, or Enter in a field, sends nothing and
+  says why in the bar, also before the settings have come. Messages in the bar go through `say()`, which says the
+  same words again audibly. A new field or control that changes what a save sends needs nothing more if it is in the
+  form; anything that changes the form without an event inside it (an answer, a file) calls `changed()`.
 - The same page is served on the setup SoftAP (captive portal, `core/dnsreply.c`) and on the LAN behind a PIN. Form
   parsing (`core/formdec.c`, `core/phrases.c`), DNS, and SSID escaping for the `/scan` JSON (`core/jsonesc.c`) all
   handle untrusted input; the host tests cover them, and fuzz the DNS replies. The page shows every value as text

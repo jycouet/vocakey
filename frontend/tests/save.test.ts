@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { fromStored, tidies, type StoredProfile } from '../src/lib/profiles';
 import { body, compared, saveState, type Field, type Rules } from '../src/lib/save';
 
 /** A field as the form has it. */
@@ -109,11 +110,11 @@ describe('what is compared for "anything to save" (lib/save.ts)', () => {
 });
 
 describe('what Save does (lib/save.ts)', () => {
-  const o = { imported: false, rejoin: false };
+  const o = { imported: false, rejoin: false, tidies: false };
 
   test('before the device’s settings have come it waits (and save() says why), whatever else', () => {
     expect(saveState(null, '', o)).toBe('wait');
-    expect(saveState(null, 'a=1', { imported: true, rejoin: true })).toBe('wait');
+    expect(saveState(null, 'a=1', { imported: true, rejoin: true, tidies: true })).toBe('wait');
   });
 
   test('nothing to save while the body is the one the page loaded; something as soon as it differs', () => {
@@ -122,8 +123,47 @@ describe('what Save does (lib/save.ts)', () => {
     expect(saveState('', '', o)).toBe('none');
   });
 
-  test('an imported file, and a device with a network on its setup hotspot, always have something to save', () => {
-    expect(saveState('a=1', 'a=1', { imported: true, rejoin: false })).toBe('save');
-    expect(saveState('a=1', 'a=1', { imported: false, rejoin: true })).toBe('save');
+  test('an imported file, a device with a network on its setup hotspot, and one with something the form drops, always have something to save', () => {
+    expect(saveState('a=1', 'a=1', { ...o, imported: true })).toBe('save');
+    expect(saveState('a=1', 'a=1', { ...o, rejoin: true })).toBe('save');
+    expect(saveState('a=1', 'a=1', { ...o, tidies: true })).toBe('save');
+  });
+});
+
+describe('a save as it is tidies what is stored beside the VocaKey server (tidies() in lib/profiles.ts)', () => {
+  const VK = { url: 'https://vocakey.dev/v1/audio/transcriptions', model: 'vocakey' };
+  const MINE = { url: 'https://api.openai.com/v1/audio/transcriptions', model: 'gpt-transcribe' };
+  const none: StoredProfile = { name: '', url: '', model: '', lang: '', key: '', insecure: 0, has_key: 0 };
+  const said = (...first: StoredProfile[]) => [...first.map((p) => ({ ...none, ...p })), none, none, none].slice(0, 4);
+  const t = (list: StoredProfile[]) => tidies(list, fromStored(list, 4, VK, MINE), VK);
+
+  test('nothing: a device that was never given a service, the VocaKey server as it keeps it, a service of one’s own', () => {
+    expect(t(said({}))).toBe(false);
+    expect(t(said({ url: VK.url, model: VK.model }))).toBe(false);
+    expect(t(said({ url: VK.url }))).toBe(false); // its model empty: the default, the VocaKey server's
+    expect(t(said({ url: MINE.url, model: 'whisper-1', key: 'sk-1', has_key: 1, insecure: 1 }))).toBe(false);
+    expect(t(said({}, { url: 'https://stt.example.com/v1/audio/transcriptions', key: 'k', has_key: 1, insecure: 1 }))).toBe(
+      false,
+    );
+  });
+
+  test('a key beside the VocaKey server: deleted by a save, as the page says', () => {
+    expect(t(said({ url: VK.url, model: VK.model, key: 'sk-left', has_key: 1 }))).toBe(true);
+    expect(t(said({}, { url: VK.url, has_key: 1 }))).toBe(true);
+    // ... but not one beside an endpoint that is only at that server's host: that is "Use my server", key and all
+    expect(t(said({ url: 'https://VOCAKEY.dev/v1/audio/transcriptions', key: 'sk-1', has_key: 1 }))).toBe(false);
+  });
+
+  test('another model beside the VocaKey server, which a save makes the server’s own', () => {
+    expect(t(said({ url: VK.url, model: 'whisper-1' }))).toBe(true);
+  });
+
+  test('"Accept any certificate" at the VocaKey server’s host, which the page never keeps (nor does the firmware send)', () => {
+    expect(t(said({ url: VK.url, insecure: 1 }))).toBe(true);
+    expect(t(said({ url: 'https://vocakey.dev:443/v1/audio/transcriptions', model: 'm', insecure: 1 }))).toBe(true);
+  });
+
+  test('a slot with no profile is nothing, whatever else it says', () => {
+    expect(t(said({}, { key: 'k', has_key: 1, insecure: 1, model: 'x' }))).toBe(false);
   });
 });

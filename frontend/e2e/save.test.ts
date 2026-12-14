@@ -15,11 +15,13 @@ import {
   open,
   page,
   posted,
+  PIN,
   posts,
   prop,
   set,
   settingsFile,
   setup,
+  stored,
   text,
   unlock,
   until,
@@ -32,6 +34,8 @@ import {
 const URL0 = 'https://api.openai.com/v1/audio/transcriptions';
 const NOTHING_LAN = 'No changes to save yet.';
 const NOTHING_AP = 'Enter your Wi-Fi network first.';
+const NOT_LOADED = 'The device’s settings have not loaded, so saving now could undo them. Reload the page, then save.';
+const VK_URL = 'https://vocakey.dev/v1/audio/transcriptions';
 
 /** Waits for Save to be clickable (true) or greyed (false); `step` says where, if it does not come. */
 const saveIs = (on: boolean, step: string) =>
@@ -49,6 +53,14 @@ async function stillGreyed(step: string) {
 
 const saves = () => posts.filter((p) => p.path == '/save');
 
+/** Presses Save, then waits two frames: what the bar's alert holds then. */
+const pressedAgain = () =>
+  page.evaluate(async () => {
+    (document.querySelector('#sb') as HTMLButtonElement).click();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return (document.querySelector('#se') as HTMLElement).textContent;
+  });
+
 /** The button's look: its background and text colours. */
 const look = () =>
   page.$eval('#sb', (b) => {
@@ -60,7 +72,8 @@ const ACTIVE = ['rgb(52, 211, 153)', 'rgb(2, 44, 34)'];
 
 setup();
 
-describe('hotspot: Save greyed until there is something to save', () => {
+// Not on the old page (E2E_ROOT), whose Save was always clickable.
+describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Save greyed until there is something to save', () => {
   test('a fresh device: greyed, saying what it needs, until a network is entered; emptied, greyed again', async () => {
     await open(AP);
     await untilVisible('#ubt');
@@ -145,13 +158,68 @@ describe('hotspot: Save greyed until there is something to save', () => {
     await untilVisible('#nb');
     await saveIs(false, 'after a failed load');
     expect(await text('#sh')).toBe('');
-    // Nothing typed makes it look saveable
+    // A press on the empty form: the refusal, not the browser's check of the network it requires (which would say
+    // that a network is all it takes)
+    await page.click('#sb');
+    await untilText('#se', NOT_LOADED);
+    expect(await focused()).toBe('sb');
+    expect(await page.$eval('#ssid', (e) => (e as HTMLInputElement).matches(':invalid'))).toBe(true);
+    // Nothing typed makes it look saveable, and a press says the same again
     await page.type('#ssid', 'Net');
     await stillGreyed('after a network was typed, with no settings');
     await page.click('#sb');
-    await untilText('#se', 'The device’s settings have not loaded, so saving now could undo them. Reload the page, then save.');
+    await untilText('#se', NOT_LOADED);
+    // Enter in a field, the same
+    await page.focus('#ssid');
+    await page.keyboard.press('Enter');
     await Bun.sleep(300);
+    expect(await text('#se')).toBe(NOT_LOADED);
     expect(saves()).toEqual([]);
+  });
+
+  test('a network typed before the settings came is something to save, and the save sends it', async () => {
+    // /config held back until the network and its password are typed (or picked from Nearby, or filled in by a
+    // password manager): on a fresh device the form keeps them, and they are what Save has to send
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.setRequestInterception(true);
+    page.on('request', (r) => {
+      if (r.isInterceptResolutionHandled()) return;
+      if (r.url().endsWith('/config')) held.then(() => r.continue());
+      else r.continue();
+    });
+    await open(AP);
+    await untilVisible('#nb');
+    await saveIs(false, 'before the settings came');
+    await page.type('#ssid', 'MyNet');
+    await page.type('#pass', 'hunter22');
+    release();
+    await untilVisible('#ubt');
+    expect(await value('#ssid')).toBe('MyNet');
+    expect(await value('#pass')).toBe('hunter22');
+    await saveIs(true, 'once the settings came');
+    expect(await text('#sh')).toBe('');
+    await page.click('#sb');
+    expect(await posted('/save')).toStartWith('ssid=MyNet&pass=hunter22&');
+    await untilText('h1', 'Saved');
+  });
+
+  test('a network picked from Nearby before the settings came, the same', async () => {
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.setRequestInterception(true);
+    page.on('request', (r) => {
+      if (r.isInterceptResolutionHandled()) return;
+      if (r.url().endsWith('/config')) held.then(() => r.continue());
+      else r.continue();
+    });
+    await open(AP);
+    await untilVisible('#nb');
+    await choose('#netsel', 'openguest');
+    release();
+    await untilVisible('#ubt');
+    expect(await value('#ssid')).toBe('openguest');
+    await saveIs(true, 'once the settings came');
   });
 
   test('an imported file is something to save', async () => {
@@ -164,7 +232,7 @@ describe('hotspot: Save greyed until there is something to save', () => {
   });
 });
 
-describe('home network: Save greyed until there is something to save', () => {
+describe.skipIf(!!process.env.E2E_ROOT)('home network: Save greyed until there is something to save', () => {
   test('greyed after the PIN step; each kind of change makes it clickable, and undoing it greys it again', async () => {
     await unlock();
     expect(await text('#sb')).toBe('Save');
@@ -268,6 +336,35 @@ describe('home network: Save greyed until there is something to save', () => {
     await saveIs(true, 'after Remove profile');
   });
 
+  for (const [what, stray, note] of [
+    ['a key', '&model=vocakey&key=sk-left-behind', 'Saving deletes the API key stored for this profile.'],
+    ['another model', '&model=whisper-1&clearkey=1', ''],
+  ] as const)
+    test(`${what} stored beside the VocaKey server: a save as it is tidies it, so there is something to save`, async () => {
+      // As a page that typed the VocaKey server's address into Use my server could leave it (or an older firmware)
+      const r = await fetch(`${LAN}/save`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `ssid=HomeWiFi-5G&url=${encodeURIComponent(VK_URL)}${stray}&layout=se-mac&sendkey=1&orient=4&pin=${PIN}`,
+      });
+      expect(r.ok).toBe(true);
+      await unlock();
+      expect(await attr('#vk', 'aria-checked')).toBe('true');
+      if (note) expect(await text('#vd')).toBe(note);
+      await saveIs(true, 'right after the PIN step');
+      expect(await text('#sh')).toBe('');
+      await page.click('#sb');
+      expect(await posted('/save')).toContain(
+        `&url=${encodeURIComponent(VK_URL)}&model=vocakey&lang=&clearkey=1&key=&`,
+      );
+      await untilText('h1', 'Saved');
+      expect((await stored(LAN)).profiles[0]).toMatchObject({ url: VK_URL, model: 'vocakey', key: '', has_key: 0 });
+      // Tidied: opened again, nothing to save
+      await open(LAN);
+      await untilVisible('#sf');
+      await saveIs(false, 'opened again after the save');
+    });
+
   test('Enter in a field and Save from the keyboard do nothing while it is greyed, and say why', async () => {
     await unlock();
     await page.focus('#lang');
@@ -290,6 +387,26 @@ describe('home network: Save greyed until there is something to save', () => {
     await page.keyboard.press('Enter');
     expect(await posted('/save')).toContain('&lang=sv&');
     await untilText('h1', 'Saved');
+  });
+
+  test('said again, a message is emptied first, so that a screen reader says it again: a press, a refusal', async () => {
+    await unlock();
+    await page.click('#sb');
+    await untilText('#se', NOTHING_LAN);
+    // The same press again: for a frame or more the alert is empty, then the words are back
+    expect(await pressedAgain()).toBe('');
+    await untilText('#se', NOTHING_LAN);
+    expect(await text('#sh')).toBe(''); // the line about it stays out of the way meanwhile
+    expect(saves()).toEqual([]);
+    // A refusal the page makes itself, twice: the same
+    await set('#ph0', 'x'.repeat(4001));
+    await saveIs(true, 'with the phrases too long');
+    const TOO_LONG = 'The phrases are too long together. Shorten them to save.';
+    await page.click('#sb');
+    await untilText('#se', TOO_LONG);
+    expect(await pressedAgain()).toBe('');
+    await untilText('#se', TOO_LONG);
+    expect(saves()).toEqual([]);
   });
 
   test('a refused save: clickable while the changes are there; undone, greyed, the refusal gone', async () => {

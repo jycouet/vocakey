@@ -7,8 +7,9 @@
 // either end of one is part of it.
 //
 // "Something to save" is that body against the one the page would have sent right after the device's settings came,
-// as compared(). So it counts exactly what Save would change, and nothing that is only the page's (the tab shown,
-// Advanced options, Show, the Bluetooth switch, a phrase field opened and left empty).
+// with the device's own values (anything typed before they came is a change), as compared(). So it counts exactly what
+// Save would change, and nothing that is only the page's (the tab shown, Advanced options, Show, the Bluetooth switch,
+// a phrase field opened and left empty).
 
 /** A field of the form, as a save reads it: an input, a select, a textarea, or a button (no name: never sent). */
 export interface Field {
@@ -63,18 +64,21 @@ function parts(fields: ArrayLike<Field>, rules: Rules, all: boolean): string[] {
 }
 
 /** What Save does now:
- *  - `wait`: the device's settings have not come (no baseline), and save() refuses, saying why;
+ *  - `wait`: the device's settings have not come (no baseline): a press refuses, saying why;
  *  - `none`: nothing to save: the form says what the device sent;
  *  - `save`: something to save.
- *  An imported file is always something to save: its save also sets the device's own preferences (brightness,
- *  dimming, tones, Bluetooth), which the page has no fields for, and the person asked for the device to be what the
- *  file says. And on the setup hotspot of a device that has a network (`rejoin`), a save as it is leaves the hotspot
- *  and joins that network, as the device's own Back does: never nothing. */
+ *  Three cases always have something to save, as a save as it is does something:
+ *  - `imported`: a settings file. Its save also sets the device's own preferences (brightness, dimming, tones,
+ *    Bluetooth), which the page has no fields for, and the person asked for the device to be what the file says.
+ *  - `rejoin`: the setup hotspot of a device that has a network. A save leaves the hotspot and joins that network, as
+ *    the device's own Back does.
+ *  - `tidies`: the device has something stored that the form, as filled, drops (tidies() in lib/profiles.ts): a key
+ *    beside the VocaKey server, which the page says a save deletes. */
 export function saveState(
   baseline: string | null,
   now: string,
-  o: { imported: boolean; rejoin: boolean },
+  o: { imported: boolean; rejoin: boolean; tidies: boolean },
 ): 'wait' | 'none' | 'save' {
   if (baseline == null) return 'wait';
-  return o.imported || o.rejoin || now != baseline ? 'save' : 'none';
+  return o.imported || o.rejoin || o.tidies || now != baseline ? 'save' : 'none';
 }
