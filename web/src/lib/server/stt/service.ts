@@ -20,8 +20,10 @@
 //    is being transcribed is given up: the engine gets the request's signal, and stops at its next step. Either
 //    way no work is done for an answer nobody will read. A job that is given up is still a job, in its slot and
 //    counted for its address, until the engine has let go of it (some seconds at most, engine.ts): the next job
-//    starts when the slot is really free. A job that has started and still has its client runs to its end, past
-//    its deadline if need be.
+//    starts when the slot is really free.
+// 7. Its turn comes. If it has waited for longer than was expected, so that it would now be done clearly after its
+//    deadline (LATE_START), it is not started: 503. A job that has started and still has its client runs to its
+//    end, past its deadline if need be.
 //
 // Nothing of a request is kept. The recording lives in this module's memory until its job ends; the transcript goes
 // into the response and nowhere else; an address is remembered only while it has a request in flight. The log gets
@@ -64,6 +66,14 @@ export const DEFAULTS: SttConfig = {
 
 const FORMATS = ['json', 'text', 'verbose_json'] as const;
 type Format = (typeof FORMATS)[number];
+
+/**
+ * A job whose turn has come is started if it is expected to be done by its deadline, or later by this share of the
+ * deadline at most. The estimate is only an estimate, and the deadline is set short of what a client really waits
+ * (50 s of the device's 60), so a job that looks a little late is still worth its work, and one that looks later
+ * than that is not: its client would be gone before the answer.
+ */
+const LATE_START = 0.1;
 
 /** How often the log gets its line of counts, when there is anything to count. */
 const SUMMARY_MS = 5 * 60 * 1000;
@@ -360,7 +370,12 @@ export class SttService {
 		const engine = this.#engine;
 		const now = performance.now();
 		const audio = job.audio;
-		if (!engine || !audio || now >= job.deadline) {
+		// It was let in because it was expected to be done in time. It waited since: the jobs before it may have
+		// taken longer than expected, and a second of audio may be known to cost more by now. If it can no longer
+		// make it, no work is done for it, and its client hears now and not when it has given up
+		const done = now + this.#cost.work(job.seconds) * 1000;
+		const tooLate = now >= job.deadline || done > job.deadline + LATE_START * this.config.deadlineSeconds * 1000;
+		if (!engine || !audio || tooLate) {
 			this.#end(job);
 			job.finish(busy());
 			return;

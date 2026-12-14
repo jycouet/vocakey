@@ -537,13 +537,15 @@ describe('refusing early', () => {
 	});
 
 	test('when not even an empty recording could make it, the upload is not looked at', async () => {
-		// The long recording was let in while a second of audio was thought to cost 0.1 s: 8.8 s of work, after the
-		// short one's 0.1 s. Then the short one finishes and shows that it costs more (0.2 s, which counts as 0.12):
-		// the long one, under way by then, looks like 10.6 s, past the 10 s deadline
-		const { s } = await start({ slots: 1, costSeed: 0.1, deadlineSeconds: 10 }, { minMs: 200 });
+		// The long recording is let in while a second of audio is thought to cost 0.1 s: 8.6 s of work, after the
+		// short one's 0.1 s. Then the short one finishes and shows that it costs more (0.4 s, which counts as 0.2
+		// and makes the estimate 0.12). The long one is started all the same, being hardly late; under way, it now
+		// looks like 10.3 s, past the 10 s deadline
+		const { s } = await start({ slots: 1, costSeed: 0.1, deadlineSeconds: 10 }, { minMs: 400 });
+		const recording = makeWav({ seconds: 86 });
 		const short = s.handle(formRequest(ONE_SECOND), 'x');
 		await until(() => s.health().running === 1);
-		const long = s.handle(formRequest(makeWav({ seconds: 88 })), 'a');
+		const long = s.handle(formRequest(recording), 'a');
 		await until(() => s.health().waiting === 1);
 		expect((await short).status).toBe(200);
 		await until(() => s.health().running === 1);
@@ -586,6 +588,44 @@ describe('a deadline that passes', () => {
 		await Bun.sleep(30);
 		expect(started).toEqual([16000]);
 		expect(s.health()).toEqual({ ready: true, running: 0, waiting: 0 });
+	});
+
+	test('a job whose turn comes too late to be done in time is not started: 503 then, before its deadline', async () => {
+		// A second of audio is taken to cost 0.1 s, and the deadline is half a second. The engine takes 300 ms a clip
+		const started: number[] = [];
+		const { s } = await start(
+			{ slots: 1, costSeed: 0.1, deadlineSeconds: 0.5 },
+			{ minMs: 300, onStart: (pcm) => started.push(pcm.length) }
+		);
+		const first = s.handle(formRequest(ONE_SECOND), 'a');
+		await until(() => s.health().running === 1);
+		// 3 s of audio: 0.3 s of work, after the first one's 0.1 s. It is let in
+		const asked = performance.now();
+		const second = s.handle(formRequest(makeWav({ seconds: 3 })), 'b');
+		await until(() => s.health().waiting === 1);
+		// The first takes 300 ms, not 100: the second's turn comes at 300 ms, and it would be done at 600 ms and more
+		const late = await second;
+		const waited = performance.now() - asked;
+		expect(await errorOf(late)).toMatchObject({ status: 503, code: 'server_busy' });
+		// It hears at its turn, not at its deadline, and no work was done for it
+		expect(waited).toBeGreaterThan(200);
+		expect(waited).toBeLessThan(450);
+		expect((await first).status).toBe(200);
+		await Bun.sleep(30);
+		expect(started).toEqual([16000]);
+		expect(s.health()).toEqual({ ready: true, running: 0, waiting: 0 });
+	});
+
+	test('a job whose turn comes a little late is started all the same', async () => {
+		// As above, with a deadline of 2 s and 15 s of audio: at its turn, at 0.3 s, it is expected to take
+		// 15 x 0.12 = 1.8 s and so to be done at 2.1 s. That is within a tenth of the deadline: the estimate is
+		// only an estimate, and the client waits a little longer than the deadline
+		const { s } = await start({ slots: 1, costSeed: 0.1, deadlineSeconds: 2 }, { minMs: 300 });
+		const first = s.handle(formRequest(ONE_SECOND), 'a');
+		await until(() => s.health().running === 1);
+		const second = s.handle(formRequest(makeWav({ seconds: 15 })), 'b');
+		expect((await second).status).toBe(200);
+		expect((await first).status).toBe(200);
 	});
 
 	test('while the job is at work: it is waited for', async () => {
