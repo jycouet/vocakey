@@ -311,18 +311,29 @@ static void stt_task(void *arg)
         return;
     }
 
-    /* Never to the VocaKey server, which takes none: the settings page
-     * deletes a profile's key when it switches the profile there, but one
-     * can be stored beside that endpoint all the same (a settings file, a
-     * page from older firmware, main/secrets.h). */
-    if (s_key[0] && !vkserver_keyless(s_url)) {
+    /* The key the request shows the server. At the VocaKey server's host it
+     * is the firmware's own, built in and the same in every device
+     * (core/vkserver.h), and never the profile's: the settings page deletes
+     * a profile's key when it switches the profile there, but one can be
+     * stored beside that endpoint all the same (a settings file, a page from
+     * older firmware, main/secrets.h). Anywhere else it is the profile's, if
+     * it has one. The built-in key is decoded here, for this request, and is
+     * nowhere else: not in NVS, not on the settings page. */
+    char builtin[VKSERVER_KEY_CAP] = "";
+    const char *key = s_key;
+    if (vkserver_host(s_url)) {
+        (void)vkserver_key(builtin, sizeof(builtin));
+        key = builtin;
+    }
+    if (key[0]) {
         char auth[CONFIG_API_KEY_CAP + 16]; /* "Bearer " + key + NUL */
-        snprintf(auth, sizeof(auth), "Bearer %s", s_key);
+        snprintf(auth, sizeof(auth), "Bearer %s", key);
         esp_http_client_set_header(c, "Authorization", auth);
         /* The header is copied into the client; do not leave a second copy of
          * the key sitting on this task's stack. */
         memset(auth, 0, sizeof(auth));
     }
+    memset(builtin, 0, sizeof(builtin));
 
     esp_http_client_set_header(c, "Content-Type", mp.content_type);
     bool succeeded = false, kept = false;
@@ -388,9 +399,11 @@ static void stt_task(void *arg)
         /* One line on the main screen (ui_record.h), so short. The VocaKey
          * server answers 429 when this address already has two requests with
          * it, and 503 when it is busy or not ready: neither is about an
-         * account, which it does not have. */
+         * account, which it does not have. Its 401 refuses the built-in key,
+         * which it does once that key has been changed: only newer firmware
+         * has the new one, and nothing in the settings can help. */
         switch (status) {
-        case 401: fail("API key rejected"); break;
+        case 401: fail(vkserver_host(s_url) ? "Update the firmware" : "API key rejected"); break;
         case 429: fail(vkserver_is(s_url) ? "Busy - one at a time" : "Rate limited or out of credit"); break;
         case 503: fail("Server busy - try again"); break;
         case 413: fail("Recording too long"); break;

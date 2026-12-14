@@ -44,9 +44,10 @@ extern "C" {
 #define CONFIG_PROFILE_NAME_CAP 25
 
 /* The service a device uses until it is given another: the VocaKey server (core/vkserver.h), the
- * free one at vocakey.dev, which needs no API key and is never sent one. The model is what a
- * request there names; the server has one model and does not look. A profile with this endpoint
- * is what the settings page shows as "Use VocaKey server".
+ * free one at vocakey.dev, which needs no API key of the person's own and is never sent one: a
+ * request there carries the firmware's built-in key. The model is what a request there names; the
+ * server has one model and does not look. A profile with this endpoint is what the settings page
+ * shows as "Use VocaKey server".
  *
  * The settings page (frontend/) reads these four, and each field's limit above, from this file
  * when it is built (before every firmware build). */
@@ -180,7 +181,7 @@ bool config_is_provisioned(const app_config_t *cfg);
  * VocaKey server's: a device that was never given a service uses that one
  * (only profile 0 can be such a record: another with no endpoint does not
  * exist). A key stored beside an empty endpoint is not sent there
- * (vkserver_keyless(), main/stt_client.c). An unreadable URL is empty too, but
+ * (vkserver_host(), main/stt_client.c). An unreadable URL is empty too, but
  * is no such record: check cfgread_upload_refusal(cfg->unreadable) before
  * sending anything to it. */
 const char *config_stt_url(const stt_profile_t *p);

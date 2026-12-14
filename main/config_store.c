@@ -260,7 +260,8 @@ static esp_err_t load_locked(app_config_t *cfg)
         snprintf(cfg->wifi_ssid, sizeof(cfg->wifi_ssid), "%s", VOCAKEY_WIFI_SSID);
         snprintf(cfg->wifi_pass, sizeof(cfg->wifi_pass), "%s", VOCAKEY_WIFI_PASSWORD);
         /* A key is OpenAI's, so its endpoint goes with it: left empty, the
-         * endpoint would be the VocaKey server's, where no key is sent. */
+         * endpoint would be the VocaKey server's, where a profile's key is
+         * never sent. */
         if (strcmp(VOCAKEY_OPENAI_API_KEY, "sk-...") != 0) {
             snprintf(cfg->stt.key, sizeof(cfg->stt.key), "%s", VOCAKEY_OPENAI_API_KEY);
             snprintf(cfg->stt.url, sizeof(cfg->stt.url), "%s", CONFIG_MY_SERVER_STT_URL);
