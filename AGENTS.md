@@ -185,10 +185,10 @@ root. A patch that stops applying fails the build and names itself.
   on it or a sign of a computer on the bus), a button being dealt with. `docs/hardware.md` has the measurements.
 - **Battery saver** is the owner's setting for all of this (`app_config_t.battery_saver`; Settings → Battery saver
   on the device, under Display on the settings page, `display.batterySaver` in a settings file), and it is **off by
-  default**, also on a device that updates. Off, the gate never lets go of the lock and it is never quiet: the
-  firmware must then run as it did before it could sleep (`docs/hardware.md` lists what still differs). So
-  anything new that belongs to the sleep goes behind the gate's "quiet", not beside it. The state machine tells the
-  gate (`sleep_gate_saver()`) at the start and whenever it applies the stored settings: no restart.
+  default**. Off, the gate never lets go of the lock and it is never quiet: the firmware must then run as it did
+  before it could sleep (`docs/hardware.md` lists what still differs). So anything new that belongs to the sleep goes
+  behind the gate's "quiet", not beside it. The state machine tells the gate (`sleep_gate_saver()`) at the start and
+  whenever it applies the stored settings: no restart.
 - A computer on the cable is known two ways. TinyUSB tells the gate from its interrupt handler
   (`tud_event_hook_cb()`, `sleep_gate_usb_seen()`): a request and a configuration always count, a reset of the bus
   once. The state machine's tick reads the power chip twice a second; "a computer has the keyboard"

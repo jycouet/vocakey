@@ -286,11 +286,11 @@ millisecond. `main/sleep_gate.c` holds the one lock, `awake`, that keeps the
 chip up the rest of the time; `core/sleepgate.c` decides, and
 `test_sleepgate.c` holds it to that.
 
-**Battery saver** is a setting, **off by default**: on a new device, and on
-one that updates to this firmware (`battery_saver` in `app_config_t`, one
-NVS key; a device without the key reads off). It is switched in Settings →
-Battery saver on the device and under Display on the settings page, and a
-settings file carries it (`display.batterySaver`). Either way the state
+**Battery saver** is a setting, **off by default** (`battery_saver` in
+`app_config_t`, one NVS key; a device without the key reads off). It is
+switched in Settings → Battery saver on the device and under Display on the
+settings page, and a settings file carries it (`display.batterySaver`).
+Either way the state
 machine tells the gate when it next applies the stored settings
 (`sleep_gate_saver()`), so it takes effect at once, with no restart: switched
 off in the dark, the chip is awake and the loops poll again within the same
