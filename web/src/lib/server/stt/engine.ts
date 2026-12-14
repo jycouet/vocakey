@@ -35,6 +35,8 @@ interface Slot {
 	clip?: Clip;
 	/** called when the worker has released the model and can be ended */
 	stopped?: () => void;
+	/** why its worker has ended, when it has */
+	lost?: string;
 }
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -125,6 +127,7 @@ export async function loadEngine(
 			// load, the engine goes on with a slot fewer; without any it is over.
 			const lost = (why: string) => {
 				if (!loaded) return reject(new Error(`speech model: ${why}`));
+				slot.lost ??= why;
 				if (!slots.delete(slot)) return;
 				const at = idle.indexOf(slot);
 				if (at >= 0) idle.splice(at, 1);
@@ -151,12 +154,19 @@ export async function loadEngine(
 	}
 
 	const started = await Promise.allSettled(Array.from({ length: count }, start));
-	const failure = started.find((result) => result.status === 'rejected');
-	if (failure) {
+	// A worker that loaded and died while another was still loading has not started either: taken into the slots,
+	// it would be given clips that nothing ever answers
+	const failure = started
+		.map((result) => {
+			if (result.status === 'rejected') return result.reason as unknown;
+			return result.value.lost === undefined ? undefined : new Error(`speech model: ${result.value.lost}`);
+		})
+		.find((reason) => reason !== undefined);
+	if (failure !== undefined) {
 		closed = true;
 		// a worker that loaded is idle, so it can be ended as it is
 		for (const result of started) if (result.status === 'fulfilled') void result.value.worker.terminate();
-		throw failure.reason;
+		throw failure;
 	}
 	for (const result of started) {
 		if (result.status !== 'fulfilled') continue;

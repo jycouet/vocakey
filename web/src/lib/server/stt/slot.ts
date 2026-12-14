@@ -51,9 +51,15 @@ export async function serveSlot(port: SlotPort, load: () => Promise<ClipTranscri
 	let stopping = false;
 
 	async function stop(): Promise<void> {
-		await transcriber?.close();
-		transcriber = undefined;
-		answer({ type: 'stopped' });
+		try {
+			await transcriber?.close();
+		} catch {
+			// The thread ends in any case, and the model with it
+		} finally {
+			transcriber = undefined;
+			// Said whatever became of the model: the engine waits for this word before it ends the thread
+			answer({ type: 'stopped' });
+		}
 	}
 
 	port.on('message', async (request: Request) => {

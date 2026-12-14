@@ -137,6 +137,25 @@ describe('the slots', () => {
 		expect(await engine.transcribe(clip(0.2))).toBe(standInText(3200, null, 1));
 	});
 
+	test('a thread that dies while another still loads: there is no engine, not one with a dead slot', async () => {
+		// The first is ready at once and dies 20 ms later; the second takes 200 ms to load
+		const dir = standIn({ loadMs: [0, 200], dieAfterMs: { 0: 20 } });
+		dirs.push(dir);
+		const loading = loadEngine(dir, { slots: 2, worker: STAND_IN_WORKER });
+		loading.then((engine) => engines.push(engine), () => {});
+		await expect(loading).rejects.toThrow('speech model: the worker exited');
+	});
+
+	test('a thread whose model cannot be released is ended all the same: close() is not left waiting', async () => {
+		const engine = await load({ closeThrows: true }, 2);
+		expect(await engine.transcribe(clip(0.1))).toBe(standInText(1600, null, 0));
+		const pending = outcome(engine.transcribe(clip(1)));
+		const asked = performance.now();
+		await engine.close();
+		expect(performance.now() - asked).toBeLessThan(1000);
+		expect(((await pending) as Error).message).toBe('the speech engine is closed');
+	});
+
 	test('a model that does not load: there is no engine', async () => {
 		const dir = standIn({ failLoad: [1] });
 		dirs.push(dir);
@@ -172,6 +191,19 @@ describe('a slot\'s thread', () => {
 		tell({ type: 'stop' });
 		await Bun.sleep(1);
 		expect(said).toEqual([{ type: 'ready' }, { type: 'text', text: '1600 en' }, { type: 'stopped' }]);
+	});
+
+	test('says stopped even when its model cannot be released: the engine waits for that word', async () => {
+		const { said, tell, served } = thread(async () => ({
+			transcribe: async () => 'text',
+			close: async () => {
+				throw new Error('the model would not be released');
+			}
+		}));
+		await served;
+		tell({ type: 'stop' });
+		await Bun.sleep(1);
+		expect(said).toEqual([{ type: 'ready' }, { type: 'stopped' }]);
 	});
 
 	test('a model that does not load is said, with the reason', async () => {
