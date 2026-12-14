@@ -263,8 +263,10 @@ function fresh(request: Request, etag: string, mtime: number): boolean {
 			return tag === etag || tag === `W/${etag}` || tag === '*';
 		});
 	}
+	// The date it was sent with, and no other, as nginx's "if_modified_since exact": a file put back under an earlier
+	// time is other bytes
 	const since = Date.parse(request.headers.get('if-modified-since') ?? '');
-	return Number.isFinite(since) && mtime <= Math.trunc(since / 1000);
+	return Number.isFinite(since) && mtime === Math.trunc(since / 1000);
 }
 
 function serveFirmware(request: Request, firmware: FirmwareFile): Response {

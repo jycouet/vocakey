@@ -203,6 +203,9 @@ describe('the firmware', () => {
 		expect(since.status).toBe(304);
 		const old = await get('/firmware/app.bin', { 'if-modified-since': 'Thu, 01 Jan 2015 00:00:00 GMT' });
 		expect(old.status).toBe(200);
+		// That date and no other: a later one is not the file's either
+		const later = new Date(Date.parse(first.headers.get('last-modified')!) + 86_400_000).toUTCString();
+		expect((await get('/firmware/app.bin', { 'if-modified-since': later })).status).toBe(200);
 	});
 
 	test('a range of the file as it is, whatever the client takes', async () => {
