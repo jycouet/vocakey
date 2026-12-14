@@ -13,9 +13,10 @@
 //    already, from every address together: 503, at once, with the upload left unparsed.
 // 4. The form: multipart with `file`, a PCM WAV (wav.ts), and optionally `language` and `response_format`. `model`,
 //    `prompt`, `temperature` and anything else are accepted and ignored (the firmware's `model` is `vocakey`: this
-//    server's own model, whatever it is). Not a WAV, a bad field, or more parts than
-//    any client sends: 400. Over `maxAudioSeconds` of audio, or an upload over `maxBodyBytes`, counted as it comes:
-//    413. Of the recording only the header is read here; the engine converts it, on its own threads.
+//    server's own model, whatever it is). Not a WAV, a bad field, a Content-Type whose boundary could be read more
+//    than one way (BOUNDARY), or more parts than any client sends: 400. Over `maxAudioSeconds` of audio, or an
+//    upload over `maxBodyBytes`, counted as it comes: 413. Of the recording only the header is read here; the engine
+//    converts it, on its own threads.
 // 5. Is there still a place? The queue may have filled while the upload came: 503 then. If not, the job is counted
 //    in that same step, with nothing awaited between the look and the count: requests whose uploads end together
 //    are let in one by one, and a burst gets the places there are and no more.
@@ -457,13 +458,27 @@ async function readBody(request: Request, max: number): Promise<Uint8Array<Array
 	return body;
 }
 
+/**
+ * multipart/form-data with one parameter, its boundary: RFC 2046's characters, 1 to 70 of them, in quotes or not (with
+ * a space only in quotes, and not last). The parts are counted by that boundary and the parser is given it, so the
+ * two cannot read the header differently. Any other header is refused, and not guessed at: a second parameter, a
+ * quote in a quoted value or a space by the `=` is where parsers part ways, and one that reads a boundary the count
+ * did not would take apart a form of any number of parts.
+ */
+const BOUNDARY =
+	/^multipart\/form-data;[ \t]*boundary=(?:"([\w'()+,\-./:=? ]{0,69}[\w'()+,\-./:=?])"|([\w'()+,\-./:=?]{1,70}))$/i;
+
+/** The boundary of a request's Content-Type, as BOUNDARY reads it, or undefined. */
+function boundaryOf(type: string): string | undefined {
+	const match = BOUNDARY.exec(type);
+	return match ? (match[1] ?? match[2]) : undefined;
+}
+
 /** How many parts a multipart body has, counted up to `limit` + 1: its boundary lines, less the closing one. */
-function countParts(body: Uint8Array, type: string, limit: number): number {
-	// boundary=xyz or boundary="xyz"; a body whose type names none is for the parser to refuse
-	const boundary = type.match(/;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i);
-	if (!boundary) return 0;
+function countParts(body: Uint8Array, boundary: string, limit: number): number {
 	const bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-	const line = `--${boundary[1] ?? boundary[2]}`;
+	// ASCII, by BOUNDARY: as a string it is searched for as the very bytes it is
+	const line = `--${boundary}`;
 	let lines = 0;
 	for (let at = bytes.indexOf(line); at >= 0 && lines <= limit + 1; at = bytes.indexOf(line, at + line.length)) lines++;
 	return lines - 1;
@@ -478,6 +493,8 @@ async function readForm(
 	if (!type.toLowerCase().startsWith('multipart/form-data')) {
 		throw badRequest('Send the recording as multipart/form-data.', 'not_multipart');
 	}
+	const boundary = boundaryOf(type);
+	if (boundary === undefined) throw badRequest("The form's boundary could not be read.", 'bad_boundary');
 	// By what the upload says its length is, before any of it is read
 	const length = request.headers.get('content-length');
 	if (length !== null && Number(length) > maxBodyBytes) throw tooLarge(maxBodyBytes);
@@ -485,13 +502,15 @@ async function readForm(
 	// take the server's memory like the recording does
 	const body = await readBody(request, maxBodyBytes);
 	// Before the form is taken apart, which is where its parts cost
-	if (countParts(body, type, MAX_FORM_PARTS) > MAX_FORM_PARTS) {
+	if (countParts(body, boundary, MAX_FORM_PARTS) > MAX_FORM_PARTS) {
 		throw badRequest('The form has too many fields.', 'too_many_fields');
 	}
 
 	let form: FormData;
 	try {
-		form = await new Response(body, { headers: { 'content-type': type } }).formData();
+		// By the boundary the parts were counted by, and not by the header as it came
+		const counted = `multipart/form-data; boundary="${boundary}"`;
+		form = await new Response(body, { headers: { 'content-type': counted } }).formData();
 	} catch {
 		throw badRequest('The form could not be read.', 'bad_form');
 	}

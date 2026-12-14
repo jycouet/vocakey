@@ -486,7 +486,14 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   `verbose_json`; `prompt` and `temperature` are ignored, and so is `model`: the firmware sends `vocakey` for a
   VocaKey profile, which means whatever model this server runs, so the server can change it without a firmware update. The upload is read by the service itself and
   counted as it comes, so the 4 MiB limit holds for the whole body, with or without a `Content-Length`, and for
-  whatever is in it; a form has 32 parts at most, counted before it is taken apart.
+  whatever is in it; a form has 32 parts at most, counted before it is taken apart. They are counted by the boundary
+  in the `Content-Type`, and the parser is handed that same boundary, never the header as it came, so the two cannot
+  read it differently. So the header must be `multipart/form-data` with one parameter, `boundary`: 1 to 70 of RFC
+  2046's characters, in quotes or not, a space only in quotes and not last (`BOUNDARY`, `service.ts`). Anything else,
+  a second parameter (`charset` too) or a space by the `=`, is a 400 ("The form's boundary could not be read."), not a
+  guess: Bun's own parser once read a boundary in such a header that the count had not seen. The boundaries common
+  clients send are plain, and the tests send them: the firmware's, curl's, Python's requests' and httpx's, Node's
+  fetch's (the openai package), the browsers', .NET's (quoted), Go's.
 - **Nothing heavy on the main thread**, which also serves the website. Of a recording the service reads the WAV's
   header and no more; the job carries the file as it was uploaded, and the engine's thread converts it (mono,
   16 kHz) when the job's turn comes, before it transcribes it: up to a quarter of a second for 4 MiB at an odd rate,

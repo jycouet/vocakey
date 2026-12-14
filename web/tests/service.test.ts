@@ -372,6 +372,104 @@ describe('errors', () => {
 		expect((await s.handle(request, 'a')).status).toBe(200);
 	});
 
+	/** The device's form, framed by `boundary` (bytes as written, one to a character), after `fields` small fields. */
+	function framed(boundary: string, fields = 0): Uint8Array<ArrayBuffer> {
+		const { body, contentType } = deviceBody(ONE_SECOND);
+		const own = `--${contentType.split('boundary=')[1]}`;
+		const extra = Array.from({ length: fields }, (_, i) => `--${boundary}\r\nContent-Disposition: form-data; name="f${i}"\r\n\r\nx\r\n`);
+		const form = extra.join('') + Buffer.from(body).toString('latin1').replaceAll(own, `--${boundary}`);
+		return new Uint8Array(Buffer.from(form, 'latin1'));
+	}
+	const post = (body: Uint8Array<ArrayBuffer>, type: string): Request =>
+		new Request(API, { method: 'POST', body, headers: { ...AUTH, 'content-type': type } });
+
+	test('a Content-Type whose boundary could be read more than one way: 400, before the form is looked at', async () => {
+		const { s, engine } = await start();
+		const expected = {
+			status: 400,
+			message: "The form's boundary could not be read.",
+			type: 'invalid_request_error',
+			code: 'bad_boundary'
+		};
+		// Each with 100 fields, framed by the boundary Bun's parser reads in it (Bun 1.4.5), where the parts were
+		// counted by another or by none: the form was taken apart, and the recording transcribed
+		const twoWays: [string, string][] = [
+			['multipart/form-data; name="x;boundary=AAA"; boundary=BBB', 'BBB'],
+			['multipart/form-data; boundary= xyz', ' xyz']
+		];
+		for (const [type, boundary] of twoWays) {
+			const upload = post(framed(boundary, 100), type);
+			expect([type, await errorOf(await s.handle(upload, 'a'))]).toEqual([type, expected]);
+			// Read to its end all the same, and thrown away
+			expect(upload.bodyUsed).toBe(true);
+		}
+		// And every other shape that is not one boundary, plainly
+		const others = [
+			'multipart/form-data',
+			'multipart/form-data; boundary=',
+			'multipart/form-data; boundary=""',
+			'multipart/form-data; boundary=AAA; boundary=BBB',
+			'multipart/form-data; charset=utf-8; boundary=BBB',
+			'multipart/form-data; boundary=BBB; charset=utf-8',
+			'multipart/form-data; boundary =BBB',
+			'multipart/form-data ; boundary=BBB',
+			'multipart/form-data, boundary=BBB',
+			'multipart/form-data; boundary="B\\"B"',
+			'multipart/form-data; boundary="BBB "',
+			'multipart/form-data; boundary=B B',
+			'multipart/form-data; boundary=BÃB',
+			'multipart/form-data; boundary=B;B',
+			`multipart/form-data; boundary=${'B'.repeat(71)}`,
+			`multipart/form-data; boundary="${'B'.repeat(71)}"`
+		];
+		for (const type of others) {
+			expect([type, await errorOf(await s.handle(post(framed('BBB'), type), 'a'))]).toEqual([type, expected]);
+		}
+		expect(engine.peak).toBe(0);
+	});
+
+	test('the boundaries clients send are read, quoted or not, in any case', async () => {
+		const { s } = await start({}, { text: 'Heard.' });
+		const boundaries = [
+			// The firmware's, curl's, Python's requests and httpx's, Node's fetch (the openai package), Chrome's and
+			// Safari's, Firefox's, npm's form-data, Go's
+			'----vocakey0123abcd4567ef89',
+			'------------------------wtGdubj4u41nbVzYlvP3eb',
+			'f0fdacfc5e434168d1db4479cf893823',
+			'----formdata-undici-074891524112',
+			'----WebKitFormBoundary7MA4YWxkTrZu0gW',
+			'---------------------------974767299852498929531610575',
+			'----geckoformboundary9c5b1d0e4f7a2c3b8d6e1f0a2b4c6d8e',
+			'--------------------------515890814546601021194782',
+			'3c4e7d1f9a0b2c5d6e8f1a3b5c7d9e0f2a4b6c8d0e1f3a5b7c9d1e3f5a7b',
+			// Every character RFC 2046 has for one, and its longest
+			"a'()+_,-./:=?b",
+			'x'.repeat(70)
+		];
+		for (const boundary of boundaries) {
+			for (const type of [`multipart/form-data; boundary=${boundary}`, `multipart/form-data; boundary="${boundary}"`]) {
+				const response = await s.handle(post(framed(boundary), type), 'a');
+				expect([type, response.status]).toEqual([type, 200]);
+				expect(await response.json()).toEqual({ text: 'Heard.' });
+			}
+		}
+		// .NET's quotes a GUID; a space is a boundary's only in quotes; the type and the name in any case, with or
+		// without a space after the semicolon
+		const more: [string, string][] = [
+			['multipart/form-data; boundary="5b6e3f2e-8b2a-4c1e-9f0d-3a7c2b1e4d5f"', '5b6e3f2e-8b2a-4c1e-9f0d-3a7c2b1e4d5f'],
+			['multipart/form-data; boundary="a b c"', 'a b c'],
+			['Multipart/Form-Data;Boundary=abc', 'abc'],
+			['MULTIPART/FORM-DATA;\tBOUNDARY="abc"', 'abc']
+		];
+		for (const [type, boundary] of more) {
+			expect([type, (await s.handle(post(framed(boundary), type), 'a')).status]).toEqual([type, 200]);
+		}
+		// The count goes by it too
+		expect((await errorOf(await s.handle(post(framed('a b c', 40), 'multipart/form-data; boundary="a b c"'), 'a'))).code).toBe(
+			'too_many_fields'
+		);
+	});
+
 	test('the engine fails: 500, once, and the next request is served', async () => {
 		let calls = 0;
 		const { s } = await start(
