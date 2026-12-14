@@ -27,6 +27,7 @@ test-linux:
 test: $(TESTS) $(EQUIV) gen_fixtures
 	@fail=0; for t in $(TESTS) $(EQUIV); do ./$$t || fail=1; done; \
 	 python3 interop.py || fail=1; \
+	 python3 vkkey.py || fail=1; \
 	 if [ $$fail -eq 0 ]; then echo "--- all host tests passed ---"; \
 	 else echo "--- HOST TESTS FAILED ---"; fi; exit $$fail
 

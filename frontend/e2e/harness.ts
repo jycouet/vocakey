@@ -4,7 +4,7 @@
 //
 // E2E_ROOT runs the tests against another checkout's page and mock (an older commit's, in a git worktree) to see
 // both pages behave the same. CHROME names the browser; the default is Google Chrome where it usually is.
-import { afterAll, beforeAll, beforeEach } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, expect } from 'bun:test';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -102,6 +102,18 @@ export const visible = (sel: string) =>
     return !!e && e.getClientRects().length > 0;
   }, sel);
 
+/** Whether the element is in the window, all of it, with nothing over its middle: what a person sees and can tap. */
+export const inView = (sel: string) =>
+  page.evaluate((s) => {
+    const e = document.querySelector(s) as HTMLElement | null;
+    if (!e || !e.getClientRects().length) return false;
+    const r = e.getBoundingClientRect();
+    const d = document.documentElement;
+    if (r.top < 0 || r.left < 0 || r.bottom > d.clientHeight || r.right > d.clientWidth) return false;
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!top && e.contains(top);
+  }, sel);
+
 /** Waits for a condition in the page, and says which when it does not come. */
 export async function until(what: string, fn: string, timeout = 5000) {
   try {
@@ -154,6 +166,94 @@ export async function unlock(pin = PIN) {
   await open(LAN);
   await page.type('#pi', pin);
   await untilVisible('#sf');
+}
+
+/** A phone's window and a desktop's, for what depends on the window's size. */
+export const WINDOWS = [
+  ['a phone', 390, 844],
+  ['a desktop', 1280, 800],
+] as const;
+
+/** The form's Save (#sb) is in sight wherever the form is scrolled to: its bar (.sv in app.css) sticks to the bottom
+ *  of the window while the form goes on under it, and comes to rest at the form's end. On the settings as they are
+ *  shown, from the top of the page: at the top, in the middle, a field that takes the focus where the bar is, the
+ *  end, and the keyboard's way to the button. */
+export async function saveInSight() {
+  const at = () =>
+    page.evaluate(() => {
+      const box = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+      const d = document.documentElement;
+      // What the form holds last, before the bar
+      let last = document.querySelector('.sv')!.previousElementSibling;
+      while (last && !last.getClientRects().length) last = last.previousElementSibling;
+      return {
+        y: Math.round(scrollY),
+        end: d.scrollHeight - d.clientHeight,
+        window: d.clientHeight,
+        width: d.clientWidth,
+        wide: d.scrollWidth,
+        form: box('#sf').bottom,
+        bar: box('.sv').top,
+        save: box('#sb').bottom,
+        last: last!.getBoundingClientRect().bottom,
+      };
+    });
+  const covers = (sel: string) =>
+    page.$eval(sel, (e) => e.getBoundingClientRect().bottom > document.querySelector('.sv')!.getBoundingClientRect().top);
+
+  // At the top: the form ends far below the window, and Save is at the window's bottom edge all the same
+  let m = await at();
+  expect(m.y).toBe(0);
+  expect(m.form).toBeGreaterThan(m.window + 400);
+  expect(await inView('#sb')).toBe(true);
+  expect(m.window - m.save).toBe(12);
+  // The bar reaches into the page's margin, and makes the page no wider than the window
+  expect(m.wide).toBe(m.width);
+
+  // In the middle: still there
+  await page.evaluate((y) => scrollTo(0, y), Math.round(m.end / 2));
+  m = await at();
+  expect(m.y).toBeGreaterThan(m.window / 2);
+  expect(m.form).toBeGreaterThan(m.window);
+  expect(await inView('#sb')).toBe(true);
+  expect(m.window - m.save).toBe(12);
+
+  // A field under the bar is in the window, yet not in sight. Once it takes the focus it scrolls clear of the bar
+  await page.$eval('#orient', (e) => scrollBy(0, e.getBoundingClientRect().bottom - (document.documentElement.clientHeight - 20)));
+  expect(await covers('#orient')).toBe(true);
+  expect(await inView('#orient')).toBe(false);
+  await page.focus('#orient');
+  expect(await covers('#orient')).toBe(false);
+  expect(await inView('#orient')).toBe(true);
+  expect(await inView('#sb')).toBe(true);
+
+  // At the end: the bar is at rest under the last thing the form holds, over nothing, with Erase in sight below it
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  m = await at();
+  expect(m.y).toBe(m.end);
+  expect(m.bar).toBeGreaterThanOrEqual(m.last);
+  expect(m.window - m.save).toBeGreaterThan(12);
+  expect(await inView('#sb')).toBe(true);
+  expect(await inView('#eb')).toBe(true);
+
+  // Still the form's last control and its submit button, where Tab gets to after everything else, with a ring to show
+  expect(
+    await page.$eval('#sf', (f) => {
+      const all = Array.from((f as HTMLFormElement).elements) as HTMLButtonElement[];
+      const reached = all.filter((x) => !x.disabled && x.tabIndex >= 0 && x.getClientRects().length > 0);
+      reached[reached.length - 2].focus();
+      return [all[all.length - 1].id, all[all.length - 1].type, reached[reached.length - 1].id];
+    }),
+  ).toEqual(['sb', 'submit', 'sb']);
+  await page.keyboard.press('Tab');
+  expect(await focused()).toBe('sb');
+  expect(
+    await page.$eval('#sb', (e) => {
+      const s = getComputedStyle(e);
+      return [e.matches(':focus-visible'), s.outlineStyle, s.outlineWidth, s.outlineColor, s.outlineOffset];
+    }),
+  ).toEqual([true, 'solid', '2px', 'rgb(52, 211, 153)', '2px']);
+  await page.evaluate(() => scrollTo(0, 0));
 }
 
 export const lastPost = (path: string) => [...posts].reverse().find((p) => p.path == path);

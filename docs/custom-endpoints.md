@@ -1,10 +1,9 @@
 # Custom transcription endpoints
 
-Out of the box, VocaKey sends its recordings to the VocaKey server, which is
-free and needs no account. To use another speech service, or a server of your
-own, open the settings page and, under **Transcription**, choose **Use my
-server**. The endpoint, the model and the API key are then yours to fill in,
-and start as OpenAI's. Each of the four profiles makes that choice for itself.
+To use a speech service of your choice, or a server of your own, open the
+settings page and, under **Transcription**, choose **Use my server**. The
+endpoint, the model and the API key are then yours to fill in, and start as
+OpenAI's. Each of the four profiles makes that choice for itself.
 
 VocaKey sends a `multipart/form-data` request compatible with OpenAI's
 `POST /v1/audio/transcriptions` endpoint. The form contains:
@@ -18,14 +17,12 @@ VocaKey sends a `multipart/form-data` request compatible with OpenAI's
 
 When the API-key field is empty, VocaKey leaves out the
 `Authorization: Bearer ...` header, so a local server without authentication
-works. It never sends your API key to the VocaKey server, which needs none
-from you.
+works.
 
 ## Setup examples
 
 | Backend | Endpoint | Model | API key |
 | --- | --- | --- | --- |
-| VocaKey server (**Use VocaKey server**) | `https://vocakey.dev/v1/audio/transcriptions` | `cohere-transcribe-2.0-nano` | none of yours, and yours is never sent |
 | OpenAI (what **Use my server** starts as) | `https://api.openai.com/v1/audio/transcriptions` | `gpt-transcribe` | required |
 | Local OpenAI-compatible server | `http://192.168.1.50:8000/v1/audio/transcriptions` | server-specific | optional |
 | The same, with a self-signed certificate | `https://192.168.1.50:8443/v1/audio/transcriptions`, **Accept any certificate** on | server-specific | optional |
@@ -54,5 +51,4 @@ only for an `https://` endpoint, and applies only to the server it was turned
 on for: changing the endpoint to another server, or resetting it to
 OpenAI's, turns it off. Each transcription profile has its own switch, for its
 own endpoint, so a profile for your own server can accept its certificate
-while the others check theirs. The VocaKey server has no such switch: its
-certificate is always checked.
+while the others check theirs.

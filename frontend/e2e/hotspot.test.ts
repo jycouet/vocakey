@@ -11,12 +11,14 @@ import {
   device,
   downloaded,
   focused,
+  inView,
   open,
   page,
   posted,
   posts,
   prop,
   retype,
+  saveInSight,
   settingsFile,
   setup,
   set,
@@ -27,13 +29,15 @@ import {
   untilVisible,
   value,
   visible,
+  WINDOWS,
 } from './harness';
 
 /** What "Use my server" starts from: OpenAI's endpoint, with the model gpt-transcribe. */
 const URL0 = 'https://api.openai.com/v1/audio/transcriptions';
-/** The VocaKey server, which a fresh device and a new profile are on, and the model a request there names. */
+/** The VocaKey server, which a fresh device and a new profile are on, and the model a request there names: an alias
+ *  for that server's current model, whichever it is. */
 const VK_URL = 'https://vocakey.dev/v1/audio/transcriptions';
-const VK_MODEL = 'cohere-transcribe-2.0-nano';
+const VK_MODEL = 'vocakey';
 /** What a save sends for a profile on the VocaKey server (`s` its suffix: '' for the first, '1' ...): its endpoint and
  *  model, and its key to delete, whatever is stored. */
 const vkFields = (s = '', name = '', lang = '') =>
@@ -1209,9 +1213,7 @@ withProfiles('hotspot: the settings file’s profiles', () => {
 
 // Not on the old page (E2E_ROOT), which had no such choice: every profile was a server of the person's own.
 describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Use VocaKey server or Use my server', () => {
-  const DISCLAIMER =
-    'A free service, offered as is: it may be slow or unavailable at times. Recordings and transcripts are not kept. ' +
-    'For dependable use, switch to your own account (Use my server).';
+  const DISCLAIMER = 'A free service so you can get started with VocaKey quickly. Recordings and transcripts are not kept.';
   const DELETES = 'Saving deletes the API key stored for this profile.';
   /** A device whose one profile is the person's own account: OpenAI, with a name, a language and a key. */
   const OWN = `ssid=Net&pname=Work&url=${encodeURIComponent(URL0)}&model=gpt-transcribe&lang=sv&key=sk-0&layout=us&ph0=&orient=0`;
@@ -1842,4 +1844,29 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Battery saver', () => {
     expect(await page.$$('#xm p')).toEqual([]);
     expect(await prop<boolean>('#bsv', 'checked')).toBe(true); // as the device has it
   });
+});
+
+// Not on the old page (E2E_ROOT), whose Save was at the end of the form and nowhere else.
+describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Save stays in sight', () => {
+  for (const [window, width, height] of WINDOWS)
+    test(`${window}: at the top, in the middle and at the end; a refusal shows with it; the answer page has none`, async () => {
+      await page.setViewport({ width, height });
+      await load();
+      expect(await text('#sb')).toBe('Save and connect');
+      await saveInSight();
+      // Back at the top, a save the device refuses: why is in sight too, in the bar, and not at the far end
+      await page.type('#ssid', 'Net');
+      await set('#lang', 'has space');
+      await page.click('#sb');
+      await untilText('#se', 'The language code must have no spaces, as in en or pt.');
+      expect(await page.evaluate(() => Math.round(scrollY))).toBe(0);
+      expect(await inView('#se')).toBe(true);
+      expect(await inView('#sb')).toBe(true);
+      // Saved: the device's answer is another page, with no form and no bar
+      await set('#lang', '');
+      await page.click('#sb');
+      await untilText('h1', 'Saved');
+      expect(await page.$('.sv')).toBeNull();
+      expect(await page.$('#sb')).toBeNull();
+    });
 });

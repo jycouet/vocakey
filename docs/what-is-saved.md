@@ -9,15 +9,11 @@ VocaKey saves on the device what it needs to work:
 Whoever has the device has them too. So keep that in mind if you lose it, or
 pass it on to someone else.
 
-With the VocaKey server, your recordings go to vocakey.dev to be turned into
-text. They are not kept there, and neither is the text.
-
 ## If you lose it
 
 If you use your own speech service, go to its website, delete the API key, and
 make a new one. The old key stops working, so nobody else can use it. If you
-saved more than one service, do this for each of them. With the VocaKey
-server, there is no key to delete.
+saved more than one service, do this for each of them.
 
 You can change your Wi-Fi password too, to be sure.
 

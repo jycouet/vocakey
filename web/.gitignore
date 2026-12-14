@@ -1,9 +1,12 @@
 node_modules
 /.svelte-kit
 /build
-
 # CI (and tools/release.sh) put the installer's firmware parts and the merged image here; never committed
 /static/firmware/*.bin
 
 .DS_Store
 vite.config.ts.timestamp-*
+
+# The speech model, which src/lib/server/stt/model.ts downloads (295 MB), for the engine's scripts and tests and for
+# a server run from here (MODEL_DIR's default); never committed
+/.model

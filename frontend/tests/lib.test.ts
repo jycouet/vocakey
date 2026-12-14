@@ -67,7 +67,8 @@ describe('what the page reads from the firmware', () => {
     const d = device();
     // The firmware's default service is the VocaKey server; "Use my server" starts from OpenAI's
     expect(d.url).toBe('https://vocakey.dev/v1/audio/transcriptions');
-    expect(d.model).toBe('cohere-transcribe-2.0-nano');
+    // An alias, not a model's own name: the VocaKey server's current model, which the server chooses
+    expect(d.model).toBe('vocakey');
     expect(d.mine).toEqual({ url: 'https://api.openai.com/v1/audio/transcriptions', model: 'gpt-transcribe' });
     expect(d.phrasesMax).toBe(10);
     expect(d.phrasesBytes).toBe(4000);

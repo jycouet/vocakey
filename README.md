@@ -18,7 +18,7 @@ No toolchain, no command line. Chrome or Edge, a USB-C data cable, about a
 minute. After setup, there is no driver, desktop app, browser tab, or companion
 software on the computer: plug it into any host that accepts a standard USB
 keyboard and it types there. Give it your Wi-Fi and it works, with no account:
-it starts on the free VocaKey server, and your own transcription endpoint
+it starts on a free transcription service, and your own transcription endpoint
 (plus an API key when it needs one) is one switch away.
 
 | Ready | Listening | Transcribing | Send or undo |
@@ -66,11 +66,10 @@ backspaces.
 VocaKey is not tied to an account or a hosted service. Each transcription
 profile on its setup page is one of two things:
 
-- **Use VocaKey server**, the default: the free server at
-  `https://vocakey.dev/v1/audio/transcriptions`. No account and no API key of
-  your own. It is offered as is, so it may be slow or unavailable at times; it
-  keeps neither the recordings nor the transcripts. It understands 14
-  languages (en, fr, de, it, es, pt, el, nl, pl, zh, ja, ko, vi, ar).
+- **Use VocaKey server**, the default: a free service, with no account and no
+  API key of your own.
+  [Getting started](docs/getting-started.md#use-your-own-speech-service) says
+  what it is.
 - **Use my server**: any OpenAI-compatible `POST /v1/audio/transcriptions`
   endpoint, model name, an optional language, and an optional bearer key. It
   starts as OpenAI's, for your own key there.
@@ -101,9 +100,9 @@ it raises its own Wi-Fi network and shows a QR code.
    the same every boot; the Bluetooth keyboard has the same name.
 2. A setup page opens by itself. Pick your Wi-Fi from the nearby networks (or
    type its name), and choose the keyboard layout your computer is set to.
-   **Transcription** is set to **Use VocaKey server**, which needs nothing
-   more; **Use my server** there shows the endpoint, the model and the API key,
-   set to OpenAI's to start with. If the computer will be
+   **Transcription** can stay as it is; **Use my server** there shows the
+   endpoint, the model and the API key, set to OpenAI's to start with. If the
+   computer will be
    reached over Bluetooth rather than a USB cable, the page's **Bluetooth**
    section says the device is ready to pair: pair it from the computer now, or
    later. It is listed under the hotspot's name, `VocaKey-XXXX`.
@@ -113,19 +112,17 @@ it raises its own Wi-Fi network and shows a QR code.
 **Transcription profiles.** The **Transcription** section of the page holds up
 to four profiles, numbered 1 to 4, each a whole service: a name (optional), the
 endpoint, the model, the language, the API key and **Accept any certificate**.
-At the top of each, **Use VocaKey server** or **Use my server**: the first
-(the default, also for a profile you add) leaves only the name and the
-language to set; the second shows the rest. A VocaKey profile is simply one
-whose endpoint is the VocaKey server's, and it never holds an API key:
-switching a profile to it deletes that profile's stored key with the save,
-and whatever is stored, the firmware sends that server only its own built-in
-key, the same in every device ([security notes](docs/security.md#the-vocakey-server)).
+At the top of each is the choice of the two above: the default (also for a
+profile you add) leaves only the name and the language to set, and **Use my
+server** shows the rest. A profile on the default never holds an API key:
+switching a profile to it deletes that profile's stored key with the save
+(the [security notes](docs/security.md#the-vocakey-server) have the rest).
 Tap a number's tab to see or change that profile, **Add profile** on an empty
 one, **Use this profile** to make it the one in use, and **Remove profile** to
 delete one that is not in use; Save applies it all. On the device,
-**Settings → Transcription** lists the profiles by name (without one:
-"VocaKey server", or the endpoint's host for any other) and a tap puts one in
-use, from the next dictation on. While a profile other than 1 is in use, the main screen shows its number on
+**Settings → Transcription** lists the profiles by name (without one, by the
+service's name or the endpoint's host) and a tap puts one in use, from the
+next dictation on. While a profile other than 1 is in use, the main screen shows its number on
 a small disc in its colour, left of the Wi-Fi icon.
 
 Once it is on your network, the same settings page is served at the device's
@@ -278,8 +275,7 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
 > The endpoints and API keys (every profile's) are stored **unencrypted**. Sixty seconds with the
 > board and a USB cable is enough to read them back. Use a dedicated, limited
 > key where your service requires one, and erase it before the board leaves your
-> hands. With the VocaKey server there is no key of yours, and your recordings
-> go to vocakey.dev to be transcribed.
+> hands.
 > [docs/security.md](docs/security.md) explains the trade-off rather than
 > pretending it away.
 
@@ -297,7 +293,7 @@ typed into the host.**
 | Setup portal (SoftAP + captive portal) | ✅ on hardware |
 | Transcription over HTTPS (multipart, OpenAI) | ✅ on hardware |
 | Configurable OpenAI-compatible endpoint | ✅ implemented; hardware validation pending |
-| The VocaKey server as the default, with no API key of your own | ✅ implemented; hardware validation pending |
+| A free default service, with no API key of your own | ✅ implemented; hardware validation pending |
 | USB HID typing, composite with a CDC console | ✅ on hardware |
 | Browser installer | ✅ works |
 | Driver or companion software on the host | ✅ none required |
@@ -493,14 +489,16 @@ it.
 
 The website and its browser installer are a SvelteKit app in `web/`. CI builds
 it and publishes it to [vocakey.dev](https://vocakey.dev/) with the firmware
-beside it, as an nginx image (`web/Dockerfile`) that CapRover runs: the four parts
-`web/static/manifest.json` names, each written at its own offset so the
-settings survive an update ([what a flash writes](docs/hardware.md#usb-the-console-and-reflashing)),
-and the same as one merged image for other flashers. Needs Node 22.17 or later,
-or Node 24+.
+beside it, as a Bun server in an image (`web/Dockerfile`) that CapRover runs: the
+four parts `web/static/manifest.json` names, each written at its own offset so
+the settings survive an update ([what a flash writes](docs/hardware.md#usb-the-console-and-reflashing)),
+and the same as one merged image for other flashers. The same server answers
+the free transcription API, `POST /v1/audio/transcriptions`
+([AGENTS.md](AGENTS.md#the-transcription-api) has how it works). Needs
+[Bun](https://bun.sh), the version `web/package.json` pins.
 
 ```sh
-cd web && npm ci && npm run dev
+cd web && bun install && bun run dev
 ```
 
 After `tools/release.sh`, the local site's installer flashes the firmware it built.
@@ -521,7 +519,7 @@ The site's docs pages (`/docs/`) are `docs/getting-started.md`, `boards.md`
 `custom-endpoints.md`, rendered at build time: the Markdown in `docs/` stays the
 one source. They are written for people who use the device. `docs/hardware.md`
 and `docs/security.md` are the developer's references, on GitHub only. A link
-that does not resolve fails the build, and `npm run check:links` checks every
+that does not resolve fails the build, and `bun run check:links` checks every
 link in the built site.
 
 The 3D device's screen plays real captures of the firmware:
@@ -558,7 +556,7 @@ components/core/   pure C, no esp_* headers, host-testable
   sleepgate.c      when the chip may sleep: Battery saver on, the screen dark,
                    no computer on USB
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
-  vkserver.c       the VocaKey server: which endpoint is its, the built-in key its host gets
+  vkserver.c       the default service: which endpoint is its, the built-in key its host gets
                    in place of a profile's own, and its certificate always checked
   sttresp.c        the transcript out of a service's answer; what the screen says of a refusal
   seed.c           main/secrets.h: which of its values were filled in
@@ -624,8 +622,9 @@ tools/             idf.sh (docker build), flash.sh (native esptool; BUILD_DIR
 frontend/          the settings page: Svelte 5, bundled by Bun; built into
                    main/settings_page.html, which the firmware embeds
 sdkconfig.bringup  the bring-up build's overrides
-web/               the website and browser installer (SvelteKit), published to
-                   vocakey.dev by CapRover (Dockerfile, nginx.conf)
+web/               the website and browser installer (SvelteKit) and the free
+                   transcription API: a Bun server, published to vocakey.dev
+                   by CapRover (Dockerfile)
 ```
 
 ## Docs

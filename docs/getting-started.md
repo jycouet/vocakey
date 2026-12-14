@@ -19,9 +19,8 @@ This guide takes you from a new board to your first dictation.
 
 You don't need an account anywhere. VocaKey sends each recording to a speech
 service on the internet, which turns it into text. Out of the box that is the
-**VocaKey server**, which is free. It is offered as it is: it may be slow or
-unavailable at times. For dependable use, you can switch to your own account
-with a speech service later:
+free **VocaKey server**. It's recommended to switch to your own account with a
+speech service later:
 [Use your own speech service](#use-your-own-speech-service) says how.
 
 ## 1. Install VocaKey
@@ -68,8 +67,7 @@ hotspot), and shows how to join it:
    in the phone's browser.
 3. Under **Wi-Fi**, pick your network from the list, or type its name. Then
    enter its password.
-4. Leave **Transcription** as it is. **Use VocaKey server** is chosen, and it
-   needs nothing from you.
+4. Leave **Transcription** as it is.
 5. Under **Keyboard**, pick the layout your computer is set to. That is its
    keyboard language: English (US), Deutsch and so on. You find it in your
    computer's keyboard settings. If the two don't match, some letters and
@@ -176,15 +174,16 @@ settings** fills the page in from a file. Then save.
 
 ### Use your own speech service
 
-The VocaKey server is free, and offered as it is: it may be slow or
-unavailable at times. It understands 14 languages: English, French, German,
-Italian, Spanish, Portuguese, Greek, Dutch, Polish, Chinese, Japanese, Korean,
-Vietnamese and Arabic.
+The VocaKey server is free. It runs Cohere Transcribe 2.0 Nano, an open
+speech-recognition model by Cohere, on a server in the EU. Your recordings and
+their transcripts are never saved. It understands 14 languages: English,
+French, German, Italian, Spanish, Portuguese, Greek, Dutch, Polish, Chinese,
+Japanese, Korean, Vietnamese and Arabic.
 
-For dependable use, or for another language, use your own account with a
-speech service, such as OpenAI. You need an API key from it. An API key is a
-long code that works as a password: it lets VocaKey use the service on your
-account. At OpenAI, you make one at
+It's recommended to use your own account with a speech service, such as
+OpenAI. For a language that is not in the list, you have to. You need an API
+key from that service. An API key is a long code that works as a password: it
+lets VocaKey use the service on your account. At OpenAI, you make one at
 [platform.openai.com/api-keys](https://platform.openai.com/api-keys), and
 OpenAI charges for what you use.
 

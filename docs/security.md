@@ -64,7 +64,7 @@ That is not a bug. It is the result of a deliberate choice:
 
 A profile set to **Use VocaKey server**, as a new device's is, sends each
 recording to `https://vocakey.dev/v1/audio/transcriptions`: the project's own
-server, free, with no account and no API key of yours, offered as is. Its operator is
+server, free, with no account and no API key of yours. Its operator is
 then who you trust with your speech, as the provider is with a profile of your
 own. The server transcribes the recording and keeps neither it nor the
 transcript; the proxy in front of it may log the address a request came from,
