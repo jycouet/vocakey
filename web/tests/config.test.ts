@@ -1,7 +1,7 @@
 // The service's settings from the environment, and the key a client's address is counted by.
 import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
-import { addressKey } from '#lib/server/stt/address.ts';
+import { addressKey, clientAddress } from '#lib/server/stt/address.ts';
 import { sttSettings } from '#lib/server/stt/config.ts';
 import { acceptedKeys, Keys, VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
 import { DEFAULTS } from '#lib/server/stt/service.ts';
@@ -140,5 +140,25 @@ describe('addressKey', () => {
 		for (const address of ['', '  ', '1::2::3', '1:2:3', '1:2:3:4:5:6:7:8:9', 'g::1', '12345::1']) {
 			expect(addressKey(address)).toBe('unknown');
 		}
+	});
+});
+
+describe('clientAddress', () => {
+	test('the address the server was given, and the key it is counted by', () => {
+		expect(clientAddress(() => '203.0.113.7')).toEqual({ address: '203.0.113.7', countedAs: '203.0.113.7' });
+		expect(clientAddress(() => '2001:db8:12:3400:1:2:3:4')).toEqual({
+			address: '2001:db8:12:3400:1:2:3:4',
+			countedAs: '2001:db8:12:3400::/64'
+		});
+		expect(clientAddress(() => '::ffff:203.0.113.7')).toEqual({ address: '::ffff:203.0.113.7', countedAs: '203.0.113.7' });
+	});
+
+	test('no address: the header the server reads is missing, or the connection has none', () => {
+		const missing = (): string => {
+			throw new Error('Address header was specified with ADDRESS_HEADER=x-forwarded-for but is absent from request');
+		};
+		expect(clientAddress(missing)).toEqual({ address: null, countedAs: 'unknown' });
+		expect(clientAddress(() => undefined as unknown as string)).toEqual({ address: null, countedAs: 'unknown' });
+		expect(clientAddress(() => '')).toEqual({ address: null, countedAs: 'unknown' });
 	});
 });

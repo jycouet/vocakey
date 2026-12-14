@@ -27,3 +27,20 @@ export function addressKey(address: string): string {
 	if (groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) return 'unknown';
 	return `${groups.map((group) => Number.parseInt(group, 16).toString(16)).join(':')}::/64`;
 }
+
+/**
+ * A request's client address, and the key its requests are counted by. `get` is SvelteKit's getClientAddress: the
+ * connection's own address, or behind a proxy the one in the header ADDRESS_HEADER names (adapter-bun, which takes
+ * the XFF_DEPTH-th from the end of X-Forwarded-For). It throws when that header is missing: the address is then null,
+ * and counted as 'unknown'.
+ */
+export function clientAddress(get: () => string): { address: string | null; countedAs: string } {
+	let address: string | null = null;
+	try {
+		const given: unknown = get();
+		if (typeof given === 'string' && given !== '') address = given;
+	} catch {
+		// no address
+	}
+	return { address, countedAs: addressKey(address ?? '') };
+}

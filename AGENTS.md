@@ -393,7 +393,10 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   sentence, for the device's screen. The device maps the status: 401 no key, 400 a request that cannot be used, 413
   over 120 s of audio or 4 MiB, 429 the address already has two requests in flight, 503 busy or not ready yet, 500
   the transcription failed. `GET /v1/health` says `{"ready", "running", "waiting"}`, needs no key, and tells nothing
-  about anyone.
+  about anyone. `GET /v1/whoami` tells a requester the address the server takes its request to come from
+  (`address`, `counted_as`, `forwarded_for`), and nothing is kept or logged. After a deploy,
+  `curl https://vocakey.dev/v1/whoami` should show your own public address: if it shows a private address or the
+  proxy's, `XFF_DEPTH` is wrong, and every client is counted as one.
 - **The queue** is the owner's [bun-boss](https://github.com/khromov/bun-boss) on SQLite in memory (`queue.ts`): no
   database server, nothing on disk. Two transcriptions at a time (`STT_SLOTS`), the rest wait in the order they came,
   nothing is retried. A job is an id; the recording stays in the service's memory, and the job's row is deleted when

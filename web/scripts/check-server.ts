@@ -17,9 +17,9 @@
 // - The firmware manifest.json names, when it is in the build: sent whole, no-cache, and compressed when there are
 //   copies. With --firmware (the image) every part must be there, with both copies.
 // - The server's settings in the build: an idle timeout long enough for a transcription, a body limit over a recording.
-// - The API: /v1/health; a WAV posted as a form with no Origin header gets its transcript, with the key (the first
-//   of VOCAKEY_KEYS if that is set, as the server reads it, else the built-in one) and a 401 without; a file that is
-//   no WAV gets a 400 in OpenAI's shape.
+// - The API: /v1/health and /v1/whoami; a WAV posted as a form with no Origin header gets its transcript, with the
+//   key (the first of VOCAKEY_KEYS if that is set, as the server reads it, else the built-in one) and a 401 without;
+//   a file that is no WAV gets a 400 in OpenAI's shape.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -276,6 +276,14 @@ try {
 	}
 	if (Object.keys(health).sort().join() !== 'ready,running,waiting') fail(`/v1/health: ${JSON.stringify(health)}`);
 	if (health.ready !== true) fail('/v1/health: not ready: was the server started with STT_ENGINE=mock?');
+
+	// What the server takes this request's address to be: only that it answers, in its shape, to anyone
+	const whoami = await ask(`${BASE}/v1/whoami`);
+	const who = whoami.status === 200 ? ((await whoami.json()) as Record<string, unknown>) : {};
+	if (Object.keys(who).join() !== 'address,counted_as,forwarded_for' || typeof who.counted_as !== 'string') {
+		fail(`/v1/whoami: ${whoami.status} ${JSON.stringify(who)}`);
+	}
+	if (whoami.headers.get('cache-control') !== 'no-store') fail('/v1/whoami: not Cache-Control: no-store');
 
 	// One second of silence, as the device sends it: 16 kHz, mono, 16 bits
 	const wav = new Uint8Array(44 + 32000);

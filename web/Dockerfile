@@ -32,6 +32,7 @@ RUN bun scripts/compress.ts build/client/firmware
 #
 # CapRover's nginx is the one proxy in front, and puts the client's address last in X-Forwarded-For: that is the
 # address a client's requests are counted by (STT_PER_IP). With another proxy in front of that one, XFF_DEPTH is 2.
+# GET /v1/whoami shows which address the server took: after a deploy it should be your own.
 ENV HOST=0.0.0.0 \
     PORT=80 \
     MODEL_DIR=/data/model \

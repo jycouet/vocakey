@@ -144,6 +144,22 @@ describe('the API on the built server', () => {
 		expect(await health(site)).toEqual({ ready: true, running: 0, waiting: 0 });
 	});
 
+	test('whoami, with no proxy named: the connection\'s own address, whatever a header claims', async () => {
+		const response = await fetch(`${site.origin}/v1/whoami`, { headers: { 'x-forwarded-for': '203.0.113.5' } });
+		expect(response.status).toBe(200);
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		const who = (await response.json()) as { address: string; counted_as: string; forwarded_for: string | null };
+		expect(Object.keys(who)).toEqual(['address', 'counted_as', 'forwarded_for']);
+		// This machine, as IPv4, or as IPv4 written as IPv6
+		expect(who.address).toMatch(/^(::ffff:)?127\.0\.0\.1$/);
+		expect(who.counted_as).toBe('127.0.0.1');
+		// Shown as it arrived, and not believed
+		expect(who.forwarded_for).toBe('203.0.113.5');
+		const plain = (await (await fetch(`${site.origin}/v1/whoami`)).json()) as { forwarded_for: string | null };
+		expect(plain.forwarded_for).toBeNull();
+		expect((await fetch(`${site.origin}/v1/whoami`, { method: 'POST' })).status).toBe(405);
+	});
+
 	test('other methods, and the health check', async () => {
 		const got = await fetch(site.api);
 		expect(got.status).toBe(405);
@@ -219,6 +235,48 @@ describe('the queue, one address and a client that leaves', () => {
 
 	test('a request with no address from the proxy is still served', async () => {
 		expect((await post(undefined)).status).toBe(200);
+	});
+
+	test('whoami, behind the proxy: the address the proxy added, last in the header', async () => {
+		const whoami = async (forwarded?: string): Promise<unknown> => {
+			const response = await fetch(`${site.origin}/v1/whoami`, {
+				headers: forwarded === undefined ? {} : { 'x-forwarded-for': forwarded }
+			});
+			expect(response.status).toBe(200);
+			expect(response.headers.get('cache-control')).toBe('no-store');
+			return response.json();
+		};
+		// As CapRover's nginx sends it: the client's address alone
+		expect(await whoami('203.0.113.5')).toEqual({
+			address: '203.0.113.5',
+			counted_as: '203.0.113.5',
+			forwarded_for: '203.0.113.5'
+		});
+		// What the client wrote into the header itself comes first; nginx adds the address it saw after it
+		expect(await whoami('10.0.0.1, 198.51.100.9, 203.0.113.5')).toEqual({
+			address: '203.0.113.5',
+			counted_as: '203.0.113.5',
+			forwarded_for: '10.0.0.1, 198.51.100.9, 203.0.113.5'
+		});
+		// IPv6: counted by its /64
+		expect(await whoami('2001:db8:12:3400:a1b2:c3d4:e5f6:789')).toEqual({
+			address: '2001:db8:12:3400:a1b2:c3d4:e5f6:789',
+			counted_as: '2001:db8:12:3400::/64',
+			forwarded_for: '2001:db8:12:3400:a1b2:c3d4:e5f6:789'
+		});
+		expect(await whoami('192.0.2.1, 2001:db8:12:3400::7')).toMatchObject({
+			address: '2001:db8:12:3400::7',
+			counted_as: '2001:db8:12:3400::/64'
+		});
+		// The header the server is told to read is not there (the image run with no proxy): no address
+		expect(await whoami()).toEqual({ address: null, counted_as: 'unknown', forwarded_for: null });
+		// It needs no key, and counts for nothing
+		expect(await health(site)).toEqual({ ready: true, running: 0, waiting: 0 });
+	});
+
+	test('the log has no address in it', () => {
+		for (const address of ['203.0.113.5', '198.51.100', '2001:db8', '192.0.2.']) expect(site.log()).not.toContain(address);
+		expect(site.log().trim().split('\n').length).toBe(2);
 	});
 
 	test('a client that hangs up while it waits leaves the queue', async () => {
