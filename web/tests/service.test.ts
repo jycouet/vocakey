@@ -943,6 +943,35 @@ describe('the uploads being read', () => {
 		expect(s.uploadBytes()).toBe(0);
 	});
 
+	test('an upload still coming after uploadSeconds: 408, however it trickles, and what it held is let go of', async () => {
+		const { s } = await start({ uploadSeconds: 0.2 });
+		const slow = piecewise(small.contentType);
+		const asked = performance.now();
+		const answer = s.handle(slow.request, 'a');
+		// A byte every 20 ms: each would start Bun's idle timeout again
+		slow.send(small.body.slice(0, 100));
+		let at = 100;
+		const trickle = setInterval(() => {
+			try {
+				slow.send(small.body.slice(at, ++at));
+			} catch {
+				// Let go of by the server: the stream takes no more
+			}
+		}, 20);
+		try {
+			expect(await errorOf(await answer)).toEqual({
+				status: 408,
+				message: 'Upload too slow: 0.2 seconds at most.',
+				type: 'invalid_request_error',
+				code: 'upload_timeout'
+			});
+		} finally {
+			clearInterval(trickle);
+		}
+		expect(performance.now() - asked).toBeLessThan(1000);
+		expect(s.uploadBytes()).toBe(0);
+	});
+
 	test('what an upload holds is let go of however it ends', async () => {
 		const { s, engine } = await startHeld({ maxBodyBytes: 20_000 });
 		const nothingHeld = (): void => expect(s.uploadBytes()).toBe(0);

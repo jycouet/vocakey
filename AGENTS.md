@@ -502,9 +502,9 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   `service.ts`.
 - **The answers.** Errors are OpenAI's `{"error": {"message", "type", "code"}}`, and each message is one short
   sentence, for the device's screen. The device maps the status: 401 no key, 400 a request that cannot be used, 413
-  over 120 s of audio or 4 MiB, 429 the address already has two requests in flight, 503 busy (the queue is full, or
-  the uploads being read hold 64 MiB) or not ready yet, 500 the transcription failed. `GET /v1/health` says
-  `{"ready", "running", "waiting"}`, needs no key,
+  over 120 s of audio or 4 MiB, 408 an upload still coming after 60 s (the device shows "Server error 408"), 429 the
+  address already has two requests in flight, 503 busy (the queue is full, or the uploads being read hold 64 MiB) or
+  not ready yet, 500 the transcription failed. `GET /v1/health` says `{"ready", "running", "waiting"}`, needs no key,
   and tells nothing about anyone. `GET /v1/whoami` tells a requester the address the server takes its request to
   come from (`address`, which its requests are counted by, and `forwarded_for`), and nothing is kept or logged.
   After a deploy, `curl https://vocakey.dev/v1/whoami` should show your own public address: if it shows a private
@@ -546,7 +546,10 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   that is still sending, and a device, which reads the answer only once it has sent everything, would see a broken
   connection in place of the status (so would nginx: a 502). Keep `drain()` in `service.ts`. It waits 60 s at most
   (`drainSeconds`, as long as a device waits for anything) and then lets go of the upload: a client that sends a
-  byte now and then would otherwise hold a connection for as long as it liked, and without the key at no cost.
+  byte now and then would otherwise hold a connection for as long as it liked, and without the key at no cost. An
+  upload that is read for its form has 60 s too (`uploadSeconds`), however it trickles (Bun's idle timeout starts
+  again at every byte): one still coming then is let go of and answered 408, "Upload too slow: 60 seconds at most."
+  A device's takes some seconds (`PERF_REPORT.md`).
 - **Nothing of a request is kept**, and that is the service's promise: the recording is in memory until its job ends,
   the transcript goes into the response and nowhere else, an address is remembered only while it has a request in
   flight. The log gets one line for each transcription, by the owner's decision: when (UTC), how many seconds of

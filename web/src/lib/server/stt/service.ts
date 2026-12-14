@@ -16,8 +16,8 @@
 //    `prompt`, `temperature` and anything else are accepted and ignored (the firmware's `model` is `vocakey`: this
 //    server's own model, whatever it is). Not a WAV, a bad field, a Content-Type whose boundary could be read more
 //    than one way (boundaryOf()), or more parts than any client sends: 400. Over `maxAudioSeconds` of audio, or an
-//    upload over `maxBodyBytes`, counted as it comes: 413. Of the recording only the header is read here; the engine
-//    converts it, on its own threads.
+//    upload over `maxBodyBytes`, counted as it comes: 413. An upload still coming after `uploadSeconds`: 408. Of the
+//    recording only the header is read here; the engine converts it, on its own threads.
 // 5. Is there still a place? The queue may have filled while the upload came: 503 then. If not, the job is counted
 //    in that same step, with nothing awaited between the look and the count: requests whose uploads end together
 //    are let in one by one, and a burst gets the places there are and no more.
@@ -35,7 +35,7 @@
 // into the response and nowhere else; an address is remembered only while it has a request in flight. The log gets
 // counts and timings, summed over all requests, and never an address, a recording, a transcript or a header.
 
-import { ApiError, badRequest, busy, failed, noKey, notReady, tooLarge, tooLong, tooMany } from './errors.ts';
+import { ApiError, badRequest, busy, failed, noKey, notReady, tooLarge, tooLong, tooMany, tooSlow } from './errors.ts';
 import { acceptedKeys, Keys } from './key.ts';
 import { startQueue, type JobQueue } from './queue.ts';
 import { LANGUAGES, type Engine, type WavClip } from './types.ts';
@@ -54,6 +54,8 @@ export interface SttConfig {
 	maxBodyBytes: number;
 	/** An answer that was ready before its upload had come waits this many seconds at most for the rest of it. */
 	drainSeconds: number;
+	/** An upload has this many seconds to come, from the moment it is read. */
+	uploadSeconds: number;
 	/** Bytes of the uploads being read, held in memory at once, from every address together. */
 	maxUploadBytes: number;
 	/** The keys a request may carry, decoded (key.ts). */
@@ -72,6 +74,9 @@ export const DEFAULTS: SttConfig = {
 	maxBodyBytes: 4 * 1024 * 1024,
 	// As long as a device waits for its answer at all (STT_TIMEOUT_MS)
 	drainSeconds: 60,
+	// The same: a device's upload takes some seconds (PERF_REPORT.md), and Bun's own idle timeout starts again at
+	// every byte, so without this an upload that trickled would be read for as long as it liked
+	uploadSeconds: 60,
 	// An upload takes about 3.5 times its size at its peak, while it is read and taken apart (measured on Bun
 	// 1.4.5): 64 MiB of them, 16 recordings of 4 MiB at once, take some 220 MiB, in the process that also serves the
 	// site. Counted as they come, so a slow upload holds next to none of it
@@ -343,7 +348,7 @@ export class SttService {
 		hold: (bytes: number) => void
 	): Promise<{ audio: WavClip; seconds: number; format: Format; language: string | undefined }> {
 		const config = this.config;
-		const { file, format, language } = await readForm(request, config.maxBodyBytes, hold);
+		const { file, format, language } = await readForm(request, config, hold);
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		let wav: WavFormat;
 		try {
@@ -448,19 +453,28 @@ async function drain(request: Request, ms: number): Promise<void> {
  * A request's body, whole, if it is no more than `max` bytes. It is counted as it comes: a body that says nothing
  * of its length (a chunked upload) is refused at the byte that makes it too large, and not once all of it is in
  * memory, which could be twice the limit (Bun itself stops at 8 MiB). What has come by then is let go of; the rest
- * is for drain() to throw away. Each piece is also counted by `hold`, which throws to refuse it.
+ * is for drain() to throw away. Each piece is also counted by `hold`, which throws to refuse it. A body still coming
+ * after `seconds` is let go of, and answered 408.
  */
 async function readBody(
 	request: Request,
 	max: number,
+	seconds: number,
 	hold: (bytes: number) => void
 ): Promise<Uint8Array<ArrayBuffer>> {
 	const chunks: Uint8Array[] = [];
 	let size = 0;
 	const reader = request.body?.getReader();
+	let late = false;
+	const timer = setTimeout(() => {
+		late = true;
+		void reader?.cancel().catch(() => {});
+	}, seconds * 1000);
 	try {
 		for (;;) {
 			const { done, value } = (await reader?.read()) ?? { done: true, value: undefined };
+			// Let go of: the read that was waiting ends as if the body had
+			if (late) throw tooSlow(seconds);
 			if (done) break;
 			size += value.byteLength;
 			if (size > max) throw tooLarge(max);
@@ -469,9 +483,11 @@ async function readBody(
 		}
 	} catch (error) {
 		if (error instanceof ApiError) throw error;
+		if (late) throw tooSlow(seconds);
 		if (request.signal.aborted) throw GONE;
 		throw badRequest('The form could not be read.', 'bad_form');
 	} finally {
+		clearTimeout(timer);
 		reader?.releaseLock();
 	}
 	const body = new Uint8Array(size);
@@ -523,7 +539,7 @@ function countParts(body: Uint8Array, boundary: string, limit: number): number {
 /** The form's fields, checked. The upload is read here, whole, and each piece of it counted by `hold`. */
 async function readForm(
 	request: Request,
-	maxBodyBytes: number,
+	{ maxBodyBytes, uploadSeconds }: SttConfig,
 	hold: (bytes: number) => void
 ): Promise<{ file: Blob; format: Format; language: string | undefined }> {
 	const type = request.headers.get('content-type') ?? '';
@@ -537,7 +553,7 @@ async function readForm(
 	if (length !== null && Number(length) > maxBodyBytes) throw tooLarge(maxBodyBytes);
 	// And by what really comes. The limit is on the whole upload, whatever is in it: fields that nobody reads
 	// take the server's memory like the recording does
-	const body = await readBody(request, maxBodyBytes, hold);
+	const body = await readBody(request, maxBodyBytes, uploadSeconds, hold);
 	// Before the form is taken apart, which is where its parts cost
 	if (countParts(body, boundary, MAX_FORM_PARTS) > MAX_FORM_PARTS) {
 		throw badRequest('The form has too many fields.', 'too_many_fields');

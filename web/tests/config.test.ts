@@ -19,6 +19,7 @@ describe('sttSettings', () => {
 				maxAudioSeconds: 120,
 				maxBodyBytes: 4 * 1024 * 1024,
 				drainSeconds: 60,
+				uploadSeconds: 60,
 				maxUploadBytes: 64 * 1024 * 1024,
 				keys: [new Uint8Array(Buffer.from(VOCAKEY_KEY_B64, 'base64'))]
 			},
