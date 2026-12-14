@@ -13,6 +13,7 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 
+#include "core/seed.h"
 #include "core/sttprof.h"
 #include "core/vkserver.h"
 
@@ -258,15 +259,17 @@ static esp_err_t load_locked(app_config_t *cfg)
     }
 
 #ifdef HAVE_SECRETS_SEED
-    if (!config_is_provisioned(cfg) && sizeof(VOCAKEY_WIFI_SSID) > 1 &&
-        strcmp(VOCAKEY_WIFI_SSID, "your-ssid") != 0) {
+    /* Only what was filled in (core/seed.h): the example's own text, or an
+     * emptied value, is none. */
+    if (!config_is_provisioned(cfg) && seed_given(VOCAKEY_WIFI_SSID, SEED_EXAMPLE_SSID)) {
         ESP_LOGW(TAG, "seeding NVS from main/secrets.h (development build)");
         snprintf(cfg->wifi_ssid, sizeof(cfg->wifi_ssid), "%s", VOCAKEY_WIFI_SSID);
         snprintf(cfg->wifi_pass, sizeof(cfg->wifi_pass), "%s", VOCAKEY_WIFI_PASSWORD);
         /* A key is OpenAI's, so its endpoint goes with it: left empty, the
          * endpoint would be the VocaKey server's, where a profile's key is
-         * never sent. */
-        if (strcmp(VOCAKEY_OPENAI_API_KEY, "sk-...") != 0) {
+         * never sent. Without a key the device starts on the VocaKey server,
+         * as one set up by hand does: never on OpenAI's with none. */
+        if (seed_given(VOCAKEY_OPENAI_API_KEY, SEED_EXAMPLE_KEY)) {
             snprintf(cfg->stt.key, sizeof(cfg->stt.key), "%s", VOCAKEY_OPENAI_API_KEY);
             snprintf(cfg->stt.url, sizeof(cfg->stt.url), "%s", CONFIG_MY_SERVER_STT_URL);
             snprintf(cfg->stt.model, sizeof(cfg->stt.model), "%s", CONFIG_MY_SERVER_STT_MODEL);
