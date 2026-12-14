@@ -6,8 +6,9 @@
 // in one of the two (a folder: its index.html), and an anchor must be an id on the page it names. A link into the repository on GitHub (REPO/blob/main/…, REPO/tree/main/…) must name a
 // file or folder that exists in this checkout, outside its submodules (GitHub shows those as links to their own
 // repositories), and an anchor into a Markdown file must be one of its headings' (the docs' own ids:
-// src/lib/server/headings.js). Other sites are not fetched. An empty address fails, as does a javascript: or vbscript:
-// one anywhere, or a data: link. The firmware is CI's to add, after the build, so firmware/ is not checked.
+// src/lib/server/headings.js). Other sites are not fetched, and a link to one starts with its scheme: one without
+// (//host/…, /\host/…) fails. An empty address fails, as does a javascript: or vbscript: one anywhere, or a data:
+// link. The firmware is CI's to add, after the build, so firmware/ is not checked.
 //
 // The docs' own links are checked as the docs are rendered (src/lib/server/docs.ts); this checks what came out.
 
@@ -152,7 +153,13 @@ function check(attr, ref, scheme, pageUrl) {
 			return `${ref}: no heading "${hash}" in ${file}`;
 		}
 		return undefined;
-	} else url = new URL(ref, pageUrl);
+	} else {
+		url = new URL(ref, pageUrl);
+		// No scheme, and yet another site (//host/…, /\host/…): a browser follows it there
+		if (url.origin !== pageUrl.origin) {
+			return `${ref}: leaves the site for ${url.host}: a link to another site starts with its scheme (https://)`;
+		}
+	}
 
 	if (url.pathname.startsWith(`${BASE}firmware/`)) return undefined;
 	const target = fileFor(url.pathname);
