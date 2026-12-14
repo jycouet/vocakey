@@ -452,7 +452,9 @@ that, file by file, in CI and again inside the image:
   the file goes alone until the server restarts: a file's time can be set back (`cp -p`, `rsync -a`, tar), so
   nothing then says what a copy is a copy of. Keep the bytes in `Bun.file`: Bun answers a Range request with 206
   for a file, and with the whole body for bytes in memory. A file that cannot be read is logged by name and answered
-  as one that is not there; the others are served.
+  as one that is not there; the others are served. Every GET and HEAD under `firmware/` is the front's to answer, a
+  404 included: the adapter's own lookup has whatever firmware was in `static/` when the site was built, as it was
+  then.
 - `/docs/hardware` goes to `/docs/hardware/` by a path alone (`./hardware/`), never by a URL with this server's own
   scheme and port, which would leave https. The pages' links are relative (`paths.relative`), so they need that slash.
 - Only what the built server loads when it runs is in `dependencies`; the image installs those and nothing else. What

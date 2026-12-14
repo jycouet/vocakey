@@ -41,6 +41,10 @@ function adapter(): ServeOptions {
 		fetch: async (request: Request) => {
 			asked++;
 			const { pathname } = new URL(request.url);
+			// Its lookup of the files it serves itself, which has the firmware that was in static/ when it was built
+			if ((request.method === 'GET' || request.method === 'HEAD') && pathname.includes('/firmware/')) {
+				return new Response('the adapter has an old copy');
+			}
 			if (pathname === '/v1/health') {
 				return Response.json({ ready: true }, { headers: { 'cache-control': 'no-store' } });
 			}
@@ -57,6 +61,7 @@ beforeAll(() => {
 	fs.writeFileSync(path.join(firmwareDir, 'app.bin.gz'), zlib.gzipSync(APP));
 	fs.writeFileSync(path.join(firmwareDir, 'app.bin.br'), zlib.brotliCompressSync(APP));
 	fs.writeFileSync(path.join(firmwareDir, 'boot.bin'), BOOT);
+	fs.writeFileSync(path.join(firmwareDir, 'gone.bin'), BOOT);
 	// One that the tests write again under the running server
 	fs.writeFileSync(path.join(firmwareDir, 'part.bin'), APP);
 	fs.writeFileSync(path.join(firmwareDir, 'part.bin.gz'), zlib.gzipSync(APP));
@@ -352,11 +357,24 @@ describe('the firmware', () => {
 			'/firmware/%zz'
 		]) {
 			const response = await get(pathname);
-			expect([pathname, response.status]).toEqual([pathname, 404]);
-			expect(await response.text()).toBe('<h1>404</h1>');
+			// The front's, never the adapter's. The client itself sends the one with %2e%2e as /secret.txt
+			const body = pathname.includes('%2e') ? '<h1>404</h1>' : 'Not found';
+			expect([pathname, response.status, await response.text()]).toEqual([pathname, 404, body]);
+			expect(response.headers.get('cache-control')).toBe('no-cache');
 		}
-		// Other methods are the adapter's to answer
-		expect((await get('/firmware/app.bin', {}, 'POST')).status).toBe(404);
+		// Other methods are the adapter's to answer, which serves files to GET and HEAD alone
+		const post = await get('/firmware/app.bin', {}, 'POST');
+		expect([post.status, await post.text()]).toEqual([404, '<h1>404</h1>']);
+	});
+
+	test('a file gone from the folder is not there, whatever the adapter has', async () => {
+		expect((await get('/firmware/gone.bin')).status).toBe(200);
+		fs.rmSync(path.join(firmwareDir, 'gone.bin'));
+		for (const method of ['GET', 'HEAD']) {
+			const response = await get('/firmware/gone.bin', {}, method);
+			expect([method, response.status]).toEqual([method, 404]);
+		}
+		expect(await (await get('/firmware/gone.bin')).text()).toBe('Not found');
 	});
 
 	test('under a base path', async () => {
@@ -403,7 +421,7 @@ describe('the firmware', () => {
 			for (let round = 0; round < 2; round++) {
 				for (const name of bad) {
 					const response = await at(name);
-					expect([name, response.status, await response.text()]).toEqual([name, 404, '<h1>404</h1>']);
+					expect([name, response.status, await response.text()]).toEqual([name, 404, 'Not found']);
 				}
 			}
 			// Once each, however often it is asked for. A link to nothing is a file that is not there
@@ -423,7 +441,8 @@ describe('the firmware', () => {
 		const options = front(adapter(), { base: '', firmwareDir: path.join(dir, 'missing') });
 		const bare = Bun.serve({ ...options, port: 0 } as Parameters<typeof Bun.serve>[0]);
 		try {
-			expect((await fetch(`http://127.0.0.1:${bare.port}/firmware/app.bin`)).status).toBe(404);
+			const none = await fetch(`http://127.0.0.1:${bare.port}/firmware/app.bin`);
+			expect([none.status, await none.text()]).toEqual([404, 'Not found']);
 			expect((await fetch(`http://127.0.0.1:${bare.port}/`)).headers.get('cache-control')).toBe('no-cache');
 		} finally {
 			await bare.stop(true);

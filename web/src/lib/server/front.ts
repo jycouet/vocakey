@@ -296,8 +296,8 @@ export function front<T extends ServeOptions>(options: T, { base, firmwareDir }:
 
 	const routes: Record<string, unknown> = {};
 	for (const [pathname, route] of Object.entries(options.routes ?? {})) {
-		// Firmware that was in static/ when the site was built is in the adapter's table too: it is served below,
-		// like any other
+		// Firmware that was in static/ when the site was built is in the adapter's table too, and in its own lookup
+		// for the files it serves: it is served below, like any other
 		if (!pathname.startsWith(prefix)) routes[pathname] = wrapRoute(route);
 	}
 
@@ -314,6 +314,9 @@ export function front<T extends ServeOptions>(options: T, { base, firmwareDir }:
 				}
 				const file = firmware(name);
 				if (file) return serveFirmware(request, file);
+				// Never the adapter's: what it has under firmware/ is as it was when the site was built, with the
+				// headers of then, which would answer 304 for a file that is gone, or fail to send it
+				return finish(new Response('Not found', { status: 404 }));
 			}
 		}
 		return inner ? finishLater(inner(request, server)) : finish(new Response('Not found', { status: 404 }));
