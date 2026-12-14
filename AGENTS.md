@@ -284,8 +284,9 @@ root. A patch that stops applying fails the build and names itself.
   URL, and a new device or profile starts as one. `CONFIG_MY_SERVER_STT_URL` and `_MODEL` (OpenAI's) are what **Use my
   server** starts from. A profile's own API key never goes to the VocaKey server: the page sends `clearkey` with every
   save of such a profile, and for any request to its host (`vkserver_host()`) `stt_client.c` sends the firmware's
-  built-in key in its place, whatever is stored. Copy about the server says that recordings and transcripts are not
-  kept, and never "no logging": the proxy in front of it may log addresses.
+  built-in key in its place, whatever is stored. Copy about the server says that recordings and their transcripts
+  are never saved (or not kept), and never "nothing is saved" or "no logging": the server writes log lines about its
+  work (timings, never a recording or a transcript), and the proxy in front of it logs connections.
 - What guards or reads a request to the VocaKey server goes by the endpoint's **host** (`vkserver_host()`: any
   scheme, port, path or capitals), never by the URL to the letter (`vkserver_is()`, which only names a profile): the
   key, as above; "Accept any certificate", never stored, read back or used for that host (`vkserver_any_cert()`); and
@@ -357,9 +358,17 @@ works inside. The site's Hardware and Security pages are `docs/boards.md` and `d
 `hardware` and `security`). `docs/hardware.md` and `docs/security.md` are the developer's references: by the owner's
 decision they are not published, they keep their names because the code and this file cite them, and each short page
 ends with a link to its reference. The owner's line for the Security page: it says that the device saves the API key
-and the Wi-Fi password, to keep in mind if it is lost or given away, without drama and without a word on encryption;
-and, in one plain line, that with the VocaKey server the recordings go to vocakey.dev to be transcribed and are not
-kept.
+and the Wi-Fi password, to keep in mind if it is lost or given away, without drama and without a word on encryption.
+
+The owner's rule for the VocaKey server in what people read: it is described once, and named almost nowhere else.
+The published docs have it in two places, both in `docs/getting-started.md`: one short sentence in the introduction
+(out of the box it is the free VocaKey server), and the one full description at the top of "Use your own speech
+service" (free; Cohere Transcribe 2.0 Nano, an open speech-recognition model by Cohere, on a server in the EU;
+recordings and their transcripts never saved; its 14 languages), which also recommends an account of one's own. Setup's
+step 4 only says to leave Transcription as it is. `docs/what-is-saved.md`, `docs/custom-endpoints.md` and
+`docs/boards.md` do not mention it, and `README.md` names it once, with a link to that section. Do not explain it
+anywhere else, and do not add a line about it to the Security page. The developer's references (`docs/security.md`,
+this file, `frontend/README.md`) keep their detail.
 
 ## Working with the physical board
 
