@@ -145,9 +145,10 @@ typedef struct {
     /* The string fields stored but not readable here (CFGREAD_*, core/cfgread.h):
      * longer than their field, written by other firmware. Each is left empty, the
      * key too while the endpoint is unreadable, and nothing is uploaded while
-     * either is (cfgread_upload_refusal). The profile's are here too (as in
-     * stt.unreadable). A save leaves each stored as it is while it is still
-     * empty. Set by config_load(); never stored. */
+     * either is (cfgread_upload_refusal; but for a key beside the VocaKey
+     * server's endpoint, where none of the profile's is sent). The profile's
+     * are here too (as in stt.unreadable). A save leaves each stored as it is
+     * while it is still empty. Set by config_load(); never stored. */
     unsigned unreadable;
 } app_config_t;
 
@@ -184,8 +185,8 @@ bool config_is_provisioned(const app_config_t *cfg);
  * (only profile 0 can be such a record: another with no endpoint does not
  * exist). A key stored beside an empty endpoint is not sent there
  * (vkserver_host(), main/stt_client.c). An unreadable URL is empty too, but
- * is no such record: check cfgread_upload_refusal(cfg->unreadable) before
- * sending anything to it. */
+ * is no such record: check cfgread_upload_refusal(cfg->unreadable, ...)
+ * before sending anything to it. */
 const char *config_stt_url(const stt_profile_t *p);
 const char *config_stt_model(const stt_profile_t *p);
 

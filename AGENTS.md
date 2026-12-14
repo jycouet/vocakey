@@ -294,7 +294,8 @@ root. A patch that stops applying fails the build and names itself.
 - An install from the site keeps NVS, so it can hold a string too long for this firmware's field (TapTalk's, or a
   later VocaKey's). `config_load()` leaves it empty and marks it in `app_config_t.unreadable` (`core/cfgread.h`), never
   a default in its place: while the endpoint or the key is unreadable nothing is uploaded and a press says so, a key
-  whose endpoint is unreadable is withheld, and a save leaves an unreadable value stored until the field gets one.
+  whose endpoint is unreadable is withheld, and a save leaves an unreadable value stored until the field gets one. An
+  unreadable key beside an endpoint at the VocaKey server's host stops nothing: no key of the profile's is sent there.
 
 ### Website
 
