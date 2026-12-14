@@ -10,6 +10,18 @@ import type { SttSettings } from './config.ts';
 import { SttService } from './service.ts';
 import type { Engine } from './types.ts';
 
+/** What gets the model onto the disk and loads it: model.ts's and engine.ts's. */
+export interface EngineModules {
+	ensureModel: (dir: string, log?: (message: string) => void) => Promise<void>;
+	loadEngine: (dir: string, options?: { threads?: number; slots?: number }) => Promise<Engine>;
+}
+
+/** The real ones. Imported only when asked for, so that the mock needs neither the model nor the runtime that runs it. */
+async function engineModules(): Promise<EngineModules> {
+	const [{ ensureModel }, { loadEngine }] = await Promise.all([import('./model.ts'), import('./engine.ts')]);
+	return { ensureModel, loadEngine };
+}
+
 interface Running {
 	service: SttService;
 	/** Ends the tries to start the engine. */
@@ -28,6 +40,8 @@ export interface StartOptions {
 	log?: (message: string) => void;
 	/** Seconds to wait before try n + 1 of starting the engine: 10, 20, 40… and 5 minutes at most. */
 	retrySeconds?: (attempt: number) => number;
+	/** In place of model.ts and engine.ts: for the tests, which have no model. */
+	modules?: () => Promise<EngineModules>;
 }
 
 /** Starts the service, once; returns at once. */
@@ -39,10 +53,15 @@ export function startStt(settings: SttSettings, options: StartOptions = {}): Stt
 	const service = new SttService(settings.service, { log });
 	const stop = new AbortController();
 	slot[KEY] = { service, stop };
-	void boot(service, settings, log, retrySeconds, stop.signal);
+	void boot(service, settings, log, retrySeconds, options.modules ?? engineModules, stop.signal);
 	return service;
 }
 
+/**
+ * Stops the service: whoever waits or is being transcribed is answered 503, and the engine's threads are ended. It
+ * is over only when they are, which the process must wait for (engine.ts: a thread cannot be cut off in the middle
+ * of a model run). Safe to call more than once.
+ */
 export async function stopStt(): Promise<void> {
 	const running = slot[KEY];
 	if (!running) return;
@@ -52,10 +71,13 @@ export async function stopStt(): Promise<void> {
 }
 
 /** The engine the settings name, loaded. */
-async function engineFor(settings: SttSettings, log: (message: string) => void): Promise<Engine> {
+async function engineFor(
+	settings: SttSettings,
+	log: (message: string) => void,
+	modules: () => Promise<EngineModules>
+): Promise<Engine> {
 	if (settings.engine === 'mock') return new MockEngine(settings.mock);
-	// Only here, so that the mock needs neither the model nor the runtime that runs it
-	const [{ ensureModel }, { loadEngine }] = await Promise.all([import('./model.ts'), import('./engine.ts')]);
+	const { ensureModel, loadEngine } = await modules();
 	await ensureModel(settings.modelDir, log);
 	return loadEngine(settings.modelDir, { threads: settings.threads, slots: settings.service.slots });
 }
@@ -65,13 +87,14 @@ async function boot(
 	settings: SttSettings,
 	log: (message: string) => void,
 	retrySeconds: (attempt: number) => number,
+	modules: () => Promise<EngineModules>,
 	stopped: AbortSignal
 ): Promise<void> {
 	const started = performance.now();
 	for (let attempt = 0; !stopped.aborted; attempt++) {
 		try {
 			await service.start();
-			const engine = await engineFor(settings, log);
+			const engine = await engineFor(settings, log, modules);
 			if (stopped.aborted) {
 				await engine.close();
 				return;

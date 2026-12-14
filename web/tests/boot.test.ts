@@ -1,27 +1,27 @@
 // The service's start: the site does not wait for the engine, and an engine that does not start is tried again.
-import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { sttService, startStt, stopStt, type EngineModules } from '#lib/server/stt/boot.ts';
 import { MockEngine } from '#lib/server/stt/mock-engine.ts';
 import { sttSettings } from '#lib/server/stt/config.ts';
 import { formRequest, makeWav, until } from './helpers.ts';
 
-// The model and the engine, stood in for: the real ones download and load a model
+// The model and the engine, stood in for: the real ones download and load a model. They are handed to startStt()
+// and not put in the real modules' place (mock.module), which would be for every test file of the run
 const calls: string[] = [];
 let failures = 0;
-mock.module('#lib/server/stt/model.ts', () => ({
-	ensureModel: async (dir: string, log?: (message: string) => void) => {
+let engine: MockEngine | undefined;
+const modules = async (): Promise<EngineModules> => ({
+	ensureModel: async (dir, log) => {
 		calls.push(`ensureModel ${dir}`);
 		log?.('model: checked');
 		if (failures-- > 0) throw new Error('no network\nand a second line that is not for the log');
-	}
-}));
-mock.module('#lib/server/stt/engine.ts', () => ({
-	loadEngine: async (dir: string, options: { threads?: number; slots?: number }) => {
+	},
+	loadEngine: async (dir, options) => {
 		calls.push(`loadEngine ${dir} ${JSON.stringify(options)}`);
-		return new MockEngine({ text: 'From the stand-in.', cost: 0 });
+		engine = new MockEngine({ text: 'From the stand-in.', cost: 0, minMs: 200 });
+		return engine;
 	}
-}));
-
-const { sttService, startStt, stopStt } = await import('#lib/server/stt/boot.ts');
+});
 
 const logs: string[] = [];
 const log = (message: string): void => void logs.push(message);
@@ -30,6 +30,7 @@ afterEach(async () => {
 	logs.length = 0;
 	calls.length = 0;
 	failures = 0;
+	engine = undefined;
 });
 
 describe('startStt', () => {
@@ -55,7 +56,7 @@ describe('startStt', () => {
 
 	test('the model is checked, then loaded with the settings', async () => {
 		const settings = sttSettings({ STT_ENGINE: 'onnx', MODEL_DIR: '/data/model', STT_THREADS: '3', STT_SLOTS: '1' });
-		const service = startStt(settings, { log });
+		const service = startStt(settings, { log, modules });
 		await until(() => service.health().ready);
 		expect(calls).toEqual(['ensureModel /data/model', 'loadEngine /data/model {"threads":3,"slots":1}']);
 		const response = await service.handle(formRequest(makeWav()), 'a');
@@ -69,6 +70,7 @@ describe('startStt', () => {
 		const waits: number[] = [];
 		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), {
 			log,
+			modules,
 			retrySeconds: (attempt) => {
 				waits.push(attempt);
 				return 0.05;
@@ -89,7 +91,7 @@ describe('startStt', () => {
 
 	test('the first wait is 10 s, and stopping does not wait it out', async () => {
 		failures = 1_000;
-		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), { log });
+		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), { log, modules });
 		await until(() => logs.some((line) => line.startsWith('stt: not started')));
 		expect(logs.at(-1)).toBe('stt: not started: no network; trying again in 10 s');
 		const asked = performance.now();
@@ -97,5 +99,51 @@ describe('startStt', () => {
 		expect(performance.now() - asked).toBeLessThan(1000);
 		expect(sttService()).toBeUndefined();
 		expect(service.health().ready).toBe(false);
+	});
+});
+
+describe('stopStt', () => {
+	test('answers whoever is being transcribed 503, and is over only when the engine has closed', async () => {
+		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), { log, modules });
+		await until(() => service.health().ready);
+		const underWay = service.handle(formRequest(makeWav()), 'a');
+		await until(() => service.health().running === 1);
+		// The engine's close() takes a while: the threads end between two runs of the model
+		let closed = false;
+		const close = engine!.close.bind(engine);
+		engine!.close = async () => {
+			await close();
+			await Bun.sleep(80);
+			closed = true;
+		};
+		const stopping = stopStt();
+		expect((await underWay).status).toBe(503);
+		expect(closed).toBe(false);
+		// A second call (the adapter's own shutdown event, after the signal) changes nothing
+		await stopStt();
+		await stopping;
+		expect(closed).toBe(true);
+		expect(sttService()).toBeUndefined();
+		expect(logs.filter((line) => line.includes('failed'))).toEqual([]);
+	});
+
+	test('while the engine still loads: the engine is closed as soon as it has', async () => {
+		let loaded: MockEngine | undefined;
+		let closed = false;
+		const slow = async (): Promise<EngineModules> => ({
+			ensureModel: async () => {},
+			loadEngine: async () => {
+				await Bun.sleep(60);
+				loaded = new MockEngine();
+				loaded.close = async () => void (closed = true);
+				return loaded;
+			}
+		});
+		const service = startStt(sttSettings({ STT_ENGINE: 'onnx' }), { log, modules: slow });
+		await Bun.sleep(10);
+		await stopStt();
+		await until(() => closed);
+		expect(service.health().ready).toBe(false);
+		expect(logs).toEqual([]);
 	});
 });

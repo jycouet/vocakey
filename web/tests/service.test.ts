@@ -47,7 +47,9 @@ describe('the answer', () => {
 		expect(response.headers.get('content-type')).toStartWith('application/json');
 		expect(response.headers.get('cache-control')).toBe('no-store');
 		expect(await response.json()).toEqual({ text: MOCK_TEXT });
-		expect(seen).toEqual([{ samples: 32000, options: { language: 'de' } }]);
+		expect(seen.length).toBe(1);
+		expect(seen[0].samples).toBe(32000);
+		expect(seen[0].options?.language).toBe('de');
 	});
 
 	test('json is the default; model, prompt and temperature are ignored', async () => {
@@ -329,19 +331,32 @@ describe('one address', () => {
 		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
 	});
 
-	test('a client that leaves while its recording is transcribed keeps its place taken until that ends', async () => {
-		const { s, engine } = await start({ perAddress: 1 }, { minMs: 120 });
+	test('a client that leaves while its recording is transcribed: the engine gives it up, and its place is free', async () => {
+		const { s, engine } = await start({ perAddress: 1, costSeed: 0.5 }, { minMs: 400 });
 		const leaving = new AbortController();
+		const asked = performance.now();
 		const left = s.handle(formRequest(ONE_SECOND, {}, { signal: leaving.signal }), 'a');
-		await until(() => s.health().running === 1);
+		await until(() => engine.running === 1);
 		leaving.abort();
 		expect((await left).status).toBe(499);
-		// The engine cannot be stopped: the work goes on, and so does the count
-		expect(s.health().running).toBe(1);
-		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(429);
-		await until(() => s.health().running === 0);
+		// Given up at once, not at the end of the 400 ms the engine would have taken
+		await until(() => s.health().running === 0 && engine.running === 0);
+		expect(performance.now() - asked).toBeLessThan(300);
+		// Its address is free again, and what it left behind is neither a failure nor a measurement
 		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
+		expect(logs).toEqual([]);
+		s.summarise();
+		expect(logs[0]).toContain('1 transcribed');
+		expect(logs[0]).toContain('0 failed, 1 left');
 		expect(engine.peak).toBe(1);
+	});
+
+	test('the engine is given the request\'s signal', async () => {
+		const seen: (AbortSignal | undefined)[] = [];
+		const { s } = await start({}, { onStart: (_, options) => seen.push(options?.signal) });
+		const request = formRequest(ONE_SECOND, { language: 'en' });
+		expect((await s.handle(request, 'a')).status).toBe(200);
+		expect(seen).toEqual([request.signal]);
 	});
 });
 
@@ -514,19 +529,25 @@ describe('the log', () => {
 });
 
 describe('stopping', () => {
-	test('answers whoever still waits, and logs nothing', async () => {
-		const { s } = await start({ slots: 1 }, { minMs: 150 });
+	test('answers whoever waits and whoever is being transcribed 503, and logs nothing', async () => {
+		const { s, engine } = await start({ slots: 1 }, { minMs: 400 });
 		const first = s.handle(formRequest(ONE_SECOND), 'a');
 		await until(() => s.health().running === 1);
 		const second = s.handle(formRequest(ONE_SECOND), 'b');
 		await until(() => s.health().waiting === 1);
+		const asked = performance.now();
 		await s.stop();
 		service = undefined;
-		expect((await second).status).toBe(503);
-		// The one under way was not cut short by the service: its answer still comes
-		expect((await first).status).toBe(200);
+		for (const response of [await first, await second]) {
+			expect(await errorOf(response)).toMatchObject({ status: 503, code: 'server_busy' });
+		}
+		// At once: the engine's close() fails the clip under way, it is not waited for
+		expect(performance.now() - asked).toBeLessThan(300);
+		expect(engine.running).toBe(0);
 		expect(logs).toEqual([]);
 		expect(s.health()).toEqual({ ready: false, running: 0, waiting: 0 });
+		// And a request that comes after
+		expect((await s.handle(formRequest(ONE_SECOND), 'c')).status).toBe(503);
 	});
 });
 

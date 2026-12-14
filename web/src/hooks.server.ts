@@ -12,7 +12,15 @@ export const init: ServerInit = () => {
 	startStt(sttSettings(process.env, { dev }));
 };
 
-// adapter-bun, once the server has stopped taking requests
-process.on('sveltekit:shutdown', () => {
-	void stopStt();
-});
+// Stopping. adapter-bun, told to stop (SIGTERM from Docker, Ctrl+C), waits for the requests under way before it lets
+// the process end, and a transcription can take most of a minute: Docker kills the container after ten seconds. So
+// the service stops at the signal itself: whoever waits or is being transcribed is answered 503 at once, the
+// adapter then has nothing to wait for, and the process ends when the engine's threads have ended, which it must
+// not be cut short of (stopStt). The adapter's own event comes after and finds it done, or stops it if the signal
+// was not ours to see.
+if (!building && !dev) {
+	const stop = (): void => void stopStt();
+	process.once('SIGTERM', stop);
+	process.once('SIGINT', stop);
+	process.on('sveltekit:shutdown', stop);
+}

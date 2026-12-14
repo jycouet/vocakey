@@ -3,13 +3,16 @@
 //
 //   STT_ENGINE       onnx (the model) or mock (a fixed text after a wait; mock-engine.ts). Default: onnx, and mock
 //                    under `vite dev`.
-//   MODEL_DIR        where the model is downloaded to and loaded from. Default: ./model
+//   MODEL_DIR        where the model is downloaded to (295 MB) and loaded from. Default: ./.model, where the
+//                    engine's scripts and tests keep it too.
 //   STT_SLOTS        transcriptions at a time. Default 2.
 //   STT_THREADS      the engine's threads for each of them. Default 1.
 //   STT_PER_IP       requests one address may have in flight. Default 2.
 //   STT_DEADLINE_S   a request that would not be answered within this many seconds is refused at once. Default 50:
 //                    the device stops waiting at 60 (STT_TIMEOUT_MS, main/stt_client.c).
-//   STT_COST_SEED    seconds of work for a second of audio, until the server has measured it. Default 0.3.
+//   STT_COST_SEED    seconds of work for a second of audio, until the server has measured it. Default 0.3: the
+//                    engine measured 0.15 on an M3 and 0.20 to 0.25 in a 2-core linux/arm64 container, a slot each
+//                    (scripts/stt-bench.ts), so 0.3 errs towards refusing.
 //   STT_MOCK_COST    the mock engine's wait, in seconds for a second of audio. Default 0.05.
 //   STT_MOCK_TEXT    what the mock engine answers.
 //   VOCAKEY_KEYS     the keys a request may carry, in base64, separated by commas, in place of the built-in one
@@ -45,7 +48,7 @@ export function sttSettings(env: Env, { dev = false } = {}): SttSettings {
 	const positive = { min: Number.MIN_VALUE };
 	return {
 		engine,
-		modelDir: path.resolve(env.MODEL_DIR?.trim() || 'model'),
+		modelDir: path.resolve(env.MODEL_DIR?.trim() || '.model'),
 		threads: number(env, 'STT_THREADS', 1, { integer: true, min: 1 }),
 		service: {
 			...DEFAULTS,

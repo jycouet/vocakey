@@ -16,9 +16,10 @@
 //    estimates when this recording would be done, from the jobs ahead of it and what a second of audio costs
 //    (estimate.ts), counted from when the request arrived. Later than `deadlineSeconds`: 503, at once.
 // 6. Into the queue (queue.ts). The request waits for its own job. If its deadline passes while the job still
-//    waits, it answers 503 and the job leaves the queue; if the client goes away, the job leaves too. Either way no
-//    work is done for an answer nobody will read. A job that has started runs to its end: the engine cannot be
-//    stopped. Its address keeps its place taken until then, so going away and asking again gains nothing.
+//    waits, it answers 503 and the job leaves the queue; if the client goes away, the job leaves too, and one that
+//    is being transcribed is given up: the engine gets the request's signal, and stops at its next step. Either
+//    way no work is done for an answer nobody will read. A job that has started and still has its client runs to
+//    its end, past its deadline if need be.
 //
 // Nothing of a request is kept. The recording lives in this module's memory until its job ends; the transcript goes
 // into the response and nowhere else; an address is remembered only while it has a request in flight. The log gets
@@ -79,6 +80,8 @@ interface Job {
 	arrived: number;
 	deadline: number;
 	started: number;
+	/** The request's: aborted when the client has gone. */
+	signal: AbortSignal;
 	finish: (outcome: Outcome) => void;
 	/** Set once the request is gone while the job still runs: called when it ends. */
 	onEnd?: () => void;
@@ -118,6 +121,8 @@ export class SttService {
 	#engine: Engine | undefined;
 	#counts = emptyCounts();
 	#summary: ReturnType<typeof setInterval> | undefined;
+	/** stop() was called: what still runs is answered 503, not 500. */
+	#stopping = false;
 
 	constructor(config: Partial<SttConfig> = {}, options: SttServiceOptions = {}) {
 		this.config = { ...DEFAULTS, ...config };
@@ -145,19 +150,24 @@ export class SttService {
 		this.#engine = engine;
 	}
 
+	/**
+	 * Stops the service, for good. Whoever waits is answered 503 now, and so is whoever is being transcribed: the
+	 * engine's close() fails its clips at once. It then waits for the engine's threads to end, which the process
+	 * must do before it exits (engine.ts): up to some seconds when one is in the middle of a model run.
+	 */
 	async stop(): Promise<void> {
+		this.#stopping = true;
 		clearInterval(this.#summary);
-		// Whoever still waits is told so; a transcription under way is not waited for
 		for (const job of [...this.#jobs.values()]) {
 			if (job.state !== 'waiting') continue;
 			this.#end(job);
 			job.finish(busy());
 		}
-		await this.#queue?.stop();
-		this.#queue = undefined;
 		const engine = this.#engine;
 		this.#engine = undefined;
 		await engine?.close();
+		await this.#queue?.stop();
+		this.#queue = undefined;
 	}
 
 	/** GET /v1/health: whether requests are taken, and how many are being transcribed and waiting. Nothing else. */
@@ -238,7 +248,8 @@ export class SttService {
 			this.#log(`stt: a request failed: ${firstLine(error)}`);
 			return failed().response();
 		} finally {
-			// A transcription under way goes on without its request, and its address stays counted until it ends
+			// A transcription whose request is over (its client went away) is given up by the engine: its address
+			// stays counted for the moment that takes
 			if (mine.job?.state === 'running') mine.job.onEnd = release;
 			else release();
 		}
@@ -258,6 +269,7 @@ export class SttService {
 			arrived,
 			deadline: arrived + this.config.deadlineSeconds * 1000,
 			started: 0,
+			signal: request.signal,
 			finish: resolve
 		};
 		this.#jobs.set(job.id, job);
@@ -281,7 +293,8 @@ export class SttService {
 				if (job.state === 'waiting') throw busy();
 				outcome = await Promise.race([promise, gone]);
 			}
-			if (outcome === GONE) throw GONE;
+			// The engine gives a clip up on the same signal: whichever of the two was told first, the client is gone
+			if (outcome === GONE || signal.aborted) throw GONE;
 			if (outcome instanceof ApiError) throw outcome;
 			return answer(format, outcome.text, language, seconds);
 		} finally {
@@ -358,7 +371,9 @@ export class SttService {
 
 		let outcome: Outcome;
 		try {
-			const text = await engine.transcribe(pcm, job.language ? { language: job.language } : undefined);
+			// With the request's signal: the engine gives the clip up when the client has gone
+			const options = { signal: job.signal, ...(job.language ? { language: job.language } : {}) };
+			const text = await engine.transcribe(pcm, options);
 			const work = (performance.now() - job.started) / 1000;
 			this.#cost.observe(job.seconds, work);
 			this.#counts.done++;
@@ -367,8 +382,12 @@ export class SttService {
 			this.#counts.workSeconds += work;
 			outcome = { text };
 		} catch (error) {
-			this.#log(`stt: a transcription failed: ${firstLine(error)}`);
-			outcome = failed();
+			// Given up, because the client went away or the server is stopping: not a failure, and nothing to log
+			if (job.signal.aborted || this.#stopping) outcome = busy();
+			else {
+				this.#log(`stt: a transcription failed: ${firstLine(error)}`);
+				outcome = failed();
+			}
 		}
 		this.#end(job);
 		job.finish(outcome);

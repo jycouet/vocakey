@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import adapter from '@sveltejs/adapter-bun';
 import { sveltekit } from '@sveltejs/kit/vite';
@@ -61,9 +62,55 @@ function espWebToolsReset(): Plugin {
 	};
 }
 
+// The speech engine runs the model in worker threads, and starts each from a file:
+// `new Worker(new URL('./worker.ts', import.meta.url))` in src/lib/server/stt/engine.ts. From the sources (the dev
+// server, the tests, the engine's scripts) Bun runs that as it stands. The built server is bundled, though, and
+// there is no worker.ts beside the chunk the engine ends up in. So in the server's build the worker becomes a chunk
+// of its own, with what it imports (the model's front end; ONNX Runtime stays a package the image installs), and
+// the engine's line names that chunk, by its path from the chunk the line is in. If the engine's line is not the
+// one replaced, or the build takes the engine in without the worker, the build stops.
+const STT_ENGINE = /[\\/]src[\\/]lib[\\/]server[\\/]stt[\\/]engine\.ts$/;
+const STT_WORKER = fileURLToPath(new URL('./src/lib/server/stt/worker.ts', import.meta.url));
+const WORKER_URL = /new URL\((['"])\.\/worker\.ts\1,\s*import\.meta\.url\)/g;
+/** Stands in for the worker chunk's path until the chunks have their names. */
+const WORKER_PATH = '__VOCAKEY_STT_WORKER_PATH__';
+
+function sttWorker(): Plugin {
+	/** The worker's chunk, once the engine has been seen; and whether its path was put in. */
+	let worker: string | undefined;
+	let placed = false;
+	return {
+		name: 'vocakey-stt-worker',
+		apply: 'build',
+		buildStart() {
+			worker = undefined;
+			placed = false;
+		},
+		transform(code, id) {
+			if (!STT_ENGINE.test(id.split('?')[0])) return null;
+			if ([...code.matchAll(WORKER_URL)].length !== 1) {
+				throw new Error(`${id}: the line that starts the worker is not the one vite.config.ts replaces`);
+			}
+			worker = this.emitFile({ type: 'chunk', id: STT_WORKER });
+			return code.replace(WORKER_URL, `new URL(${JSON.stringify(WORKER_PATH)}, import.meta.url)`);
+		},
+		renderChunk(code, chunk) {
+			if (!worker || !code.includes(WORKER_PATH)) return null;
+			const from = path.posix.dirname(chunk.fileName);
+			const to = path.posix.relative(from, this.getFileName(worker));
+			placed = true;
+			return { code: code.replaceAll(WORKER_PATH, to.startsWith('.') ? to : `./${to}`), map: null };
+		},
+		generateBundle() {
+			if (worker && !placed) throw new Error('the speech engine was bundled without its worker\'s path');
+		}
+	};
+}
+
 export default defineConfig({
 	plugins: [
 		espWebToolsReset(),
+		sttWorker(),
 		sveltekit({
 			compilerOptions: {
 				runes: ({ filename }) =>

@@ -12,7 +12,7 @@ const bytes = (length: number, seed: number) => Uint8Array.from({ length }, (_, 
 const sha256 = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
 
 /** What the server holds, by file name: the tests change it to serve a wrong file. */
-const served = new Map<string, Uint8Array>([
+const served = new Map<string, Uint8Array<ArrayBuffer>>([
 	['weights.bin', bytes(300_000, 1)],
 	['graph.onnx', bytes(5_000, 2)]
 ]);

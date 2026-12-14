@@ -10,7 +10,7 @@ describe('sttSettings', () => {
 	test('the defaults: the model, two at a time, two for an address, 50 s', () => {
 		expect(sttSettings({})).toEqual({
 			engine: 'onnx',
-			modelDir: path.resolve('model'),
+			modelDir: path.resolve('.model'),
 			threads: 1,
 			service: {
 				slots: 2,
