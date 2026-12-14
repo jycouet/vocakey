@@ -97,8 +97,11 @@ orient_t config_orient_from_int(int value)
 }
 
 /* A string field into out (cap bytes, never more). Nothing stored reads as
- * empty, and so does a value that does not fit the field: it is taken as not
- * stored, never cut short, and never an error, which would stop the boot. */
+ * empty, and so does a value that does not fit the field, or is not a string:
+ * it is taken as not stored, never cut short, and never an error, which would
+ * stop the boot (app_main.c). In IDF 6.1.1 a value of another type reads as
+ * not found; TYPE_MISMATCH is taken the same way, should a later IDF report
+ * it. */
 static esp_err_t get_str(nvs_handle_t h, const char *key, char *out, size_t cap)
 {
     size_t len = cap;
@@ -107,8 +110,8 @@ static esp_err_t get_str(nvs_handle_t h, const char *key, char *out, size_t cap)
         return ESP_OK;
     }
     out[0] = '\0';
-    if (err == ESP_ERR_NVS_INVALID_LENGTH) {
-        ESP_LOGW(TAG, "stored %s does not fit its field: taken as not stored", key);
+    if (err == ESP_ERR_NVS_INVALID_LENGTH || err == ESP_ERR_NVS_TYPE_MISMATCH) {
+        ESP_LOGW(TAG, "stored %s cannot be read (%s): taken as not stored", key, esp_err_to_name(err));
         return ESP_OK;
     }
     return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;

@@ -317,8 +317,8 @@ static void stt_task(void *arg)
      * a profile's key when it switches the profile there, but one can be
      * stored beside that endpoint all the same (a settings file, that address
      * typed into "Use my server", main/secrets.h). Anywhere else it is the
-     * profile's, if it has one. The built-in key is decoded here, for this request, and is
-     * nowhere else: not in NVS, not on the settings page. */
+     * profile's, if it has one. The built-in key is decoded here, for this
+     * request, and is nowhere else: not in NVS, not on the settings page. */
     char builtin[VKSERVER_KEY_CAP] = "";
     const char *key = s_key;
     if (vkserver_host(s_url)) {

@@ -336,8 +336,9 @@ root. A patch that stops applying fails the build and names itself.
 - The firmware reads only the settings it writes itself: nothing is kept for another firmware's (TapTalk's, an older
   or a later VocaKey's), by the owner's decision, since no device but the owner's own is in use. A setting that is not
   stored gets its default, which is how a new device starts and how a new setting appears. A stored string that does
-  not fit its field is taken as not stored (`get_str()` in `main/config_store.c`), and a number out of range as the
-  default. What stays for the owner's device is the NVS namespace (`taptalk`) and every key's name: never rename one.
+  not fit its field, or that is not a string, is taken as not stored (`get_str()` in `main/config_store.c`), and a
+  number out of range as the default: nothing stored may stop the boot. What stays for the owner's device is the NVS
+  namespace (`taptalk`) and every key's name: never rename one.
 
 ### Website
 
