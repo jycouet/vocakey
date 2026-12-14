@@ -1,5 +1,4 @@
 #include "core/cfgread.h"
-#include "core/vkserver.h"
 #include "test_util.h"
 
 #define ALL (CFGREAD_SSID | CFGREAD_PASS | CFGREAD_KEY | CFGREAD_URL | CFGREAD_MODEL | CFGREAD_LANG | CFGREAD_LAYOUT | CFGREAD_NAME)
@@ -17,47 +16,17 @@ TEST_MAIN("cfgread", {
     }
 
     /* --- an upload: refused while the endpoint or the key is unknown, and only then --- */
-    static const char OWN[] = "https://api.openai.com/v1/audio/transcriptions";
-    CHECK(cfgread_upload_refusal(0, OWN) == NULL);
-    CHECK_EQ_STR(cfgread_upload_refusal(CFGREAD_URL, ""), "Endpoint unreadable - set it again");
-    CHECK_EQ_STR(cfgread_upload_refusal(CFGREAD_URL | CFGREAD_KEY, ""), "Endpoint unreadable - set it again");
-    CHECK_EQ_STR(cfgread_upload_refusal(CFGREAD_KEY, OWN), "API key unreadable - set it again");
-    CHECK_EQ_STR(cfgread_upload_refusal(CFGREAD_KEY, "http://10.0.0.2:8000/v1/audio/transcriptions"),
-                 "API key unreadable - set it again");
+    CHECK(cfgread_upload_refusal(0) == NULL);
+    CHECK_EQ_STR(cfgread_upload_refusal(CFGREAD_URL), "Endpoint unreadable - set it again");
+    CHECK_EQ_STR(cfgread_upload_refusal(CFGREAD_URL | CFGREAD_KEY), "Endpoint unreadable - set it again");
+    CHECK_EQ_STR(cfgread_upload_refusal(CFGREAD_KEY), "API key unreadable - set it again");
     /* The rest have harmless defaults: auto language, the US layout, the default model at the stored endpoint */
     CHECK(cfgread_upload_refusal(CFGREAD_SSID | CFGREAD_PASS | CFGREAD_MODEL | CFGREAD_LANG | CFGREAD_LAYOUT |
-                                 CFGREAD_NAME, OWN) == NULL);
+                                 CFGREAD_NAME) == NULL);
     for (unsigned m = 0; m <= ALL; m++) {
-        CHECK((cfgread_upload_refusal(m, OWN) != NULL) == ((m & (CFGREAD_URL | CFGREAD_KEY)) != 0));
+        CHECK((cfgread_upload_refusal(m) != NULL) == ((m & (CFGREAD_URL | CFGREAD_KEY)) != 0));
         /* Whatever a load marks, an unreadable endpoint is never uploaded to */
-        if (m & CFGREAD_URL) CHECK(cfgread_upload_refusal(cfgread_withhold(m), OWN) != NULL);
-    }
-    /* At the VocaKey server's host the profile's key is never sent (core/vkserver.h), so one that cannot be read
-     * stops nothing: a device whose key TapTalk or a later firmware wrote too long still dictates there. By the
-     * host, as the request chooses its key, however the endpoint is spelled */
-    static const char *const VOCAKEY[] = {
-        VKSERVER_URL,
-        "https://VOCAKEY.DEV/v1/audio/transcriptions",
-        "https://vocakey.dev:443/v1/audio/transcriptions",
-        "https://vocakey.dev./v1/audio/transcriptions",
-        "https://vocakey.dev/v2/other",
-    };
-    for (size_t i = 0; i < sizeof(VOCAKEY) / sizeof(VOCAKEY[0]); i++) {
-        CHECK(cfgread_upload_refusal(CFGREAD_KEY, VOCAKEY[i]) == NULL);
-        CHECK(cfgread_upload_refusal(CFGREAD_KEY | CFGREAD_MODEL | CFGREAD_LANG | CFGREAD_NAME, VOCAKEY[i]) == NULL);
-        CHECK(cfgread_upload_refusal(0, VOCAKEY[i]) == NULL);
-    }
-    CHECK_EQ_STR(cfgread_upload_refusal(CFGREAD_KEY, "https://vocakey.dev.example.com/v1"),
-                 "API key unreadable - set it again");
-    /* An unreadable endpoint is still refused, whatever stands in its place: the caller's default for an empty
-     * endpoint is the VocaKey server's own, and the recordings must not go there unasked */
-    for (unsigned m = 0; m <= ALL; m++) {
-        if (m & CFGREAD_URL) {
-            CHECK_EQ_STR(cfgread_upload_refusal(m, VKSERVER_URL), "Endpoint unreadable - set it again");
-            CHECK_EQ_STR(cfgread_upload_refusal(cfgread_withhold(m), VKSERVER_URL), "Endpoint unreadable - set it again");
-        } else {
-            CHECK(cfgread_upload_refusal(m, VKSERVER_URL) == NULL);
-        }
+        if (m & CFGREAD_URL) CHECK(cfgread_upload_refusal(cfgread_withhold(m)) != NULL);
     }
 
     /* --- a save: an unreadable value stays stored until the field is given one --- */

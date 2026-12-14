@@ -5,9 +5,7 @@
  * mask is here, pure, so that the host tests hold it:
  *
  *  - An empty field usually means the default, but an unreadable endpoint is not the default one (the VocaKey
- *    server's). Nothing is uploaded while the endpoint or the key is unknown, and the screen says which. A key the
- *    VocaKey server would not be sent anyway is not missed: an unreadable one beside that server's endpoint stops
- *    nothing.
+ *    server's). Nothing is uploaded while the endpoint or the key is unknown, and the screen says which.
  *  - A key belongs to the endpoint it was stored with. With that endpoint unknown, the key is withheld as well: never
  *    sent, shown on the settings page or carried over to an endpoint the page names in its place.
  *  - A save leaves an unreadable value stored as it is, for the firmware that wrote it, until someone gives the field
@@ -31,14 +29,12 @@ enum {
  * empties the key it did read). */
 unsigned cfgread_withhold(unsigned unread);
 
-/* Why nothing may be uploaded, as the screen says it, or NULL when the endpoint is known, and the key if a request
- * needs it. `url` is the endpoint as it would be used, the default spelled out (config_stt_url()): looked at only
- * when it could be read.
- *
- * Without the endpoint, the default would send the recordings to the VocaKey server unasked. Without the key, every
- * request would fail as unauthorised: but not at the VocaKey server's host, where the profile's key is never sent
- * (core/vkserver.h). A key there that this firmware cannot read stops nothing, so it does not stop the upload. */
-const char *cfgread_upload_refusal(unsigned unread, const char *url);
+/* Why nothing may be uploaded, as the screen says it, or NULL when the endpoint and the key are known. Without the
+ * endpoint, the default would send the recordings to the VocaKey server unasked. Without the key, every request
+ * would fail as unauthorised. That is not so at the VocaKey server, which is sent the firmware's own key
+ * (core/vkserver.h), but there is no exception for it, by the owner's decision: a save of that profile from the
+ * settings page deletes the stored key. */
+const char *cfgread_upload_refusal(unsigned unread);
 
 /* A save leaves the stored value of `field` as it is: it could not be read (or was withheld) at the load, and `value`
  * is still empty, so nobody has chosen another. */

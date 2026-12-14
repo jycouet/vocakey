@@ -123,7 +123,7 @@ static const char *not_ready_reason(void)
 {
     return !s_usb      ? "No computer connected"
          : !s_wifi_up  ? "Wi-Fi not connected"
-                       : cfgread_upload_refusal(s_cfg.unreadable, config_stt_url(&s_cfg.stt));
+                       : cfgread_upload_refusal(s_cfg.unreadable);
 }
 
 /* Bluetooth is switched on and a computer is paired: typing has somewhere to
@@ -240,7 +240,7 @@ static sm_guards_t current_guards(void)
         .has_pending  = undo_depth(&s_undo) > 0,
         /* An endpoint or key stored by other firmware and too long to read
          * here: never the default in its place (core/cfgread.h). */
-        .upload_refused = cfgread_upload_refusal(s_cfg.unreadable, config_stt_url(&s_cfg.stt)) != NULL,
+        .upload_refused = cfgread_upload_refusal(s_cfg.unreadable) != NULL,
         .wifi_retries = net_wifi_retries(),
     };
     return g;

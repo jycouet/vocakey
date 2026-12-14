@@ -481,10 +481,8 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
     }
     /* The state machine records nothing then (core/sm.c), so this is the last
      * word, for every caller: an endpoint or key that could not be read is
-     * never replaced by the default (core/cfgread.h). A key the request
-     * would not send, the VocaKey server's host being sent the firmware's
-     * own, is not one of them. */
-    const char *refused = cfgread_upload_refusal(config->unreadable, config_stt_url(&config->stt));
+     * never replaced by the default (core/cfgread.h). */
+    const char *refused = cfgread_upload_refusal(config->unreadable);
     if (refused != NULL) {
         snprintf(s_error, sizeof(s_error), "%s", refused);
         return ESP_ERR_INVALID_STATE;

@@ -2,21 +2,18 @@
 
 #include <stddef.h>
 
-#include "core/vkserver.h"
-
 unsigned cfgread_withhold(unsigned unread)
 {
     return unread & CFGREAD_URL ? unread | CFGREAD_KEY : unread;
 }
 
-const char *cfgread_upload_refusal(unsigned unread, const char *url)
+const char *cfgread_upload_refusal(unsigned unread)
 {
     /* Both under the 344 pixels of the main screen's second line */
     if (unread & CFGREAD_URL) {
         return "Endpoint unreadable - set it again";
     }
-    /* The VocaKey server is sent the firmware's own key, never the profile's: an unread one is not missed there */
-    if ((unread & CFGREAD_KEY) && !vkserver_host(url)) {
+    if (unread & CFGREAD_KEY) {
         return "API key unreadable - set it again";
     }
     return NULL;
