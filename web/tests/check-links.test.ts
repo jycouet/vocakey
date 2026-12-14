@@ -62,11 +62,33 @@ describe('check-links', () => {
 		expect(code).toBe(0);
 	});
 
-	test('fails a link with no scheme that leaves the site, naming it', () => {
-		const refs = ['//evil.com/', '/\\evil.com', '//evil.com/favicon.ico', '//evil.com/docs/hardware/'];
+	test('fails a link with no scheme that starts with //, whatever its host, naming it', () => {
+		const refs = [
+			'//evil.com/',
+			'/\\evil.com',
+			'\\/evil.com',
+			'\\\\evil.com',
+			'//evil.com/favicon.ico',
+			'//evil.com/docs/hardware/',
+			// The check's own stand-in for the site's host, which resolves to the page's origin, and the site's real one
+			'//site/favicon.ico',
+			'//SITE/',
+			'/\\site/docs/hardware/',
+			'\\\\site\\favicon.ico',
+			'//site:80/favicon.ico',
+			'//user@site/',
+			'//site',
+			'//vocakey.dev/docs/hardware/',
+			// What the URL parser drops: C0 controls and spaces at the start, tabs and newlines anywhere
+			' //evil.com/',
+			'\u0001//evil.com/',
+			'/\t/evil.com',
+			'\n/\n\\evil.com'
+		];
 		const { code, out } = checkLinks({ 'index.html': refs.map(a).join(''), 'docs/hardware/index.html': '' });
 		expect(code).toBe(1);
-		for (const ref of refs) expect(out).toContain(`index.html: ${ref}: leaves the site for evil.com`);
+		expect(out).toContain(`check-links: ${refs.length} broken of ${refs.length} links on 2 pages`);
+		for (const ref of refs) expect(out).toContain(`index.html: ${ref}: no link may start with // and no scheme`);
 	});
 
 	test('fails a path with an encoded slash, which the server does not serve, and never reaches outside the build', () => {

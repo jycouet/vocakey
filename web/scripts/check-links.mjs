@@ -8,8 +8,9 @@
 // (REPO/blob/main/…, REPO/tree/main/…) must name a file or folder that exists in this checkout, outside its
 // submodules (GitHub shows those as links to their own repositories), and an anchor into a Markdown file must be one
 // of its headings' (the docs' own ids: src/lib/server/headings.js). Other sites are not fetched, and a link to one
-// starts with its scheme: one without (//host/…, /\host/…) fails. An empty address fails, as does a javascript: or
-// vbscript: one anywhere, or a data: link. The firmware is CI's to add, after the build, so firmware/ is not checked.
+// starts with its scheme: one with none that starts with // (or /\, \\, \/) fails, whatever its host. An empty
+// address fails, as does a javascript: or vbscript: one anywhere, or a data: link. The firmware is CI's to add, after
+// the build, so firmware/ is not checked.
 //
 // The docs' own links are checked as the docs are rendered (src/lib/server/docs.ts); this checks what came out.
 
@@ -95,6 +96,14 @@ function schemeOf(ref) {
 	}
 }
 
+/**
+ * Whether an address with no scheme starts with a host (//host/…), as the URL parser reads it: past the C0 controls and
+ * spaces it strips from the start, without the tabs and newlines it drops anywhere, and with \ for either slash.
+ */
+function hostFirst(ref) {
+	return /^[/\\]{2}/.test(ref.replace(/^[\u0000-\u0020]+/, '').replace(/[\t\n\r]/g, ''));
+}
+
 /** The page file a site path names, or undefined. */
 function fileFor(pathname) {
 	if (!pathname.startsWith(BASE)) return undefined;
@@ -164,11 +173,11 @@ function check(attr, ref, scheme, pageUrl) {
 		}
 		return undefined;
 	} else {
-		url = new URL(ref, pageUrl);
-		// No scheme, and yet another site (//host/…, /\host/…): a browser follows it there
-		if (url.origin !== pageUrl.origin) {
-			return `${ref}: leaves the site for ${url.host}: a link to another site starts with its scheme (https://)`;
+		// A browser takes //host/… (/\host/…) for a link to that host, whatever it is: another site, or this one's name
+		if (hostFirst(ref)) {
+			return `${ref}: no link may start with // and no scheme; one to another site starts with https://`;
 		}
+		url = new URL(ref, pageUrl);
 	}
 
 	if (url.pathname.startsWith(`${BASE}firmware/`)) return undefined;
