@@ -137,8 +137,27 @@ describe('addressKey', () => {
 		expect(addressKey('64:ff9b::192.0.2.1')).toBe('64:ff9b:0:0::/64');
 	});
 
+	test('an IPv4 address written as IPv6 in hex is that IPv4 address, not one of a /64 they would all share', () => {
+		expect(addressKey('::ffff:c000:201')).toBe('192.0.2.1');
+		expect(addressKey('::FFFF:C000:0201')).toBe('192.0.2.1');
+		expect(addressKey('0:0:0:0:0:ffff:c000:201')).toBe('192.0.2.1');
+		expect(addressKey('[::ffff:cb00:7107]')).toBe('203.0.113.7');
+		expect(addressKey('::ffff:c000:202')).not.toBe(addressKey('::ffff:c000:201'));
+		// Only that form: what merely ends alike is an IPv6 address
+		expect(addressKey('2001:db8::ffff:c000:201')).toBe('2001:db8:0:0::/64');
+	});
+
+	test('an IPv4 tail on an address written out in full stands for two groups', () => {
+		expect(addressKey('2001:db8:0:0:0:0:192.0.2.1')).toBe('2001:db8:0:0::/64');
+		expect(addressKey('2001:db8:12:3400:1:2:192.0.2.1')).toBe('2001:db8:12:3400::/64');
+	});
+
 	test('what is no address shares one key', () => {
 		for (const address of ['', '  ', '1::2::3', '1:2:3', '1:2:3:4:5:6:7:8:9', 'g::1', '12345::1']) {
+			expect(addressKey(address)).toBe('unknown');
+		}
+		// An IPv4 part that is none, or not at the end; too many groups with one
+		for (const address of ['::ffff:999.0.2.1', '::ffff:1.2.3', '1.2.3.4::1', '::1.2.3.4:5', '1:2:3:4:5:6:7:1.2.3.4']) {
 			expect(addressKey(address)).toBe('unknown');
 		}
 	});
