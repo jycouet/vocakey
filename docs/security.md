@@ -70,9 +70,10 @@ own. The server transcribes the recording and keeps neither it nor the
 transcript; the proxy in front of it may log the address a request came from,
 as any web server may. The connection is HTTPS, its certificate checked against
 the built-in roots like any other endpoint's, and "Accept any certificate"
-never applies to it: the firmware neither stores that switch for an endpoint
-at that host nor obeys one stored there by other means (`vkserver_any_cert()`),
-so nobody who answers in that server's place gets a recording. No API key of
+never applies to it: the settings page has no such switch for an endpoint at
+that host, and the firmware neither stores it for one nor obeys one stored
+there by other means (`vkserver_any_cert()`), so nobody who answers in that
+server's place gets a recording. No API key of
 yours ever goes there: the settings page deletes the profile's stored key with
 the save that switches it to the VocaKey server (`clearkey`), and the firmware
 never takes the profile's key for a request to that host, whatever is stored

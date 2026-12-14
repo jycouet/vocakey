@@ -54,4 +54,5 @@ only for an `https://` endpoint, and applies only to the server it was turned
 on for: changing the endpoint to another server, or resetting it to
 OpenAI's, turns it off. Each transcription profile has its own switch, for its
 own endpoint, so a profile for your own server can accept its certificate
-while the others check theirs.
+while the others check theirs. The VocaKey server has no such switch: its
+certificate is always checked.
