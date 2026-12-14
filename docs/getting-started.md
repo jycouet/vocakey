@@ -153,8 +153,9 @@ The two buttons on the board's side work too:
 ## 5. Change settings
 
 **On VocaKey:** tap the gear button, at the left under the big button. It
-opens Settings: Wi-Fi, Bluetooth, Keyboard, Send key, Display, Battery saver,
-Sound, Updates and About.
+opens Settings: Wi-Fi, Bluetooth, Transcription (which speech service to use,
+if you saved more than one), Keyboard, Send key, Display, Battery saver, Sound,
+Updates and About.
 
 **From a browser:** the setup page is on your Wi-Fi too.
 

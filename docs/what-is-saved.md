@@ -3,7 +3,8 @@
 VocaKey saves two things on the device, because it needs them to work:
 
 - your **Wi-Fi password**
-- your **API key** for the speech service
+- your **API key** for the speech service (one for each, if you saved more
+  than one)
 
 Whoever has the device has them too. So keep that in mind if you lose it, or
 pass it on to someone else.
@@ -11,7 +12,8 @@ pass it on to someone else.
 ## If you lose it
 
 Go to your speech service's website, delete the API key, and make a new one.
-The old key stops working, so nobody else can use it.
+The old key stops working, so nobody else can use it. If you saved more than
+one service, do this for each of them.
 
 You can change your Wi-Fi password too, to be sure.
 
