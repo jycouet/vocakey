@@ -530,7 +530,10 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
     s_url     = config_stt_url(s_prof);
     s_model   = config_stt_model(s_prof);
     s_language = s_prof->language;
-    s_insecure = s_prof->insecure;
+    /* The VocaKey server's certificate is checked whatever the profile says:
+     * config_load() never reads the switch back on for that host, and this
+     * holds for a profile that came any other way (core/vkserver.h). */
+    s_insecure = vkserver_any_cert(s_url, s_prof->insecure);
     s_wav     = wav;
     s_wav_len = wav_len;
 #if PERF_HARNESS

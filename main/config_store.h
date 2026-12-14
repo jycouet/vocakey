@@ -105,7 +105,9 @@ typedef struct {
      * default, and off in a record that predates it. It is stored as a
      * fingerprint of the endpoint it was turned on for, and reads back on
      * only while the endpoint is still that one: a URL changed any other way
-     * (firmware that does not know the switch, say) is checked again. */
+     * (firmware that does not know the switch, say) is checked again. Never
+     * on for an endpoint at the VocaKey server's host: not stored, not read
+     * back, not used (vkserver_any_cert()). */
     bool insecure;
     /* Its string fields stored but not readable here (CFGREAD_NAME, _URL,
      * _MODEL, _LANG, _KEY; core/cfgread.h), each left empty: the key too while

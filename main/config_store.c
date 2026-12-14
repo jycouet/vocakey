@@ -169,12 +169,16 @@ static esp_err_t load_profile_h(nvs_handle_t h, int k, stt_profile_t *p)
     if (p->unreadable & CFGREAD_KEY) {
         memset(p->key, 0, sizeof(p->key));
     }
-    /* On only for the endpoint it was turned on for. Absent on a device set
-     * up before the switch existed: certificates are checked, as they always
-     * were. */
+    /* On only for the endpoint it was turned on for, and never for the
+     * VocaKey server's, whatever is stored beside it (core/vkserver.h): so
+     * the settings page and the log say what a request will do. Absent on a
+     * device set up before the switch existed: certificates are checked, as
+     * they always were. */
     uint32_t any_cert = 0;
     (void)nvs_get_u32(h, key->cert, &any_cert);
-    p->insecure = any_cert != 0 && !(p->unreadable & CFGREAD_URL) && any_cert == endpoint_tag(config_stt_url(p));
+    const char *url = config_stt_url(p);
+    const bool stored_on = any_cert != 0 && !(p->unreadable & CFGREAD_URL) && any_cert == endpoint_tag(url);
+    p->insecure = vkserver_any_cert(url, stored_on);
     return err;
 }
 
@@ -391,9 +395,11 @@ static esp_err_t save_profile_locked(int k, const stt_profile_t *p)
         if (err == ESP_OK) err = set_str(h, key->lang, p->language, CFGREAD_LANG, un);
         if (err == ESP_OK) err = set_str(h, key->key, p->key, CFGREAD_KEY, un);
         /* The switch is stored for the endpoint it was turned on for: with that
-         * endpoint kept unread, so is the switch. */
+         * endpoint kept unread, so is the switch. Never on for the VocaKey
+         * server's, whoever asks (core/vkserver.h). */
         if (err == ESP_OK && !cfgread_save_keeps(un, CFGREAD_URL, p->url)) {
-            err = nvs_set_u32(h, key->cert, p->insecure ? endpoint_tag(config_stt_url(p)) : 0);
+            const char *url = config_stt_url(p);
+            err = nvs_set_u32(h, key->cert, vkserver_any_cert(url, p->insecure) ? endpoint_tag(url) : 0);
         }
     }
     if (err == ESP_OK) err = nvs_commit(h);

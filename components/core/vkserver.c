@@ -51,6 +51,11 @@ bool vkserver_host(const char *url)
     return true;
 }
 
+bool vkserver_any_cert(const char *url, bool on)
+{
+    return on && !vkserver_host(url);
+}
+
 /* A character of the base64 alphabet as its six bits, or -1. */
 static int b64_value(char c)
 {

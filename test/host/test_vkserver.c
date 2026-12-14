@@ -56,6 +56,21 @@ TEST_MAIN("vkserver", {
     CHECK(!vkserver_host("https://./"));
     CHECK(!vkserver_host(""));
 
+    /* --- its certificate is always checked: "Accept any certificate", stored on beside an endpoint at its host,
+     * is off, however that endpoint is spelled; anywhere else it is what the profile has --- */
+    CHECK(!vkserver_any_cert(VKSERVER_URL, true));
+    CHECK(!vkserver_any_cert("https://VOCAKEY.DEV/v1/audio/transcriptions", true));
+    CHECK(!vkserver_any_cert("https://vocakey.dev:443/v1/audio/transcriptions", true));
+    CHECK(!vkserver_any_cert("https://vocakey.dev./v1/audio/transcriptions", true));
+    CHECK(!vkserver_any_cert("https://vocakey.dev/v2/anything", true));
+    CHECK(!vkserver_any_cert("https://user@vocakey.dev/", true));
+    CHECK(!vkserver_any_cert(VKSERVER_URL, false));
+    CHECK(vkserver_any_cert("https://10.0.0.2:8443/v1/audio/transcriptions", true));
+    CHECK(vkserver_any_cert("https://whisper.lan/v1/audio/transcriptions", true));
+    CHECK(vkserver_any_cert("https://vocakey.dev.example.com/v1/audio/transcriptions", true)); /* another host */
+    CHECK(!vkserver_any_cert("https://10.0.0.2:8443/v1/audio/transcriptions", false));
+    CHECK(!vkserver_any_cert("https://api.openai.com/v1/audio/transcriptions", false));
+
     /* --- base64, as the built-in key is kept: RFC 4648's own examples --- */
     char out[32];
     static const struct {

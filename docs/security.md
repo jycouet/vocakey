@@ -69,14 +69,18 @@ then who you trust with your speech, as the provider is with a profile of your
 own. The server transcribes the recording and keeps neither it nor the
 transcript; the proxy in front of it may log the address a request came from,
 as any web server may. The connection is HTTPS, its certificate checked against
-the built-in roots like any other endpoint's, and "Accept any certificate" is
-not offered for it. No API key of yours ever goes there: the settings page
-deletes the profile's stored key with the save that switches it to the VocaKey
-server (`clearkey`), and the firmware never takes the profile's key for a
-request to that host, whatever is stored (`core/vkserver.c`,
-`test_vkserver.c`), so a settings file or a page from older firmware cannot
-send one either. A profile set to **Use my server** has none of this: it talks
-only to the endpoint you gave it.
+the built-in roots like any other endpoint's, and "Accept any certificate"
+never applies to it: the firmware neither stores that switch for an endpoint
+at that host nor obeys one stored there by other means (`vkserver_any_cert()`),
+so nobody who answers in that server's place gets a recording. No API key of
+yours ever goes there: the settings page deletes the profile's stored key with
+the save that switches it to the VocaKey server (`clearkey`), and the firmware
+never takes the profile's key for a request to that host, whatever is stored
+(`core/vkserver.c`, `test_vkserver.c`), so a settings file or a page from older
+firmware cannot send one either. Both rules go by the endpoint's host, however
+the rest of it is written, so they hold as well for a profile set to **Use my
+server** whose endpoint names `vocakey.dev`. Any other profile set to **Use my
+server** has none of this: it talks only to the endpoint you gave it.
 
 What the firmware does send to the VocaKey server, and only there, is a key of
 its own that is built in and the same in every device. It keeps out scanners
