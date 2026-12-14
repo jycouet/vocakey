@@ -8,6 +8,10 @@
 // server's. Such a profile has no key of its own (a profile's is never sent there) and its certificate is always
 // checked.
 //
+// The firmware holds to both by the endpoint's host, however the rest of it is spelled (vkserver_host() in
+// components/core/vkserver.c), so also for an endpoint at that host typed into "Use my server". The page tells
+// such an endpoint the same way (atVocaKey()), and has no certificate switch for it.
+//
 // Pure, so that the unit tests hold it: the firmware's defaults come in as an argument, not from DEVICE.
 import { host } from './endpoint';
 
@@ -61,10 +65,30 @@ export interface Defaults {
 /** Whether an endpoint is the VocaKey server's: `d.url`, to the letter (vkserver_is() in the firmware). */
 export const isVocaKey = (url: string, d: Defaults) => url == d.url;
 
+/** The host an endpoint names, as the firmware reads it (vkserver_host() in components/core/vkserver.c): what
+ *  follows the scheme, if there is one, up to the path, the query or the fragment; of that, what follows any "user@"
+ *  and comes before any ":port"; without the one dot that may end it, and in lower case (ASCII's, as the firmware's
+ *  is). */
+function hostName(url: string): string {
+  const authority = url.replace(/^[A-Za-z0-9+.-]*:\/\//, '').split(/[/?#]/)[0];
+  const name = authority.slice(authority.lastIndexOf('@') + 1).split(':')[0];
+  return (name.endsWith('.') ? name.slice(0, -1) : name).replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+
+/** Whether an endpoint is at the VocaKey server's host, whatever its scheme, port and path and however the host is
+ *  spelled. Wider than isVocaKey(): the firmware sends no key of the profile's to that host and always checks its
+ *  certificate, so the page offers no "Accept any certificate" for such an endpoint, in either mode. */
+export function atVocaKey(url: string, d: Defaults): boolean {
+  const name = hostName(url);
+  return name != '' && name == hostName(d.url);
+}
+
 /** A profile filled from elsewhere (the device, a file), in the mode its endpoint says. On the VocaKey server it is
- *  what a save will make it: the server's model, no key, its certificate checked. */
+ *  what a save will make it: the server's model, no key, its certificate checked. On any other endpoint at that
+ *  server's host, the certificate is checked as well. */
 export function moded(p: Omit<Profile, 'vk' | 'own'>, d: Defaults): Profile {
-  return isVocaKey(p.url, d) ? { ...p, vk: true, model: d.model, key: '', insecure: false } : { ...p, vk: false };
+  if (!isVocaKey(p.url, d)) return { ...p, vk: false, insecure: p.insecure && !atVocaKey(p.url, d) };
+  return { ...p, vk: true, model: d.model, key: '', insecure: false };
 }
 
 /** "Use VocaKey server": the server's endpoint and model, no key, its certificate checked. What "Use my server" held

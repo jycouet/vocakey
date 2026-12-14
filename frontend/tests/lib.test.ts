@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { device, firmwareLayouts } from '../scripts/device';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { device, firmwareLayouts, ROOT } from '../scripts/device';
 import { PageError, withoutEsmEnv } from '../scripts/page';
 import { host, tlsHost } from '../src/lib/endpoint';
 import { layoutValues } from '../src/lib/layouts';
 import { tidy, used, utf8 } from '../src/lib/phrases';
 import {
   added,
+  atVocaKey,
   fromStored,
   inUse,
   isVocaKey,
@@ -166,6 +169,53 @@ describe('Use VocaKey server / Use my server (lib/profiles.ts)', () => {
       expect(isVocaKey(url, D)).toBe(false);
   });
 
+  test('at the VocaKey server’s host, however the endpoint is spelled: as the firmware tells (vkserver_host())', () => {
+    for (const url of [
+      D.url,
+      D.url + '/',
+      'https://vocakey.test',
+      'https://vocakey.test/v2/anything?model=x',
+      'https://vocakey.test?x=1',
+      'https://vocakey.test#top',
+      'http://vocakey.test/v1/audio/transcriptions',
+      'https://vocakey.test:443/v1/audio/transcriptions',
+      'https://VocaKey.TEST/v1/audio/transcriptions',
+      'HTTPS://VOCAKEY.TEST/V1',
+      'https://vocakey.test./v1/audio/transcriptions',
+      'https://user:pw@vocakey.test:443/',
+      'vocakey.test/v1?next=https://example.com/',
+    ])
+      expect([url, atVocaKey(url, D)]).toEqual([url, true]);
+    for (const url of [
+      MINE.url,
+      'http://192.168.1.50:8000/v1/audio/transcriptions',
+      'https://vocakey.test.example.com/v1/audio/transcriptions',
+      'https://example.com/vocakey.test/v1',
+      'https://example.com/?to=https://vocakey.test/',
+      'https://vocakey.test@example.com/',
+      'https://api.vocakey.test/',
+      'https://vocakey.tes/',
+      'https://vocakey.tests/',
+      'https://vocakey.test../',
+      'https://',
+      'https://:443/',
+      '',
+    ])
+      expect([url, atVocaKey(url, D)]).toEqual([url, false]);
+    // The firmware's own cases, with the firmware's own endpoint: every vkserver_host() check of its host test, so
+    // that the page and the device cannot come to tell two hosts apart
+    const real = device();
+    const cases = [
+      ...readFileSync(join(ROOT, 'test/host/test_vkserver.c'), 'utf8').matchAll(
+        /CHECK\((!?)vkserver_host\("((?:[^"\\]|\\.)*)"\)\)/g,
+      ),
+    ];
+    expect(cases.length).toBeGreaterThanOrEqual(30);
+    for (const [, no, url] of cases) expect([url, atVocaKey(url, real)]).toEqual([url, no == '']);
+    expect(atVocaKey(real.url, real)).toBe(true);
+    expect(atVocaKey(real.mine.url, real)).toBe(false);
+  });
+
   test('a new profile, and a device that was never given a service, are on the VocaKey server', () => {
     expect(added(D)).toEqual({ used: true, name: '', url: D.url, model: D.model, lang: '', key: '', insecure: false, vk: true });
     expect(fromStored([{}], 4, D)[0]).toEqual(added(D));
@@ -200,6 +250,18 @@ describe('Use VocaKey server / Use my server (lib/profiles.ts)', () => {
       D,
     );
     expect(p.map((x) => x.vk)).toEqual([true, false, false, false]);
+  });
+
+  test('Accept any certificate is never on for an endpoint at the VocaKey server’s host, in either mode', () => {
+    const p = { used: true, name: '', lang: '', model: 'm', key: 'k', insecure: true };
+    for (const url of ['https://VOCAKEY.TEST/v1/audio/transcriptions', 'https://vocakey.test:443/v1', D.url + '/']) {
+      const m = moded({ ...p, url }, D);
+      // Not the URL to the letter, so Use my server, with what it holds: but not the switch
+      expect([url, m.vk, m.insecure, m.key]).toEqual([url, false, false, 'k']);
+    }
+    expect(moded({ ...p, url: D.url }, D).insecure).toBe(false);
+    expect(moded({ ...p, url: 'https://vocakey.test.example.com/v1' }, D).insecure).toBe(true);
+    expect(fromStored([{ url: 'https://VOCAKEY.TEST/v1', model: 'm', insecure: 1 }], 4, D)[0].insecure).toBe(false);
   });
 
   test('Use VocaKey server: the server’s endpoint and model, no key, its certificate checked; the name and language stay', () => {

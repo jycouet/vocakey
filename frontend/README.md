@@ -74,13 +74,20 @@ pname=&url=https%3A%2F%2Fvocakey.dev%2Fv1%2Faudio%2Ftranscriptions&model=cohere-
 ```
 
 and `insecure` is never sent for it. No API key of the profile's is kept for the VocaKey server or sent to it (the
-firmware never takes the profile's key for that host either, and sends its own built-in one: `core/vkserver.h`). **Use my server** is the form as it always was, starting from `CONFIG_MY_SERVER_STT_URL`
-and `_MODEL` (OpenAI's), which its reset buttons put back. Going from one to the other and back keeps what was typed.
-The choice is set from the endpoint whenever the form is filled (from the device, from a file, by **Add profile**) and
-after that only by the two buttons, so the VocaKey server's address typed into **Use my server** does not take the
-fields away under the hand; the next visit opens that profile on the VocaKey server. Run against
-another checkout with `E2E_ROOT=/path/to/checkout bun run e2e` (it uses that checkout's page and mock), the same
-tests compare two versions of the page.
+firmware never takes the profile's key for that host either, and sends its own built-in one: `core/vkserver.h`). **Use
+my server** is the form as it always was, starting from `CONFIG_MY_SERVER_STT_URL` and `_MODEL` (OpenAI's), which its
+reset buttons put back. Going from one to the other and back keeps what was typed. The choice is set from the endpoint
+whenever the form is filled (from the device, from a file, by **Add profile**) and after that only by the two buttons,
+so the VocaKey server's address typed into **Use my server** does not take the fields away under the hand; the next
+visit opens that profile on the VocaKey server.
+
+**Accept any certificate** goes by the endpoint's host, as the firmware does (`atVocaKey()`, which the unit tests
+hold to the cases of `test/host/test_vkserver.c`): an endpoint at the VocaKey server's host, however it is spelled
+(capitals, a port, another path), has no switch under **Use my server** either, and `insecure` is never sent for it.
+The firmware would not store it (`vkserver_any_cert()`).
+
+Run against another checkout with `E2E_ROOT=/path/to/checkout bun run e2e` (it uses that checkout's page and mock),
+the same tests compare two versions of the page.
 
 ## The settings file
 

@@ -15,7 +15,18 @@
   import { used } from './lib/phrases';
   import { json, lan, NET, rq } from './lib/net';
   import { keepPin, savedPin } from './lib/pin';
-  import { added, fromStored, inUse, moded, suffix, title, unused, VOCAKEY_NAME, type Profile } from './lib/profiles';
+  import {
+    added,
+    atVocaKey,
+    fromStored,
+    inUse,
+    moded,
+    suffix,
+    title,
+    unused,
+    VOCAKEY_NAME,
+    type Profile,
+  } from './lib/profiles';
   import type { Imported, Prefs } from './lib/settingsfile';
 
   const LOCK = 'Too many wrong PINs. Open Settings, then Wi-Fi, on the device, then enter the PIN again.';
@@ -86,6 +97,10 @@
 
   // More than one profile set up: the certificate switch says which it is for.
   const many = $derived(profiles.filter((p) => p.used).length > 1);
+  // Whether a profile has a certificate switch at all: one of the person's own server. Not one on the VocaKey server,
+  // nor one under "Use my server" whose endpoint is at that server's host, however it is spelled: the firmware
+  // checks that host's certificate whatever is stored (vkserver_any_cert()), and a switch here would say otherwise.
+  const ownServer = (p: Profile) => p.used && !p.vk && !atVocaKey(p.url, DEVICE);
 
   // The device sends the stored Wi-Fi password with the other settings, as it does the key, and it is filled in:
   // Show shows it. It belongs to the stored network: another name in the network field takes it out of the
@@ -523,12 +538,13 @@
       <div id="advs" hidden={!advanced}>
         <!-- For a server with a self-signed certificate: each profile has its own switch, and the shown profile's
              shows. Only an https:// endpoint has a certificate: for any other the switch is disabled, so that a save
-             turns it off, and so is a slot with no profile. A profile on the VocaKey server has no switch: that
-             server's certificate is always checked. -->
+             turns it off, and so is a slot with no profile. A profile on the VocaKey server has no switch, nor has
+             one whose endpoint is at that server's host (ownServer()): its certificate is always checked, and
+             `insecure` is never sent for it. -->
         {#each profiles as p, k}
           {@const s = suffix(k)}
-          {@const tls = p.used && !p.vk && tlsHost(p.url) != ''}
-          <label class={tls ? 'o' : 'o off'} id="ib{s}" hidden={tab != k || !p.used || p.vk}
+          {@const tls = ownServer(p) && tlsHost(p.url) != ''}
+          <label class={tls ? 'o' : 'o off'} id="ib{s}" hidden={tab != k || !ownServer(p)}
             >Accept any certificate<input
               type="checkbox"
               id="ins{s}"
@@ -539,7 +555,7 @@
             /></label
           >
         {/each}
-        <p class="h" hidden={!profiles[tab].used || profiles[tab].vk}>
+        <p class="h" hidden={!ownServer(profiles[tab])}>
           For your own https:// server with a self-signed certificate.{many ? ` Profile ${tab + 1} only.` : ''}
         </p>
         <!-- A computer that wants to flash new firmware asks the device, which asks the person at it to tap Restart

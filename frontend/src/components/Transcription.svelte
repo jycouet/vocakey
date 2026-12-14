@@ -19,7 +19,17 @@
   import { flushSync } from 'svelte';
   import { DEVICE } from '../lib/device';
   import { tlsHost } from '../lib/endpoint';
-  import { added, suffix, title, toOwn, toVocaKey, unused, VOCAKEY_LANGUAGES, type Profile } from '../lib/profiles';
+  import {
+    added,
+    atVocaKey,
+    suffix,
+    title,
+    toOwn,
+    toVocaKey,
+    unused,
+    VOCAKEY_LANGUAGES,
+    type Profile,
+  } from '../lib/profiles';
 
   let {
     profiles = $bindable(),
@@ -58,6 +68,8 @@
 
   // The certificate switch vouches for one server: each profile's https:// host, as last seen. An endpoint on another
   // host, or no longer https://, turns that profile's switch off, so that a new service typed in never inherits it.
+  // And it never vouches for the VocaKey server's host, which has no switch (App.svelte): an endpoint there turns it
+  // off however it got there.
   let certHosts: string[] = Array.from({ length: DEVICE.profiles }, (_, k) => (k ? '' : tlsHost(DEVICE.url)));
 
   /** The form was filled from elsewhere (the device, a file): its endpoints are the ones the switches vouch for. */
@@ -73,7 +85,7 @@
 
   function endpointEdited(k: number) {
     const h = tlsHost(profiles[k].url);
-    if (h != certHosts[k]) profiles[k].insecure = false;
+    if (h != certHosts[k] || atVocaKey(profiles[k].url, DEVICE)) profiles[k].insecure = false;
     certHosts[k] = h;
   }
 

@@ -46,7 +46,9 @@ keeps a slot whose endpoint the form leaves out, and deletes one whose endpoint
 is empty, as save_form() does. The home network's device has one profile.
 Whether a profile is on the VocaKey server is not stored: it is one whose
 endpoint is that server's (CONFIG_DEFAULT_STT_URL in config_store.h), and the
-device stores what the page sends for it as it stores any other.
+device stores what the page sends for it as it stores any other, but for
+"Accept any certificate": never stored on for an endpoint at that server's
+host, whoever sends it (vkserver_any_cert() in components/core/vkserver.c).
 
 Bluetooth: the hotspot's device starts with nothing paired ("Ready to pair"),
 the home network's with a computer connected. /bt answers as post_bt() does.
@@ -197,6 +199,22 @@ def expression(name: str, depth: int = 0) -> int:
 # and model, which the page's build reads from the same defines), with a key.
 SET_UP_PROFILE = {"key": "sk-mock-0000", "url": define_text(CAPS, "CONFIG_MY_SERVER_STT_URL"),
                   "model": define_text(CAPS, "CONFIG_MY_SERVER_STT_MODEL")}
+
+# The VocaKey server's host, from the firmware's default endpoint ("vocakey.dev").
+VOCAKEY_HOST = define_text(CAPS, "CONFIG_DEFAULT_STT_URL").split("://", 1)[1].split("/", 1)[0]
+
+
+def vkserver_host(url: str) -> bool:
+    """vkserver_host() in components/core/vkserver.c: whether an endpoint is at the VocaKey server's host, whatever
+    its scheme, port and path, and however the host is spelled. The end-to-end tests hold this to the cases of
+    test/host/test_vkserver.c."""
+    m = re.match(r"[A-Za-z0-9+.-]*://", url)
+    authority = re.split(r"[/?#]", url[m.end():] if m else url, maxsplit=1)[0]
+    host = authority.rsplit("@", 1)[-1].split(":", 1)[0]
+    if host.endswith("."):
+        host = host[:-1]
+    return host.lower() == VOCAKEY_HOST
+
 
 PHRASES_MAX = define(PHRASES_H, "PHRASES_MAX")
 PHRASES_BYTES_MAX = define(PHRASES_H, "PHRASES_BYTES_MAX")
@@ -615,7 +633,8 @@ class Handler(BaseHTTPRequestHandler):
                 "url": url, "model": f[f"model{s}"], "lang": f[f"lang{s}"] or "",
                 # Empty keeps the slot's stored key, unless the page asked for it to go
                 "key": key or ("" if f[f"clearkey{s}"] else old["profiles"][k]["key"]),
-                "insecure": int(f[f"insecure{s}"] == "1" and url.startswith("https://"))})
+                # Only for an https:// endpoint, and never for the VocaKey server's (config_save_profile())
+                "insecure": int(f[f"insecure{s}"] == "1" and url.startswith("https://") and not vkserver_host(url))})
         prof = old["prof"] if prof is None else prof
         new = dict(FRESH, ssid=f["ssid"], layout=f["layout"] or "", unasked=old_unasked(d, f["unasked"]),
                    saver=d.cfg.get("saver", 0) if saver is None else saver,

@@ -1,5 +1,7 @@
 // The settings page on the setup hotspot: no PIN, a fresh device, the networks the device found.
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   AP,
   attr,
@@ -1581,6 +1583,82 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Use VocaKey server or Use my s
     expect(await posted('/save')).toBe(`ssid=Net&pass=&${vkFields()}${NO_MORE}${REST}`);
     await untilText('h1', 'Saved');
     expect((await stored(AP)).profiles[0]).toEqual({ name: '', url: VK_URL, model: VK_MODEL, lang: '', key: '', insecure: 0, has_key: 0 });
+  });
+
+  test('an endpoint at the VocaKey server typed into Use my server has no certificate switch, however it is spelled, and sends none', async () => {
+    await load();
+    await page.type('#ssid', 'Net');
+    await page.click('#my');
+    await page.click('#adv');
+    // A server of one's own, with the switch on
+    await set('#url', 'https://whisper.example/v1/audio/transcriptions');
+    await page.click('#ins');
+    expect(await prop<boolean>('#ins', 'checked')).toBe(true);
+    for (const url of [
+      VK_URL,
+      'https://VOCAKEY.DEV/v1/audio/transcriptions',
+      'https://vocakey.dev:443/v1/audio/transcriptions',
+      'https://vocakey.dev./v1/audio/transcriptions',
+      'https://vocakey.dev/v2/other',
+    ]) {
+      await set('#url', url);
+      // Still Use my server, its fields there: but no switch, and nothing of it to send
+      expect([url, await onVocaKey()]).toEqual([url, false]);
+      expect([url, await visible('#ib')]).toEqual([url, false]);
+      expect([url, await visible('#advs > .h')]).toEqual([url, false]);
+      expect([url, await prop<boolean>('#ins', 'disabled')]).toEqual([url, true]);
+      expect([url, await prop<boolean>('#ins', 'checked')]).toEqual([url, false]);
+      expect(await visible('#ua')).toBe(true);
+    }
+    // A host that only begins like it is someone's own server: its switch is there, off until switched on again
+    await set('#url', 'https://vocakey.dev.example.com/v1/audio/transcriptions');
+    expect(await visible('#ib')).toBe(true);
+    expect(await prop<boolean>('#ins', 'disabled')).toBe(false);
+    expect(await prop<boolean>('#ins', 'checked')).toBe(false);
+    await page.click('#ins');
+    await set('#url', 'https://VOCAKEY.DEV:443/v1/audio/transcriptions');
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(
+      `ssid=Net&pass=&pname=&url=${encodeURIComponent('https://VOCAKEY.DEV:443/v1/audio/transcriptions')}` +
+        `&model=gpt-transcribe&lang=&key=${NO_MORE}${REST}`,
+    );
+    await untilText('h1', 'Saved');
+    expect((await stored(AP)).profiles[0]).toMatchObject({ url: 'https://VOCAKEY.DEV:443/v1/audio/transcriptions', insecure: 0 });
+    // The next visit: Use my server (the address is not the VocaKey server's to the letter), still with no switch,
+    // and Advanced options closed
+    await load();
+    expect(await onVocaKey()).toBe(false);
+    expect(await prop<boolean>('#adv', 'checked')).toBe(false);
+    await page.click('#adv');
+    expect(await visible('#ib')).toBe(false);
+    expect(await prop<boolean>('#ins', 'disabled')).toBe(true);
+  });
+
+  test('the device never stores Accept any certificate for the VocaKey server’s host, whoever sends it', async () => {
+    // As a page cached from older firmware, or anything else that posts a form, could send it. The mock stores what
+    // the firmware would (vkserver_any_cert() in components/core/vkserver.c), on the cases the firmware's own host
+    // test holds vkserver_host() to: the ones a save accepts (http:// or https://, no '@'), each sent as https://
+    const cases = [
+      ...readFileSync(join(import.meta.dir, '..', '..', 'test/host/test_vkserver.c'), 'utf8').matchAll(
+        /CHECK\((!?)vkserver_host\("((?:[^"\\]|\\.)*)"\)\)/g,
+      ),
+    ]
+      .map(([, no, url]) => ({ at: no == '', url }))
+      .filter(({ url }) => /^https:\/\/[!-?A-~]+$/.test(url));
+    expect(cases.filter((c) => c.at).length).toBeGreaterThanOrEqual(10);
+    expect(cases.filter((c) => !c.at).length).toBeGreaterThanOrEqual(10);
+    for (const { at, url } of cases) {
+      await saveDirect(`ssid=Net&pname=&url=${encodeURIComponent(url)}&model=m&lang=&key=&insecure=1&layout=us&ph0=&orient=0`);
+      expect([url, (await stored(AP)).profiles[0].insecure]).toEqual([url, at ? 0 : 1]);
+    }
+    // The VocaKey server's own endpoint, with the switch sent on: the page finds it off, and says nothing of it
+    await saveDirect(`ssid=Net&pname=&url=${encodeURIComponent(VK_URL)}&model=${VK_MODEL}&lang=&key=&insecure=1&layout=us&ph0=&orient=0`);
+    expect((await stored(AP)).profiles[0]).toMatchObject({ url: VK_URL, insecure: 0 });
+    await load();
+    expect(await onVocaKey()).toBe(true);
+    expect(await prop<boolean>('#adv', 'checked')).toBe(false);
+    await page.click('#sb');
+    expect(await posted('/save')).toBe(`ssid=Net&pass=&${vkFields()}${NO_MORE}${REST}`);
   });
 });
 
