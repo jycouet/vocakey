@@ -46,6 +46,8 @@ const COPIED = /\.(html|js|mjs|json|css|svg|xml|wasm|txt|md|mdx)$/;
 const MIN_IDLE_S = 100;
 /** A recording is 3.84 MB at most; the API itself refuses over 4 MiB. */
 const MIN_BODY_BYTES = 4 * 1024 * 1024;
+/** How long the server started here may take to say where it listens, in seconds. */
+const START_S = 20;
 
 const failures: string[] = [];
 const fail = (message: string): void => {
@@ -78,20 +80,32 @@ if (!origin) {
 		stderr: 'inherit'
 	});
 	const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
+	const decoder = new TextDecoder();
 	let log = '';
-	const deadline = Date.now() + 20_000;
-	while (!origin && Date.now() < deadline) {
-		const { value, done } = await reader.read();
-		if (done) break;
-		log += new TextDecoder().decode(value);
+	// Each read waits only until the deadline: a server that runs and never says where would hold this script, and
+	// CI's job with it, for good
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const expired = new Promise<'expired'>((resolve) => {
+		timer = setTimeout(() => resolve('expired'), START_S * 1000);
+	});
+	let ended = '';
+	while (!origin) {
+		const next = await Promise.race([reader.read(), expired]);
+		if (next === 'expired' || next.done) {
+			ended = next === 'expired' ? `it did not say "Listening on" in ${START_S} s` : 'it stopped';
+			break;
+		}
+		log += decoder.decode(next.value, { stream: true });
 		origin = log.match(/Listening on (http:\/\/[^\s/]+)/)?.[1];
 	}
-	reader.releaseLock();
+	clearTimeout(timer);
 	if (!origin) {
-		console.error(`check-server: the server did not start:\n${log}`);
+		// Its stderr is this script's, above
+		console.error(`check-server: the server did not start: ${ended}. Its stdout:\n${log}`);
 		child.kill();
 		process.exit(1);
 	}
+	reader.releaseLock();
 }
 
 // A server that was only just started (the image's container) may not be listening yet
