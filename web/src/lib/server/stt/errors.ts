@@ -1,8 +1,9 @@
 // The API's errors, in OpenAI's shape: {"error": {"message", "type", "code"}}.
 //
 // A device shows the message on a small screen, so each is one short sentence. It maps the status, not the code:
-// 400 a request the server cannot use, 413 a recording too long or too large, 429 this address already has its share
-// in flight, 503 busy or not ready yet (try again), 500 the transcription itself failed.
+// 401 the request does not carry the key (key.ts), 400 a request the server cannot use, 413 a recording too long or
+// too large, 429 this address already has its share in flight, 503 busy or not ready yet (try again), 500 the
+// transcription itself failed.
 
 export type ErrorType = 'invalid_request_error' | 'rate_limit_error' | 'server_error';
 
@@ -23,6 +24,7 @@ export class ApiError extends Error {
 
 	response(): Response {
 		const headers: Record<string, string> = { 'cache-control': 'no-store' };
+		if (this.status === 401) headers['www-authenticate'] = 'Bearer';
 		if (this.retryAfter !== undefined) headers['retry-after'] = String(Math.max(1, Math.ceil(this.retryAfter)));
 		return Response.json(
 			{ error: { message: this.message, type: this.type, code: this.code } },
@@ -30,6 +32,10 @@ export class ApiError extends Error {
 		);
 	}
 }
+
+/** No key, or not one of the server's. The device that gets this carries an old one: its firmware is out of date. */
+export const noKey = (): ApiError =>
+	new ApiError(401, 'invalid_request_error', 'invalid_api_key', 'Update the VocaKey firmware.');
 
 export const badRequest = (message: string, code = 'invalid_request'): ApiError =>
 	new ApiError(400, 'invalid_request_error', code, message);

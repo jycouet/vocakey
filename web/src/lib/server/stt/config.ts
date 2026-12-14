@@ -12,8 +12,11 @@
 //   STT_COST_SEED    seconds of work for a second of audio, until the server has measured it. Default 0.3.
 //   STT_MOCK_COST    the mock engine's wait, in seconds for a second of audio. Default 0.05.
 //   STT_MOCK_TEXT    what the mock engine answers.
+//   VOCAKEY_KEYS     the keys a request may carry, in base64, separated by commas, in place of the built-in one
+//                    (key.ts).
 
 import path from 'node:path';
+import { acceptedKeys } from './key.ts';
 import { DEFAULTS, type SttConfig } from './service.ts';
 
 export interface SttSettings {
@@ -49,7 +52,8 @@ export function sttSettings(env: Env, { dev = false } = {}): SttSettings {
 			slots: number(env, 'STT_SLOTS', DEFAULTS.slots, { integer: true, min: 1 }),
 			perAddress: number(env, 'STT_PER_IP', DEFAULTS.perAddress, { integer: true, min: 1 }),
 			deadlineSeconds: number(env, 'STT_DEADLINE_S', DEFAULTS.deadlineSeconds, positive),
-			costSeed: number(env, 'STT_COST_SEED', DEFAULTS.costSeed, positive)
+			costSeed: number(env, 'STT_COST_SEED', DEFAULTS.costSeed, positive),
+			keys: acceptedKeys(env.VOCAKEY_KEYS)
 		},
 		mock: { cost: number(env, 'STT_MOCK_COST', 0.05), text: env.STT_MOCK_TEXT || undefined }
 	};

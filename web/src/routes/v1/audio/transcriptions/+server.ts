@@ -1,5 +1,5 @@
-// POST /v1/audio/transcriptions: OpenAI's transcription request, with no key (#lib/server/stt/service.ts). An
-// Authorization header is neither read nor logged.
+// POST /v1/audio/transcriptions: OpenAI's transcription request (#lib/server/stt/service.ts), with the key every
+// VocaKey firmware carries as its Authorization header (#lib/server/stt/key.ts). The header is never logged.
 import { addressKey } from '#lib/server/stt/address.ts';
 import { sttService } from '#lib/server/stt/boot.ts';
 import { methodNotAllowed, notReady } from '#lib/server/stt/errors.ts';

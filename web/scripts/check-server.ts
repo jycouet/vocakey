@@ -17,12 +17,14 @@
 // - The firmware manifest.json names, when it is in the build: sent whole, no-cache, and compressed when there are
 //   copies. With --firmware (the image) every part must be there, with both copies.
 // - The server's settings in the build: an idle timeout long enough for a transcription, a body limit over a recording.
-// - The API: /v1/health; a WAV posted as a form with no Origin header gets its transcript; a file that is no WAV gets
-//   a 400 in OpenAI's shape.
+// - The API: /v1/health; a WAV posted as a form with no Origin header gets its transcript, with the key (the first
+//   of VOCAKEY_KEYS if that is set, as the server reads it, else the built-in one) and a 401 without; a file that is
+//   no WAV gets a 400 in OpenAI's shape.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { VOCAKEY_KEY_B64 } from '../src/lib/server/stt/key.ts';
 
 const args = process.argv.slice(2);
 const flag = (name: string): boolean => args.includes(name);
@@ -296,22 +298,27 @@ try {
 		return data;
 	};
 	const api = `${BASE}/v1/audio/transcriptions`;
-	// No Origin header, and a key that must not matter
-	const answered = await ask(api, { authorization: 'Bearer none' }, { method: 'POST', body: form(wav) });
+	// The key, decoded here as the firmware decodes it
+	const key = Buffer.from(process.env.VOCAKEY_KEYS?.split(',')[0]?.trim() || VOCAKEY_KEY_B64, 'base64').toString('latin1');
+	const auth = { authorization: `Bearer ${key}` };
+	// No Origin header
+	const answered = await ask(api, auth, { method: 'POST', body: form(wav) });
 	const transcript = answered.status === 200 ? ((await answered.json()) as { text?: unknown }) : {};
 	if (answered.status !== 200 || typeof transcript.text !== 'string') {
 		fail(`POST ${api}: ${answered.status} ${JSON.stringify(transcript)}, not a transcript`);
 	}
 	if (answered.headers.get('cache-control') !== 'no-store') fail(`POST ${api}: not Cache-Control: no-store`);
-	const asText = await ask(api, {}, { method: 'POST', body: form(wav, { response_format: 'text' }) });
+	const asText = await ask(api, auth, { method: 'POST', body: form(wav, { response_format: 'text' }) });
 	if (!/^text\/plain;\s*charset=utf-8$/i.test(asText.headers.get('content-type') ?? '')) {
 		fail(`POST ${api} response_format=text: Content-Type is ${asText.headers.get('content-type')}`);
 	}
-	const refused = await ask(api, {}, { method: 'POST', body: form(new TextEncoder().encode('ID3 not a wav')) });
+	const refused = await ask(api, auth, { method: 'POST', body: form(new TextEncoder().encode('ID3 not a wav')) });
 	const error = ((await refused.json().catch(() => ({}))) as { error?: Record<string, unknown> }).error ?? {};
 	if (refused.status !== 400 || Object.keys(error).join() !== 'message,type,code') {
 		fail(`POST ${api} with no WAV: ${refused.status} ${JSON.stringify(error)}, not a 400 with message, type and code`);
 	}
+	const keyless = await ask(api, {}, { method: 'POST', body: form(wav) });
+	if (keyless.status !== 401) fail(`POST ${api} without the key: ${keyless.status}, not 401`);
 	const got = await ask(api);
 	if (got.status !== 405) fail(`GET ${api}: ${got.status}, not 405`);
 

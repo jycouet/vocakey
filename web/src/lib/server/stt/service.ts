@@ -1,8 +1,11 @@
-// POST /v1/audio/transcriptions: OpenAI's transcription request, answered by the engine on this server. Free, with no
-// key, and best effort: a few transcriptions at a time (`slots`), the rest in a queue, and a request that would wait
-// too long is refused at once.
+// POST /v1/audio/transcriptions: OpenAI's transcription request, answered by the engine on this server. Free, and
+// best effort: a few transcriptions at a time (`slots`), the rest in a queue, and a request that would wait too long
+// is refused at once.
 //
 // What a request goes through, in order:
+// 0. The key every VocaKey firmware carries (key.ts: a speed bump, not a secret), as `Authorization: Bearer`. Without
+//    one of the server's keys: 401, before anything else is looked at, so that such a request takes no place in the
+//    queue, none of its address's share, and no work.
 // 1. Not ready (the model is still loading): 503.
 // 2. Its address already has `perAddress` requests in flight, uploading, waiting or being transcribed: 429.
 // 3. The queue is so long that even an empty recording would be late: 503, with the upload left unparsed.
@@ -21,8 +24,9 @@
 // into the response and nowhere else; an address is remembered only while it has a request in flight. The log gets
 // counts and timings, summed over all requests, and never an address, a recording, a transcript or a header.
 
-import { ApiError, badRequest, busy, failed, notReady, tooLarge, tooLong, tooMany } from './errors.ts';
+import { ApiError, badRequest, busy, failed, noKey, notReady, tooLarge, tooLong, tooMany } from './errors.ts';
 import { CostEstimator, finishIn } from './estimate.ts';
+import { acceptedKeys, Keys } from './key.ts';
 import { startQueue, type JobQueue } from './queue.ts';
 import { LANGUAGES, type Engine } from './types.ts';
 import { decodeWav, parseWav, wavSeconds, WavError, type WavFormat } from './wav.ts';
@@ -40,6 +44,8 @@ export interface SttConfig {
 	maxAudioSeconds: number;
 	/** The largest upload, in bytes. */
 	maxBodyBytes: number;
+	/** The keys a request may carry, decoded (key.ts). */
+	keys: Uint8Array[];
 }
 
 export const DEFAULTS: SttConfig = {
@@ -49,7 +55,8 @@ export const DEFAULTS: SttConfig = {
 	costSeed: 0.3,
 	maxAudioSeconds: 120,
 	// 120 s of 16 kHz mono 16-bit PCM is 3.84 MB
-	maxBodyBytes: 4 * 1024 * 1024
+	maxBodyBytes: 4 * 1024 * 1024,
+	keys: acceptedKeys(undefined)
 };
 
 const FORMATS = ['json', 'text', 'verbose_json'] as const;
@@ -81,6 +88,7 @@ interface Job {
 const GONE = Symbol('gone');
 
 const emptyCounts = () => ({
+	noKey: 0,
 	done: 0,
 	failed: 0,
 	busy: 0,
@@ -101,6 +109,7 @@ export class SttService {
 	readonly config: SttConfig;
 	readonly #log: (message: string) => void;
 	readonly #cost: CostEstimator;
+	readonly #keys: Keys;
 	/** Every job that waits or runs, in the order they arrived. */
 	readonly #jobs = new Map<string, Job>();
 	/** Requests in flight, by address. An address with none is not in it. */
@@ -114,6 +123,7 @@ export class SttService {
 		this.config = { ...DEFAULTS, ...config };
 		this.#log = options.log ?? ((message) => console.log(message));
 		this.#cost = new CostEstimator(this.config.costSeed);
+		this.#keys = new Keys(this.config.keys);
 	}
 
 	/** Starts the queue. The service answers 503 until it also has an engine. */
@@ -174,16 +184,22 @@ export class SttService {
 	/** One request. `address` is the client's, only to count its requests in flight. */
 	async handle(request: Request, address: string): Promise<Response> {
 		const response = await this.#respond(request, address);
-		// An answer that was ready before the upload was read (429, 503, a 413 by the upload's stated length) still
-		// waits for the upload to end, and throws it away as it comes. Bun would otherwise close the connection under
-		// a client that is still sending: a device, which reads the answer only after it has sent everything, would
-		// see a broken connection in place of the status, and so would the proxy in front of this server (a 502).
+		// An answer that was ready before the upload was read (401, 429, 503, a 413 by the upload's stated length)
+		// still waits for the upload to end, and throws it away as it comes, unparsed and unkept. Bun would otherwise
+		// close the connection under a client that is still sending: a device, which reads the answer only after it
+		// has sent everything, would see a broken connection in place of the status, and so would the proxy in front
+		// of this server (a 502). That matters most for the 401: its message is for a device to show.
 		await drain(request);
 		return response;
 	}
 
 	async #respond(request: Request, address: string): Promise<Response> {
 		const arrived = performance.now();
+		// First, and from the header alone. The header is never logged
+		if (!this.#keys.accepts(request.headers.get('authorization'))) {
+			this.#counts.noKey++;
+			return noKey().response();
+		}
 		if (!this.#engine || !this.#queue) {
 			this.#counts.busy++;
 			return notReady().response();
@@ -369,13 +385,14 @@ export class SttService {
 	/** One line of counts and timings for the log, over every request since the last such line; none if there were none. */
 	summarise(): void {
 		const c = this.#counts;
-		if (c.done + c.failed + c.busy + c.limited + c.refused + c.gone === 0) return;
+		if (c.noKey + c.done + c.failed + c.busy + c.limited + c.refused + c.gone === 0) return;
 		this.#counts = emptyCounts();
 		const each = (total: number): string => (c.done ? (total / c.done).toFixed(1) : '0');
 		this.#log(
 			`stt: ${c.done} transcribed (${Math.round(c.audioSeconds)} s of audio; each waited ${each(c.waitSeconds)} s ` +
 				`and took ${each(c.workSeconds)} s), ${c.busy} busy, ${c.limited} over their share, ${c.refused} refused, ` +
-				`${c.failed} failed, ${c.gone} left; ${this.#cost.cost.toFixed(3)} s of work per second of audio`
+				`${c.failed} failed, ${c.gone} left, ${c.noKey} without the key; ` +
+				`${this.#cost.cost.toFixed(3)} s of work per second of audio`
 		);
 	}
 }

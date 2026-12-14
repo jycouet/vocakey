@@ -1,8 +1,9 @@
-# The image takes the built site, what it installs its run-time packages from, and the two scripts it runs
-# (Dockerfile). Nothing else.
+# The image takes the built site, what it installs its run-time packages from, the two scripts it runs and the one
+# source file the check reads (Dockerfile). Nothing else.
 *
 !build
 !package.json
 !bun.lock
 !scripts/compress.ts
 !scripts/check-server.ts
+!src/lib/server/stt/key.ts

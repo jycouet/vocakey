@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import path from 'node:path';
 import { addressKey } from '#lib/server/stt/address.ts';
 import { sttSettings } from '#lib/server/stt/config.ts';
+import { acceptedKeys, Keys, VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
 import { DEFAULTS } from '#lib/server/stt/service.ts';
 
 describe('sttSettings', () => {
@@ -17,7 +18,8 @@ describe('sttSettings', () => {
 				deadlineSeconds: 50,
 				costSeed: 0.3,
 				maxAudioSeconds: 120,
-				maxBodyBytes: 4 * 1024 * 1024
+				maxBodyBytes: 4 * 1024 * 1024,
+				keys: [new Uint8Array(Buffer.from(VOCAKEY_KEY_B64, 'base64'))]
 			},
 			mock: { cost: 0.05, text: undefined }
 		});
@@ -67,6 +69,49 @@ describe('sttSettings', () => {
 
 	test('an empty value is the default', () => {
 		expect(sttSettings({ STT_SLOTS: '', STT_ENGINE: ' ', MODEL_DIR: '' })).toEqual(sttSettings({}));
+	});
+});
+
+describe('the keys', () => {
+	const bearer = (key: string): string => `Bearer ${key}`;
+
+	test('the built-in key, from its base64, unless VOCAKEY_KEYS names others', () => {
+		const builtIn = atob(VOCAKEY_KEY_B64);
+		expect(new Keys(sttSettings({}).service.keys).accepts(bearer(builtIn))).toBe(true);
+		expect(new Keys(sttSettings({ VOCAKEY_KEYS: '' }).service.keys).accepts(bearer(builtIn))).toBe(true);
+		expect(new Keys(sttSettings({ VOCAKEY_KEYS: ' , ' }).service.keys).accepts(bearer(builtIn))).toBe(true);
+
+		const set = new Keys(sttSettings({ VOCAKEY_KEYS: `${btoa('one key')}, ${btoa('another')}` }).service.keys);
+		expect(set.accepts(bearer('one key'))).toBe(true);
+		expect(set.accepts(bearer('another'))).toBe(true);
+		expect(set.accepts(bearer(builtIn))).toBe(false);
+		expect(set.accepts(bearer(btoa('one key')))).toBe(false);
+	});
+
+	test('with or without the padding, and with bytes that are no text', () => {
+		expect(acceptedKeys('YWI=')).toEqual(acceptedKeys('YWI'));
+		const [raw] = acceptedKeys('/v8AgA==');
+		expect([...raw]).toEqual([0xfe, 0xff, 0x00, 0x80]);
+		// As a client sends such a key: a header is bytes
+		expect(new Keys([raw]).accepts(`Bearer ${String.fromCharCode(...raw)}`)).toBe(true);
+	});
+
+	test('a key that is not base64 stops the server, and is not shown', () => {
+		for (const bad of ['not base64!', 'YWI=,*', 'YQ==YQ==', '=', 'a b']) {
+			let message = '';
+			try {
+				sttSettings({ VOCAKEY_KEYS: bad });
+			} catch (error) {
+				message = (error as Error).message;
+			}
+			expect(message).toStartWith('VOCAKEY_KEYS: key ');
+			for (const part of bad.split(',')) expect(message).not.toContain(part);
+		}
+	});
+
+	test('no header, no key', () => {
+		const keys = new Keys(acceptedKeys(undefined));
+		for (const header of [null, '', 'Bearer', 'Bearer ', 'Basic abc']) expect(keys.accepts(header)).toBe(false);
 	});
 });
 

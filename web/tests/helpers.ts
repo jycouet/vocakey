@@ -1,5 +1,12 @@
 // What the tests share: WAV files made on the spot, and the requests a client sends.
 
+import { VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
+
+/** The key every request carries, decoded here and written decoded nowhere (key.ts). */
+export const KEY = atob(VOCAKEY_KEY_B64);
+/** The header a VocaKey sends it in. */
+export const AUTH = { authorization: `Bearer ${KEY}` };
+
 export interface WavSpec {
 	rate?: number;
 	channels?: number;
@@ -102,7 +109,10 @@ export function toneLevel(signal: Float32Array, rate: number, hz: number): numbe
 
 export const API = 'http://vocakey.test/v1/audio/transcriptions';
 
-/** A transcription request as a browser or an OpenAI client builds it. */
+/**
+ * A transcription request as a browser or an OpenAI client builds it, with the key unless `headers` says otherwise
+ * (an `authorization` of its own, or {} for none).
+ */
 export function formRequest(
 	wav: Uint8Array<ArrayBuffer> | null,
 	fields: Record<string, string> = {},
@@ -111,7 +121,7 @@ export function formRequest(
 	const form = new FormData();
 	for (const [name, value] of Object.entries(fields)) form.set(name, value);
 	if (wav) form.set('file', new File([wav], init.filename ?? 'audio.wav', { type: 'audio/wav' }));
-	return new Request(API, { method: 'POST', body: form, signal: init.signal, headers: init.headers });
+	return new Request(API, { method: 'POST', body: form, signal: init.signal, headers: init.headers ?? AUTH });
 }
 
 /**
@@ -145,7 +155,7 @@ export function deviceRequest(wav: Uint8Array, language?: string, signal?: Abort
 		method: 'POST',
 		body,
 		signal,
-		headers: { 'content-type': contentType, 'content-length': String(body.length), authorization: 'Bearer sk-ignored' }
+		headers: { 'content-type': contentType, 'content-length': String(body.length), ...AUTH }
 	});
 }
 

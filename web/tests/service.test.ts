@@ -3,7 +3,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { MockEngine, MOCK_TEXT, type MockEngineOptions } from '#lib/server/stt/mock-engine.ts';
 import { SttService, type SttConfig } from '#lib/server/stt/service.ts';
 import type { TranscribeOptions } from '#lib/server/stt/types.ts';
-import { deviceBody, deviceRequest, formRequest, makeWav, until, API } from './helpers.ts';
+import { acceptedKeys, VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
+import { API, AUTH, deviceBody, deviceRequest, formRequest, KEY, makeWav, until } from './helpers.ts';
 
 const logs: string[] = [];
 let service: SttService | undefined;
@@ -121,15 +122,15 @@ describe('errors', () => {
 
 	test('not a form', async () => {
 		const { s } = await start();
-		const json = new Request(API, { method: 'POST', body: '{"file":"x"}', headers: { 'content-type': 'application/json' } });
+		const json = new Request(API, { method: 'POST', body: '{"file":"x"}', headers: { ...AUTH, 'content-type': 'application/json' } });
 		expect(await errorOf(await s.handle(json, 'a'))).toMatchObject({
 			status: 400,
 			type: 'invalid_request_error',
 			code: 'not_multipart'
 		});
-		const bare = new Request(API, { method: 'POST', body: ONE_SECOND, headers: { 'content-type': 'audio/wav' } });
+		const bare = new Request(API, { method: 'POST', body: ONE_SECOND, headers: { ...AUTH, 'content-type': 'audio/wav' } });
 		expect((await errorOf(await s.handle(bare, 'a'))).status).toBe(400);
-		const none = new Request(API, { method: 'POST' });
+		const none = new Request(API, { method: 'POST', headers: AUTH });
 		expect((await errorOf(await s.handle(none, 'a'))).status).toBe(400);
 	});
 
@@ -138,7 +139,7 @@ describe('errors', () => {
 		const broken = new Request(API, {
 			method: 'POST',
 			body: 'this is no multipart body',
-			headers: { 'content-type': 'multipart/form-data; boundary=xyz' }
+			headers: { ...AUTH, 'content-type': 'multipart/form-data; boundary=xyz' }
 		});
 		expect(await errorOf(await s.handle(broken, 'a'))).toMatchObject({ status: 400, type: 'invalid_request_error' });
 	});
@@ -213,7 +214,7 @@ describe('errors', () => {
 		const said = new Request(API, {
 			method: 'POST',
 			body: new Uint8Array(128_000),
-			headers: { 'content-type': 'multipart/form-data; boundary=x', 'content-length': '128000' }
+			headers: { ...AUTH, 'content-type': 'multipart/form-data; boundary=x', 'content-length': '128000' }
 		});
 		expect(await errorOf(await s.handle(said, 'a'))).toEqual({
 			status: 413,
@@ -435,7 +436,7 @@ describe('refusing early', () => {
 		const upload = new Request(API, {
 			method: 'POST',
 			body: 'no form at all',
-			headers: { 'content-type': 'multipart/form-data; boundary=x' }
+			headers: { ...AUTH, 'content-type': 'multipart/form-data; boundary=x' }
 		});
 		const refused = await s.handle(upload, 'c');
 		expect((await errorOf(refused)).code).toBe('server_busy');
@@ -483,21 +484,27 @@ describe('the log', () => {
 		const transcript = 'Meet me at the old bridge at nine.';
 		const address = '203.0.113.77';
 		const { s } = await start({ perAddress: 1 }, { text: transcript, minMs: 20 });
-		const key = 'sk-secret-key-123';
-		const ask = (wav: Uint8Array<ArrayBuffer> | null): Promise<Response> =>
-			s.handle(formRequest(wav, { language: 'en', prompt: 'the bridge' }, { headers: { authorization: `Bearer ${key}` } }), address);
+		const ask = (wav: Uint8Array<ArrayBuffer> | null, headers?: Record<string, string>): Promise<Response> =>
+			s.handle(formRequest(wav, { language: 'en', prompt: 'the bridge' }, { headers }), address);
 		const first = ask(ONE_SECOND);
 		expect((await ask(ONE_SECOND)).status).toBe(429);
 		expect((await first).status).toBe(200);
 		expect((await ask(makeWav({ seconds: 3 }))).status).toBe(200);
 		expect((await ask(null)).status).toBe(400);
 		expect((await ask(new TextEncoder().encode('not audio'))).status).toBe(400);
+		const guess = 'sk-a-guess-at-the-key';
+		expect((await ask(ONE_SECOND, { authorization: `Bearer ${guess}` })).status).toBe(401);
 		expect(logs).toEqual([]);
 
 		s.summarise();
 		expect(logs.length).toBe(1);
-		expect(logs[0]).toStartWith('stt: 2 transcribed (4 s of audio; each waited 0.0 s and took 0.0 s), 0 busy, 1 over their share, 2 refused, 0 failed, 0 left; ');
-		for (const secret of [transcript, address, key, 'bridge', 'audio.wav']) expect(logs[0]).not.toContain(secret);
+		expect(logs[0]).toStartWith(
+			'stt: 2 transcribed (4 s of audio; each waited 0.0 s and took 0.0 s), 0 busy, 1 over their share, 2 refused, ' +
+				'0 failed, 0 left, 1 without the key; '
+		);
+		for (const secret of [transcript, address, KEY, guess, 'Bearer', 'bridge', 'audio.wav']) {
+			expect(logs[0]).not.toContain(secret);
+		}
 		// Counted once
 		s.summarise();
 		expect(logs.length).toBe(1);
@@ -518,5 +525,120 @@ describe('stopping', () => {
 		expect((await first).status).toBe(200);
 		expect(logs).toEqual([]);
 		expect(s.health()).toEqual({ ready: false, running: 0, waiting: 0 });
+	});
+});
+
+describe('the key', () => {
+	const expected = {
+		status: 401,
+		message: 'Update the VocaKey firmware.',
+		type: 'invalid_request_error',
+		code: 'invalid_api_key'
+	};
+	/** Base64 of a key that is not the built-in one. */
+	const other = (text: string): string => btoa(text);
+
+	test('the key the firmware carries is taken', async () => {
+		const { s } = await start();
+		const response = await s.handle(formRequest(ONE_SECOND, {}, { headers: { authorization: `Bearer ${KEY}` } }), 'a');
+		expect(response.status).toBe(200);
+		// However the scheme is spelled
+		for (const authorization of [`bearer ${KEY}`, `BEARER   ${KEY}`]) {
+			expect((await s.handle(formRequest(ONE_SECOND, {}, { headers: { authorization } }), 'a')).status).toBe(200);
+		}
+	});
+
+	test('no key: 401, which tells a device to update', async () => {
+		const { s, engine } = await start();
+		const response = await s.handle(formRequest(ONE_SECOND, {}, { headers: {} }), 'a');
+		expect(await errorOf(response)).toEqual(expected);
+		expect(response.headers.get('www-authenticate')).toBe('Bearer');
+		expect(engine.peak).toBe(0);
+	});
+
+	test('a wrong key, in any form: 401', async () => {
+		const { s, engine } = await start();
+		const wrong = [
+			'Bearer sk-not-the-key',
+			`Bearer ${KEY}x`,
+			`Bearer ${KEY.slice(0, -1)}`,
+			`Bearer ${KEY.toUpperCase()}`,
+			// The base64 is not the key
+			`Bearer ${VOCAKEY_KEY_B64}`,
+			`Basic ${btoa(`vocakey:${KEY}`)}`,
+			KEY,
+			'Bearer',
+			'Bearer ',
+			''
+		];
+		for (const authorization of wrong) {
+			const response = await s.handle(formRequest(ONE_SECOND, {}, { headers: { authorization } }), 'a');
+			expect(await errorOf(response)).toEqual(expected);
+		}
+		expect(engine.peak).toBe(0);
+	});
+
+	test('with two keys set, both are taken, and the built-in one no longer', async () => {
+		const [first, second] = ['the first of two', 'and the second'];
+		const keys = acceptedKeys(`${other(first)}, ${other(second)}`);
+		const { s } = await start({ keys });
+		for (const key of [first, second]) {
+			const response = await s.handle(formRequest(ONE_SECOND, {}, { headers: { authorization: `Bearer ${key}` } }), 'a');
+			expect(response.status).toBe(200);
+		}
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(401);
+		// The old key beside a new one: a change of key without cutting anyone off
+		const both = await start({ keys: acceptedKeys(`${other('a new key')},${VOCAKEY_KEY_B64}`) });
+		expect((await both.s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(200);
+		const fresh = formRequest(ONE_SECOND, {}, { headers: { authorization: 'Bearer a new key' } });
+		expect((await both.s.handle(fresh, 'a')).status).toBe(200);
+		await s.stop();
+	});
+
+	test('comes before everything else: not ready', async () => {
+		const s = new SttService({}, { log: () => {} });
+		service = s;
+		expect((await s.handle(formRequest(ONE_SECOND, {}, { headers: {} }), 'a')).status).toBe(401);
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(503);
+	});
+
+	test("comes before everything else: the address's share, which a request without the key takes none of", async () => {
+		const { s } = await start({ perAddress: 1 }, { minMs: 100 });
+		const mine = s.handle(formRequest(ONE_SECOND), 'a');
+		await until(() => s.health().running === 1);
+		// At its limit: with the key 429, without it 401
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(429);
+		expect((await s.handle(formRequest(ONE_SECOND, {}, { headers: {} }), 'a')).status).toBe(401);
+		expect((await mine).status).toBe(200);
+		// And any number of them leave the address free
+		const without = Array.from({ length: 5 }, () => s.handle(formRequest(ONE_SECOND, {}, { headers: {} }), 'b'));
+		const withKey = s.handle(formRequest(ONE_SECOND), 'b');
+		for (const response of await Promise.all(without)) expect(response.status).toBe(401);
+		expect((await withKey).status).toBe(200);
+	});
+
+	test('comes before everything else: a server too busy', async () => {
+		// A second of audio is said to cost 100 s: nothing is let in
+		const { s } = await start({ costSeed: 100 });
+		expect((await s.handle(formRequest(ONE_SECOND), 'a')).status).toBe(503);
+		expect((await s.handle(formRequest(ONE_SECOND, {}, { headers: {} }), 'a')).status).toBe(401);
+	});
+
+	test('comes before the upload is looked at', async () => {
+		const { s, engine } = await start();
+		// None of these would get past the form, the size or the WAV check
+		const bodies: [BodyInit, Record<string, string>][] = [
+			['no form at all', { 'content-type': 'multipart/form-data; boundary=x' }],
+			['{"file":"x"}', { 'content-type': 'application/json' }],
+			[new Uint8Array(64), { 'content-type': 'multipart/form-data; boundary=x', 'content-length': '99999999' }]
+		];
+		for (const [body, headers] of bodies) {
+			const response = await s.handle(new Request(API, { method: 'POST', body, headers }), 'a');
+			expect(await errorOf(response)).toEqual(expected);
+		}
+		const mp3 = formRequest(new TextEncoder().encode('ID3 an mp3'), { response_format: 'srt' }, { headers: {} });
+		expect((await s.handle(mp3, 'a')).status).toBe(401);
+		expect(engine.peak).toBe(0);
+		expect(s.health()).toEqual({ ready: true, running: 0, waiting: 0 });
 	});
 });

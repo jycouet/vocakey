@@ -18,7 +18,10 @@ RUN bun -e 'const pinned = require("./package.json").packageManager; if (pinned 
     && bun install --production --frozen-lockfile
 
 COPY build build
+# The two scripts the image runs: the one below, and the check CI runs in its container, which reads the API's key
+# from where the server's source keeps it
 COPY scripts/compress.ts scripts/check-server.ts scripts/
+COPY src/lib/server/stt/key.ts src/lib/server/stt/key.ts
 # The firmware's .gz and .br copies, made once here and not on every request (src/lib/server/front.ts sends them).
 # The site's other files got theirs when it was built.
 RUN bun scripts/compress.ts build/client/firmware

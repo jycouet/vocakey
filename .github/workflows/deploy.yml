@@ -293,6 +293,7 @@ jobs:
             /web/bun.lock
             /web/scripts/compress.ts
             /web/scripts/check-server.ts
+            /web/src/lib/server/stt/key.ts
           sparse-checkout-cone-mode: false
 
       # Where `bun run build` and tools/release.sh put them locally, so the

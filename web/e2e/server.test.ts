@@ -4,7 +4,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { MOCK_TEXT } from '#lib/server/stt/mock-engine.ts';
-import { deviceBody, makeWav, until } from '../tests/helpers.ts';
+import { VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
+import { AUTH, deviceBody, KEY, makeWav, until } from '../tests/helpers.ts';
 
 const BUILD = path.resolve(import.meta.dir, '..', 'build');
 
@@ -67,13 +68,9 @@ describe('the API on the built server', () => {
 	});
 	afterAll(() => site.stop());
 
-	test("the device's request: its form byte for byte, a key that does not matter, no Origin", async () => {
+	test("the device's request: its form byte for byte, its key, no Origin", async () => {
 		const { body, contentType } = deviceBody(makeWav({ seconds: 3 }), 'en');
-		const response = await fetch(site.api, {
-			method: 'POST',
-			body,
-			headers: { 'content-type': contentType, authorization: 'Bearer sk-whatever' }
-		});
+		const response = await fetch(site.api, { method: 'POST', body, headers: { 'content-type': contentType, ...AUTH } });
 		expect(response.status).toBe(200);
 		expect(response.headers.get('content-type')).toStartWith('application/json');
 		expect(response.headers.get('cache-control')).toBe('no-store');
@@ -81,20 +78,21 @@ describe('the API on the built server', () => {
 	});
 
 	test('the longest recording the device makes: 120 s', async () => {
-		const response = await fetch(site.api, { method: 'POST', body: form(makeWav({ seconds: 120 })) });
+		const response = await fetch(site.api, { method: 'POST', headers: AUTH, body: form(makeWav({ seconds: 120 })) });
 		expect(response.status).toBe(200);
 	});
 
 	test('the response formats', async () => {
-		const text = await fetch(site.api, { method: 'POST', body: form(ONE_SECOND, { response_format: 'text' }) });
+		const text = await fetch(site.api, { method: 'POST', headers: AUTH, body: form(ONE_SECOND, { response_format: 'text' }) });
 		expect(text.headers.get('content-type')).toBe('text/plain; charset=utf-8');
 		expect(await text.text()).toBe(`${MOCK_TEXT}\n`);
 		const verbose = await fetch(site.api, {
 			method: 'POST',
+			headers: AUTH,
 			body: form(ONE_SECOND, { response_format: 'verbose_json', language: 'de' })
 		});
 		expect(await verbose.json()).toEqual({ task: 'transcribe', language: 'de', duration: 1, text: MOCK_TEXT });
-		const srt = await fetch(site.api, { method: 'POST', body: form(ONE_SECOND, { response_format: 'srt' }) });
+		const srt = await fetch(site.api, { method: 'POST', headers: AUTH, body: form(ONE_SECOND, { response_format: 'srt' }) });
 		expect(srt.status).toBe(400);
 	});
 
@@ -108,16 +106,41 @@ describe('the API on the built server', () => {
 			['{"file": "audio.wav"}', 400, 'not_multipart']
 		];
 		for (const [body, status, code] of cases) {
-			const response = await fetch(site.api, { method: 'POST', body });
+			const response = await fetch(site.api, { method: 'POST', headers: AUTH, body });
 			expect([code, response.status]).toEqual([code, status]);
 			const answer = (await response.json()) as { error: { message: string; type: string; code: string } };
 			expect(Object.keys(answer.error)).toEqual(['message', 'type', 'code']);
 			expect(answer.error.code).toBe(code);
 		}
 		// Over what the server reads at all: Bun's own 413, with no body
-		const huge = await fetch(site.api, { method: 'POST', body: form(new Uint8Array(9 * 1024 * 1024)) }).catch(() => undefined);
+		const huge = await fetch(site.api, { method: 'POST', headers: AUTH, body: form(new Uint8Array(9 * 1024 * 1024)) }).catch(
+			() => undefined
+		);
 		if (huge) expect(huge.status).toBe(413);
 		// Nothing was left behind
+		expect(await health(site)).toEqual({ ready: true, running: 0, waiting: 0 });
+	});
+
+	test('without the key: 401, whatever else is sent; the health check needs none', async () => {
+		const expected = {
+			error: { message: 'Update the VocaKey firmware.', type: 'invalid_request_error', code: 'invalid_api_key' }
+		};
+		const tries: Record<string, string>[] = [
+			{},
+			{ authorization: 'Bearer sk-some-other-key' },
+			{ authorization: `Bearer ${VOCAKEY_KEY_B64}` },
+			{ authorization: `Basic ${btoa(`vocakey:${KEY}`)}` }
+		];
+		for (const headers of tries) {
+			const response = await fetch(site.api, { method: 'POST', headers, body: form(makeWav({ seconds: 3 })) });
+			expect(response.status).toBe(401);
+			expect(response.headers.get('cache-control')).toBe('no-store');
+			expect(await response.json()).toEqual(expected);
+		}
+		// Not even a form: the key is asked for first
+		const junk = await fetch(site.api, { method: 'POST', body: 'junk' });
+		expect(junk.status).toBe(401);
+		expect((await fetch(`${site.origin}/v1/health`)).status).toBe(200);
 		expect(await health(site)).toEqual({ ready: true, running: 0, waiting: 0 });
 	});
 
@@ -168,7 +191,7 @@ describe('the queue, one address and a client that leaves', () => {
 			method: 'POST',
 			body: form(ONE_SECOND),
 			signal,
-			headers: address ? { 'x-forwarded-for': address } : {}
+			headers: address ? { ...AUTH, 'x-forwarded-for': address } : AUTH
 		});
 
 	test('two at a time, the rest wait', async () => {
@@ -221,14 +244,33 @@ describe('refusing early, on the built server', () => {
 		try {
 			await until(async () => (await health(site)).ready);
 			const asked = performance.now();
-			const refused = await fetch(site.api, { method: 'POST', body: form(makeWav({ seconds: 3 })) });
+			const refused = await fetch(site.api, { method: 'POST', headers: AUTH, body: form(makeWav({ seconds: 3 })) });
 			expect(performance.now() - asked).toBeLessThan(1000);
 			expect(refused.status).toBe(503);
 			expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
 			expect(await refused.json()).toEqual({
 				error: { message: 'VocaKey server is busy. Try again soon.', type: 'server_error', code: 'server_busy' }
 			});
-			expect((await fetch(site.api, { method: 'POST', body: form(ONE_SECOND) })).status).toBe(200);
+			expect((await fetch(site.api, { method: 'POST', headers: AUTH, body: form(ONE_SECOND) })).status).toBe(200);
+		} finally {
+			await site.stop();
+		}
+	});
+
+	test('VOCAKEY_KEYS: the keys it names are taken, and the built-in one no longer', async () => {
+		const [first, second] = ['a key for the change', 'the one after it'];
+		const site = await serve({ VOCAKEY_KEYS: `${btoa(first)},${btoa(second)}` });
+		try {
+			await until(async () => (await health(site)).ready);
+			const post = (key: string): Promise<Response> =>
+				fetch(site.api, { method: 'POST', headers: { authorization: `Bearer ${key}` }, body: form(ONE_SECOND) });
+			expect((await post(first)).status).toBe(200);
+			expect((await post(second)).status).toBe(200);
+			expect((await post(KEY)).status).toBe(401);
+			// Nothing of them in the log
+			for (const secret of [first, second, btoa(first), btoa(second), KEY, VOCAKEY_KEY_B64]) {
+				expect(site.log()).not.toContain(secret);
+			}
 		} finally {
 			await site.stop();
 		}
