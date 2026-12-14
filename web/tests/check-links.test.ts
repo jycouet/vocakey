@@ -115,7 +115,9 @@ describe('check-links', () => {
 		for (const ref of refs) expect(out).toContain(`index.html: ${ref}: no such file`);
 	});
 
-	test('fails a path with an encoded slash, which the server does not serve, and never reaches outside the build', () => {
+	// The %2f rule stops each of these first, so this does not test onDisk()'s guard against a file outside the build:
+	// on POSIX no link reaches it
+	test('fails a path with an encoded slash, which the server does not serve', () => {
 		const refs = ['%2e%2e%2f%2e%2e%2fsecret.txt', '..%2f..%2fsecret.txt', 'docs%2fhardware/', 'docs%2Fhardware/index.html'];
 		const { code, out } = checkLinks({
 			'index.html': refs.map(a).join(''),

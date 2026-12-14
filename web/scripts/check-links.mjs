@@ -62,6 +62,8 @@ function walk(dir, rel = '') {
 function onDisk(rel) {
 	for (const dir of SERVED) {
 		const file = path.join(dir, rel);
+		// A backstop, which matters only where \ is a path separator (a %5c decoded): elsewhere no path from fileFor()
+		// gets out, as the URL parser removes the dot segments, and %2f names no file
 		if (file.startsWith(`${dir}${path.sep}`) && fs.existsSync(file) && fs.statSync(file).isFile()) return file;
 	}
 	return undefined;
