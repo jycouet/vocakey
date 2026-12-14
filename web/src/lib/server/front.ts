@@ -10,9 +10,10 @@
 //   otherwise (the adapter's "public, max-age=31536000, immutable"), and the API ("no-store").
 // - charset=utf-8 on every text type that lacks it (the adapter leaves it off SVG, SvelteKit off its error pages).
 // - The firmware (firmware/*.bin beside manifest.json). The adapter's table is made when the site is built, and CI
-//   adds the firmware afterwards; nor would the adapter compress a .bin. So this serves that folder itself, as it is
-//   when the server starts: with the .gz and .br copies beside each file, if there are any (scripts/compress.ts makes
-//   them in the image), an ETag of the file's content, and no-cache.
+//   adds the firmware afterwards; nor would the adapter compress a .bin. So this serves that folder itself: the files
+//   that are in it when the server starts, each as it is when it is asked for, with the .gz and .br copies beside it
+//   that are not older than it (scripts/compress.ts makes them in the image), an ETag of the file's content, and
+//   no-cache.
 //
 // The rest is the adapter's own, and scripts/check-server.ts holds the built server to all of it: the precompressed
 // pages and assets, /docs/hardware going to /docs/hardware/ by path alone, and no Server header.
@@ -97,36 +98,55 @@ interface FirmwareFile {
 	mtime: number;
 }
 
-/** The firmware folder's files, by name, as they are now. The .gz and .br beside a file are its copies, not files. */
-export function readFirmware(dir: string): Map<string, FirmwareFile> {
-	const files = new Map<string, FirmwareFile>();
-	let names: string[];
+/**
+ * The firmware folder: its files are the ones in it when the server starts, and each is looked at again whenever it
+ * is asked for. Bun sends the bytes that are on the disk when it answers, so validators kept from an earlier look
+ * could go with other bytes: a client that had the old file would be told it still had this one. The .gz and .br
+ * beside a file are its copies, not files.
+ */
+function firmwareFolder(dir: string): (name: string) => FirmwareFile | undefined {
+	let names: string[] = [];
 	try {
 		names = fs.readdirSync(dir);
 	} catch {
-		return files;
+		// No folder, no firmware: a site built without it
 	}
-	for (const name of names) {
-		// Plain names only: the name goes into a header as it is
-		if (!/^[\w+-][\w.+-]*$/.test(name) || name.endsWith('.gz') || name.endsWith('.br')) continue;
+	// Plain names only: the name goes into a header as it is. And only names from the folder reach the disk
+	const files = new Set(
+		names.filter((name) => /^[\w+-][\w.+-]*$/.test(name) && !name.endsWith('.gz') && !name.endsWith('.br'))
+	);
+	/** Each file's content hash, and the look it was taken at: it is taken again when the file has changed since. */
+	const hashes = new Map<string, { seen: string; hash: string }>();
+
+	return (name) => {
+		if (!files.has(name)) return undefined;
 		const file = path.join(dir, name);
-		const stat = fs.statSync(file);
-		if (!stat.isFile()) continue;
-		const hash = new Bun.CryptoHasher('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 16);
-		const variant = (suffix: 'br' | 'gz'): Variant | undefined =>
-			fs.existsSync(`${file}.${suffix}`)
-				? { file: Bun.file(`${file}.${suffix}`), etag: `"${hash}-${suffix}"`, encoding: suffix === 'gz' ? 'gzip' : 'br' }
-				: undefined;
-		files.set(name, {
+		const stat = fs.statSync(file, { throwIfNoEntry: false });
+		if (!stat?.isFile()) return undefined;
+		// A file written again, or another put in its place, differs in one of these
+		const seen = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+		let known = hashes.get(name);
+		if (known?.seen !== seen) {
+			known = { seen, hash: new Bun.CryptoHasher('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 16) };
+			hashes.set(name, known);
+		}
+		const { hash } = known;
+		const copy = (suffix: 'br' | 'gz'): Variant | undefined => {
+			const copied = fs.statSync(`${file}.${suffix}`, { throwIfNoEntry: false });
+			// One older than the file was made from an earlier file
+			if (!copied?.isFile() || copied.mtimeMs < stat.mtimeMs) return undefined;
+			const encoding = suffix === 'gz' ? 'gzip' : 'br';
+			return { file: Bun.file(`${file}.${suffix}`), etag: `"${hash}-${suffix}"`, encoding };
+		};
+		return {
 			name,
 			identity: { file: Bun.file(file), etag: `"${hash}"` },
-			br: variant('br'),
-			gzip: variant('gz'),
+			br: copy('br'),
+			gzip: copy('gz'),
 			lastModified: new Date(stat.mtimeMs).toUTCString(),
 			mtime: Math.trunc(stat.mtimeMs / 1000)
-		});
-	}
-	return files;
+		};
+	};
 }
 
 /** Which of the copies there are the client takes, from its Accept-Encoding: brotli before gzip, unless it weighs
@@ -191,7 +211,7 @@ function serveFirmware(request: Request, firmware: FirmwareFile): Response {
 
 /** The options Bun.serve gets, with the front around the adapter's. */
 export function front<T extends ServeOptions>(options: T, { base, firmwareDir }: FrontOptions): T {
-	const firmware = readFirmware(firmwareDir);
+	const firmware = firmwareFolder(firmwareDir);
 	const prefix = `${base}/firmware/`;
 
 	const routes: Record<string, unknown> = {};
@@ -212,7 +232,7 @@ export function front<T extends ServeOptions>(options: T, { base, firmwareDir }:
 				} catch {
 					// looked up as sent
 				}
-				const file = firmware.get(name);
+				const file = firmware(name);
 				if (file) return serveFirmware(request, file);
 			}
 		}

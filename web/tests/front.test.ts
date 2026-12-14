@@ -57,6 +57,10 @@ beforeAll(() => {
 	fs.writeFileSync(path.join(firmwareDir, 'app.bin.gz'), zlib.gzipSync(APP));
 	fs.writeFileSync(path.join(firmwareDir, 'app.bin.br'), zlib.brotliCompressSync(APP));
 	fs.writeFileSync(path.join(firmwareDir, 'boot.bin'), BOOT);
+	// One that the tests write again under the running server
+	fs.writeFileSync(path.join(firmwareDir, 'part.bin'), APP);
+	fs.writeFileSync(path.join(firmwareDir, 'part.bin.gz'), zlib.gzipSync(APP));
+	fs.writeFileSync(path.join(firmwareDir, 'part.bin.br'), zlib.brotliCompressSync(APP));
 	fs.writeFileSync(path.join(firmwareDir, '.hidden'), 'no');
 	fs.writeFileSync(path.join(firmwareDir, 'odd name.bin'), 'no');
 	fs.mkdirSync(path.join(firmwareDir, 'folder.bin'));
@@ -173,6 +177,73 @@ describe('the firmware', () => {
 		expect(since.status).toBe(304);
 		const old = await get('/firmware/app.bin', { 'if-modified-since': 'Thu, 01 Jan 2015 00:00:00 GMT' });
 		expect(old.status).toBe(200);
+	});
+
+	test('a range of the file as it is, whatever the client takes', async () => {
+		const first = await get('/firmware/app.bin');
+		const part = await get('/firmware/app.bin', { range: 'bytes=100-199', 'accept-encoding': 'br, gzip' });
+		expect(part.status).toBe(206);
+		expect(part.headers.get('content-range')).toBe(`bytes 100-199/${APP.length}`);
+		expect(part.headers.get('content-encoding')).toBeNull();
+		expect(part.headers.get('etag')).toBe(first.headers.get('etag'));
+		expect(part.headers.get('cache-control')).toBe('no-cache');
+		expect(new Uint8Array(await part.arrayBuffer())).toEqual(APP.slice(100, 200));
+	});
+
+	test('a file written again under the server is sent with validators of its own', async () => {
+		const file = path.join(firmwareDir, 'part.bin');
+		const before = await get('/firmware/part.bin');
+		const etag = before.headers.get('etag')!;
+		const lastModified = before.headers.get('last-modified')!;
+		expect(new Uint8Array(await before.arrayBuffer())).toEqual(APP);
+
+		// The same size, other bytes, a later time: its copies are now of an earlier file
+		const later = APP.map((byte) => byte ^ 0xff);
+		const when = Math.trunc(Date.now() / 1000) + 60;
+		fs.writeFileSync(file, later);
+		fs.utimesSync(file, when, when);
+
+		const changed = await get('/firmware/part.bin', { 'if-none-match': etag });
+		expect(changed.status).toBe(200);
+		expect(new Uint8Array(await changed.arrayBuffer())).toEqual(later);
+		const newTag = changed.headers.get('etag')!;
+		expect(newTag).toMatch(/^"[0-9a-f]{16}"$/);
+		expect(newTag).not.toBe(etag);
+		expect(Date.parse(changed.headers.get('last-modified')!)).toBe(when * 1000);
+		expect((await get('/firmware/part.bin', { 'if-modified-since': lastModified })).status).toBe(200);
+		expect((await get('/firmware/part.bin', { 'if-none-match': newTag })).status).toBe(304);
+
+		// Not the copies, which are older than it: the file, to a client that takes them
+		const packed = await get('/firmware/part.bin', { 'accept-encoding': 'br, gzip' });
+		expect(packed.headers.get('content-encoding')).toBeNull();
+		expect(packed.headers.get('vary')).toBeNull();
+		expect(new Uint8Array(await packed.arrayBuffer())).toEqual(later);
+
+		// A range is of the bytes there now
+		const range = await get('/firmware/part.bin', { range: 'bytes=0-9' });
+		expect(range.status).toBe(206);
+		expect(range.headers.get('etag')).toBe(newTag);
+		expect(new Uint8Array(await range.arrayBuffer())).toEqual(later.slice(0, 10));
+
+		// Copies made again, of this file, are sent again
+		for (const [suffix, pack] of [['br', zlib.brotliCompressSync], ['gz', zlib.gzipSync]] as const) {
+			fs.writeFileSync(`${file}.${suffix}`, pack(later));
+			fs.utimesSync(`${file}.${suffix}`, when, when);
+		}
+		const br = await get('/firmware/part.bin', { 'accept-encoding': 'br' });
+		expect(br.headers.get('content-encoding')).toBe('br');
+		expect(br.headers.get('etag')).toBe(`${newTag.slice(0, -1)}-br"`);
+		expect(new Uint8Array(zlib.brotliDecompressSync(await br.arrayBuffer()))).toEqual(later);
+
+		// Other bytes again, with the same size and the same time: still seen. Linux stamps a change by the clock's
+		// tick, so not in the same one as the last
+		await Bun.sleep(50);
+		fs.writeFileSync(file, APP);
+		fs.utimesSync(file, when, when);
+		const again = await get('/firmware/part.bin', { 'if-none-match': newTag });
+		expect(again.status).toBe(200);
+		expect(again.headers.get('etag')).toBe(etag);
+		expect(new Uint8Array(await again.arrayBuffer())).toEqual(APP);
 	});
 
 	test('HEAD', async () => {

@@ -443,9 +443,13 @@ that, file by file, in CI and again inside the image:
   `web/src/instrumentation.server.ts` (the file SvelteKit runs before the server starts), and adds `no-cache` to
   whatever does not say otherwise, and `charset=utf-8` to every text type. A new adapter-bun that hands Bun its files
   another way would lose that without a word: `check-server.ts` is what says so.
-- The front serves the firmware itself, from `build/client/firmware/` as it is when the server starts. The adapter's
-  table of files is made at build time, CI adds the firmware afterwards, and the adapter compresses no `.bin`:
-  `web/scripts/compress.ts` makes the firmware's `.gz` and `.br` copies, in the image's build.
+- The front serves the firmware itself: the files that are in `build/client/firmware/` when the server starts. The
+  adapter's table of files is made at build time, CI adds the firmware afterwards, and the adapter compresses no
+  `.bin`: `web/scripts/compress.ts` makes the firmware's `.gz` and `.br` copies, in the image's build. Bun sends a
+  file's bytes as they are on the disk when it answers, so the front looks at the file again at every request: its
+  ETag (a hash of its content, taken again when the file has changed) and Last-Modified are those of what is sent,
+  and a copy older than its file is not sent. Keep the bytes in `Bun.file`: Bun answers a Range request with 206 for
+  a file, and with the whole body for bytes in memory.
 - `/docs/hardware` goes to `/docs/hardware/` by a path alone (`./hardware/`), never by a URL with this server's own
   scheme and port, which would leave https. The pages' links are relative (`paths.relative`), so they need that slash.
 - Only what the built server loads when it runs is in `dependencies`; the image installs those and nothing else. What
