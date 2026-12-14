@@ -412,9 +412,9 @@ no task is due for 8 ms and nobody holds a power-management lock:
     `esp_bt_controller_init()` and lets go of it in
     `esp_bt_controller_deinit()`. Kept running through the sleep it costs
     18.4 mW at the cable (measured with a firmware that holds it by hand,
-    draft #35), and a board whose Bluetooth switch was thrown off while it
-    ran kept paying it: 59.5 mW at rest with Wi-Fi, where the same board
-    without the crystal would be at about 41. So switching
+    `PERF_IMPROVEMENTS_REPORT_NEW.md`), and a board whose Bluetooth switch
+    was thrown off while it ran kept paying it: 59.5 mW at rest with Wi-Fi,
+    where the same board without the crystal would be at about 41. So switching
     Bluetooth off shuts the whole stack down, the NimBLE host and then the
     controller (`main/ble_kbd.c`; `core/btstack.c` has the rule), as a board
     that starts with Bluetooth off never starts it; switching it on brings
