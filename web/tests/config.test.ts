@@ -19,6 +19,7 @@ describe('sttSettings', () => {
 				costSeed: 0.3,
 				maxAudioSeconds: 120,
 				maxBodyBytes: 4 * 1024 * 1024,
+				drainSeconds: 60,
 				keys: [new Uint8Array(Buffer.from(VOCAKEY_KEY_B64, 'base64'))]
 			},
 			mock: { cost: 0.05, text: undefined }

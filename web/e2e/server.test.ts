@@ -70,6 +70,37 @@ describe('the API on the built server', () => {
 		expect(await health(site)).toEqual({ ready: true, running: 0, waiting: 0 });
 	});
 
+	test('an upload that does not say its length is counted as it comes: over the limit by a field nobody reads, 413', async () => {
+		const { body, contentType } = deviceBody(ONE_SECOND);
+		const boundary = contentType.split('boundary=')[1];
+		const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
+		/** The device's form after a prompt of this many MiB, sent a piece at a time: no Content-Length to go by. */
+		const chunked = (promptMiB: number): ReadableStream<Uint8Array> => {
+			const pieces = [
+				encode(`--${boundary}\r\nContent-Disposition: form-data; name="prompt"\r\n\r\n`),
+				...Array.from({ length: promptMiB * 16 }, () => new Uint8Array(65536).fill(0x78)),
+				encode('\r\n'),
+				body
+			];
+			return new ReadableStream({
+				pull(controller) {
+					const piece = pieces.shift();
+					if (piece) controller.enqueue(piece);
+					else controller.close();
+				}
+			});
+		};
+		const post = (promptMiB: number): Promise<Response> =>
+			fetch(site.api, { method: 'POST', body: chunked(promptMiB), headers: { 'content-type': contentType, ...AUTH } });
+		// A second of audio and 5 MiB of prompt: under what the server reads at all, over the API's limit
+		const large = await post(5);
+		expect(large.status).toBe(413);
+		expect(((await large.json()) as { error: { code: string } }).error.code).toBe('audio_too_large');
+		// With 1 MiB of prompt it is under the limit, and taken
+		expect((await post(1)).status).toBe(200);
+		expect(await health(site)).toEqual({ ready: true, running: 0, waiting: 0 });
+	});
+
 	test('without the key: 401, whatever else is sent; the health check needs none', async () => {
 		const expected = {
 			error: { message: 'Update the VocaKey firmware.', type: 'invalid_request_error', code: 'invalid_api_key' }

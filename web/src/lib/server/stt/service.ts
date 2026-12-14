@@ -47,8 +47,10 @@ export interface SttConfig {
 	costSeed: number;
 	/** The longest recording, in seconds of audio. */
 	maxAudioSeconds: number;
-	/** The largest upload, in bytes. */
+	/** The largest upload, in bytes: the whole form, of which the recording is nearly all. */
 	maxBodyBytes: number;
+	/** An answer that was ready before its upload had come waits this many seconds at most for the rest of it. */
+	drainSeconds: number;
 	/** The keys a request may carry, decoded (key.ts). */
 	keys: Uint8Array[];
 }
@@ -61,10 +63,17 @@ export const DEFAULTS: SttConfig = {
 	maxAudioSeconds: 120,
 	// 120 s of 16 kHz mono 16-bit PCM is 3.84 MB
 	maxBodyBytes: 4 * 1024 * 1024,
+	// As long as a device waits for its answer at all (STT_TIMEOUT_MS)
+	drainSeconds: 60,
 	keys: acceptedKeys(undefined)
 };
 
 const FORMATS = ['json', 'text', 'verbose_json'] as const;
+/**
+ * A form has this many parts at most. OpenAI's request has a dozen fields; a part costs the server far more than
+ * its bytes, and 4 MiB of empty ones would be some 80,000.
+ */
+const MAX_FORM_PARTS = 32;
 type Format = (typeof FORMATS)[number];
 
 /**
@@ -228,12 +237,13 @@ export class SttService {
 	/** One request. `address` is the client's, only to count its requests in flight. */
 	async handle(request: Request, address: string): Promise<Response> {
 		const response = await this.#respond(request, address);
-		// An answer that was ready before the upload was read (401, 429, 503, a 413 by the upload's stated length)
-		// still waits for the upload to end, and throws it away as it comes, unparsed and unkept. Bun would otherwise
-		// close the connection under a client that is still sending: a device, which reads the answer only after it
-		// has sent everything, would see a broken connection in place of the status, and so would the proxy in front
-		// of this server (a 502). That matters most for the 401: its message is for a device to show.
-		await drain(request);
+		// An answer that was ready before the upload was read (401, 429, 503, a 413 by the upload's length, stated
+		// or counted) still waits for the upload to end, and throws it away as it comes, unparsed and unkept. Bun
+		// would otherwise close the connection under a client that is still sending: a device, which reads the
+		// answer only after it has sent everything, would see a broken connection in place of the status, and so
+		// would the proxy in front of this server (a 502). That matters most for the 401: its message is for a
+		// device to show. The wait has an end (drainSeconds): an upload that goes on past it is not a device's.
+		await drain(request, this.config.drainSeconds * 1000);
 		return response;
 	}
 
@@ -463,15 +473,71 @@ export class SttService {
 	}
 }
 
-/** Reads what is left of a request's upload and keeps none of it. */
-async function drain(request: Request): Promise<void> {
-	if (request.bodyUsed || !request.body) return;
+/**
+ * Reads what is left of a request's upload and keeps none of it, for `ms` at most. An upload that is still coming
+ * then is let go of, and Bun closes the connection once the answer is out. Without that end, a client could hold a
+ * connection for as long as it liked by sending a byte now and then, and one without the key at no cost at all:
+ * such a request takes none of its address's share.
+ */
+async function drain(request: Request, ms: number): Promise<void> {
+	const body = request.body;
+	if (!body || body.locked) return;
+	const reader = body.getReader();
+	const timer = setTimeout(() => void reader.cancel().catch(() => {}), ms);
 	try {
-		const reader = request.body.getReader();
 		while (!(await reader.read()).done);
 	} catch {
 		// The client left, or sent more than the server reads at all: either way there is nothing more to wait for
+	} finally {
+		clearTimeout(timer);
+		reader.releaseLock();
 	}
+}
+
+/**
+ * A request's body, whole, if it is no more than `max` bytes. It is counted as it comes: a body that says nothing
+ * of its length (a chunked upload) is refused at the byte that makes it too large, and not once all of it is in
+ * memory, which could be twice the limit (Bun itself stops at 8 MiB). What has come by then is let go of; the rest
+ * is for drain() to throw away.
+ */
+async function readBody(request: Request, max: number): Promise<Uint8Array<ArrayBuffer>> {
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	const reader = request.body?.getReader();
+	try {
+		for (;;) {
+			const { done, value } = (await reader?.read()) ?? { done: true, value: undefined };
+			if (done) break;
+			size += value.byteLength;
+			if (size > max) throw tooLarge(max);
+			chunks.push(value);
+		}
+	} catch (error) {
+		if (error instanceof ApiError) throw error;
+		if (request.signal.aborted) throw GONE;
+		throw badRequest('The form could not be read.', 'bad_form');
+	} finally {
+		reader?.releaseLock();
+	}
+	const body = new Uint8Array(size);
+	let at = 0;
+	for (const chunk of chunks) {
+		body.set(chunk, at);
+		at += chunk.byteLength;
+	}
+	return body;
+}
+
+/** How many parts a multipart body has, counted up to `limit` + 1: its boundary lines, less the closing one. */
+function countParts(body: Uint8Array, type: string, limit: number): number {
+	// boundary=xyz or boundary="xyz"; a body whose type names none is for the parser to refuse
+	const boundary = type.match(/;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i);
+	if (!boundary) return 0;
+	const bytes = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+	const line = `--${boundary[1] ?? boundary[2]}`;
+	let lines = 0;
+	for (let at = bytes.indexOf(line); at >= 0 && lines <= limit + 1; at = bytes.indexOf(line, at + line.length)) lines++;
+	return lines - 1;
 }
 
 /** The form's fields, checked. The upload is read here, whole. */
@@ -483,14 +549,21 @@ async function readForm(
 	if (!type.toLowerCase().startsWith('multipart/form-data')) {
 		throw badRequest('Send the recording as multipart/form-data.', 'not_multipart');
 	}
+	// By what the upload says its length is, before any of it is read
 	const length = request.headers.get('content-length');
 	if (length !== null && Number(length) > maxBodyBytes) throw tooLarge(maxBodyBytes);
+	// And by what really comes. The limit is on the whole upload, whatever is in it: fields that nobody reads
+	// take the server's memory like the recording does
+	const body = await readBody(request, maxBodyBytes);
+	// Before the form is taken apart, which is where its parts cost
+	if (countParts(body, type, MAX_FORM_PARTS) > MAX_FORM_PARTS) {
+		throw badRequest('The form has too many fields.', 'too_many_fields');
+	}
 
 	let form: FormData;
 	try {
-		form = await request.formData();
+		form = await new Response(body, { headers: { 'content-type': type } }).formData();
 	} catch {
-		if (request.signal.aborted) throw GONE;
 		throw badRequest('The form could not be read.', 'bad_form');
 	}
 
@@ -501,8 +574,6 @@ async function readForm(
 	const file = form.get('file');
 	if (file === null) throw badRequest('The recording is missing: send it as "file".', 'missing_file');
 	if (typeof file === 'string') throw badRequest('"file" must be a WAV file.', 'unsupported_audio');
-	// A body without a Content-Length was not measured above
-	if (file.size > maxBodyBytes) throw tooLarge(maxBodyBytes);
 
 	return { file, format: format as Format, language: languageOf(text(form, 'language')) };
 }

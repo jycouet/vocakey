@@ -269,6 +269,40 @@ describe('errors', () => {
 		expect((await s.handle(formRequest(makeWav({ seconds: 3 })), 'a')).status).toBe(200);
 	});
 
+	test('an upload too large by what is not the recording: 413 all the same', async () => {
+		const { s, engine } = await start({ maxBodyBytes: 5000 });
+		// The recording is 3,244 bytes. A field nobody reads makes the upload 9,000, with no Content-Length to say so
+		const small = makeWav({ seconds: 0.1 });
+		const padded = await s.handle(formRequest(small, { prompt: 'x'.repeat(6000) }), 'a');
+		expect((await errorOf(padded)).code).toBe('audio_too_large');
+		expect(engine.peak).toBe(0);
+		expect((await s.handle(formRequest(small, { prompt: 'x'.repeat(600) }), 'a')).status).toBe(200);
+	});
+
+	test('a form with more fields than any client sends: 400, before it is taken apart', async () => {
+		const { s, engine } = await start();
+		const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`field${i}`, 'x']));
+		expect(await errorOf(await s.handle(formRequest(ONE_SECOND, many), 'a'))).toEqual({
+			status: 400,
+			message: 'The form has too many fields.',
+			type: 'invalid_request_error',
+			code: 'too_many_fields'
+		});
+		expect(engine.peak).toBe(0);
+		// Every field OpenAI's request has, and then some, is few enough
+		const all = Object.fromEntries(
+			['model', 'language', 'prompt', 'response_format', 'temperature', 'stream', 'chunking_strategy', 'include[]']
+				.concat(Array.from({ length: 20 }, (_, i) => `known_speaker_names[${i}]`))
+				.map((name) => [name, name === 'response_format' ? 'json' : 'x'])
+		);
+		expect((await s.handle(formRequest(ONE_SECOND, all), 'a')).status).toBe(200);
+		// The boundary may be in quotes
+		const { body, contentType } = deviceBody(ONE_SECOND);
+		const quoted = contentType.replace(/boundary=(.+)$/, 'boundary="$1"');
+		const request = new Request(API, { method: 'POST', body, headers: { ...AUTH, 'content-type': quoted } });
+		expect((await s.handle(request, 'a')).status).toBe(200);
+	});
+
 	test('the engine fails: 500, once, and the next request is served', async () => {
 		let calls = 0;
 		const { s } = await start(
@@ -689,6 +723,52 @@ describe('stopping', () => {
 		expect(s.health()).toEqual({ ready: false, running: 0, waiting: 0 });
 		// And a request that comes after
 		expect((await s.handle(formRequest(ONE_SECOND), 'c')).status).toBe(503);
+	});
+});
+
+describe('an upload that does not end', () => {
+	/** A request whose body is these bytes and then nothing, for ever; `cancelled` says when it was let go of. */
+	function endless(headers: Record<string, string>): { request: Request; cancelled: () => boolean } {
+		let cancelled = false;
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array(100));
+			},
+			cancel() {
+				cancelled = true;
+			}
+		});
+		const request = new Request(API, { method: 'POST', body: stream, headers, duplex: 'half' } as RequestInit);
+		return { request, cancelled: () => cancelled };
+	}
+	const type = { 'content-type': 'multipart/form-data; boundary=x' };
+
+	test('without the key: the 401 waits for it only so long, and then lets go of it', async () => {
+		const { s } = await start({ drainSeconds: 0.2 });
+		const { request, cancelled } = endless(type);
+		const asked = performance.now();
+		const response = await s.handle(request, 'a');
+		const waited = performance.now() - asked;
+		expect(response.status).toBe(401);
+		// It waited for the upload, as it does for a device that is still sending, but not for ever
+		expect(waited).toBeGreaterThan(150);
+		expect(waited).toBeLessThan(1500);
+		expect(cancelled()).toBe(true);
+	});
+
+	test('so does every other answer that is ready before the upload has come', async () => {
+		const { s } = await start({ drainSeconds: 0.1, maxBodyBytes: 1000 });
+		const { request, cancelled } = endless({ ...AUTH, ...type, 'content-length': '5000' });
+		expect((await s.handle(request, 'a')).status).toBe(413);
+		expect(cancelled()).toBe(true);
+		// An upload that does end is read to its end, and never cut short
+		const { promise: rest, resolve: send } = Promise.withResolvers<void>();
+		const slow = slowRequest(ONE_SECOND, rest, { authorization: '' });
+		const answered = s.handle(slow, 'a');
+		setTimeout(send, 30);
+		expect((await answered).status).toBe(401);
+		expect(slow.bodyUsed).toBe(true);
+		expect(await slow.body!.getReader().read()).toEqual({ done: true, value: undefined });
 	});
 });
 
