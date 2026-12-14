@@ -349,7 +349,10 @@ function startStage(
 	/** Within NEAR_MARGIN of the screen. */
 	let near = true;
 	let sleepTimer = 0;
-	/** The context was given back (sleep), or lost (onLost), and has not been restored yet: nothing renders. */
+	/**
+	 * The context was given back (sleep), or lost (onContextLost), and has not been restored yet: nothing renders, and
+	 * the loop does not run.
+	 */
 	let asleep = false;
 	/** Its restore has been asked for (or, after a loss the stage did not cause, is the browser's to make). */
 	let waking = false;
@@ -427,23 +430,27 @@ function startStage(
 		envMap = studioEnvironment(renderer);
 		scene.environment = envMap;
 		device.setEnvironment(envMap);
+		if (destroyed) return;
 		// A frame now, while the stage may still be off screen: the shaders compile and the textures upload here, not in
-		// the first frame the visitor sees. It also shows the canvas again (render), fading in as it did at first.
-		if (!destroyed) render();
+		// the first frame the visitor sees. It also shows the canvas again (render), fading in as it did at first. Only
+		// once it has shown one: before that, the device has not been posed, and the loop's first frame does it.
+		if (everShown) render();
+		schedule();
 	};
 	canvas.addEventListener('webglcontextrestored', onRestored);
 	// ---- A loss the stage did not cause (the GPU process restarted, the driver reset, the system took the memory back
 	// from a page in the background). three.js has asked to have it back (its listener calls preventDefault), and the
 	// browser restores it when it can: until then the stage is asleep, with a wake under way and the wake's net.
-	const onLost = (): void => {
+	const onContextLost = (): void => {
 		if (asleep || destroyed) return; // its own sleep
 		asleep = true;
 		waking = true;
 		shown = false;
 		canvas.classList.remove('is-shown');
+		schedule();
 		wake();
 	};
-	canvas.addEventListener('webglcontextlost', onLost);
+	canvas.addEventListener('webglcontextlost', onContextLost);
 
 	// ---- Pointer parallax, fine pointers only
 	const fine = matchMedia('(pointer: fine)');
@@ -534,7 +541,7 @@ function startStage(
 
 	function schedule(): void {
 		if (destroyed || opts.manual) return;
-		const run = startable && inView && pageVisible;
+		const run = startable && inView && pageVisible && !asleep;
 		if (run && !raf) {
 			last = performance.now();
 			raf = requestAnimationFrame(frame);
@@ -730,6 +737,9 @@ function startStage(
 			done();
 		});
 	player.ready.then(done, done);
+	// Lost while createStage waited a task: its event may have gone out before this stage listened, and three.js has
+	// asked to have it back. The stage takes it as any loss it did not cause.
+	if (renderer.getContext().isContextLost()) onContextLost();
 
 	return {
 		setReducedMotion(r: boolean) {
@@ -762,7 +772,7 @@ function startStage(
 			window.removeEventListener('pointermove', onPointer);
 			document.removeEventListener('visibilitychange', onVisibility);
 			canvas.removeEventListener('webglcontextrestored', onRestored);
-			canvas.removeEventListener('webglcontextlost', onLost);
+			canvas.removeEventListener('webglcontextlost', onContextLost);
 			const materials = new Set<Material>();
 			const textures = new Set<Texture>([screenTexture, envMap]);
 			scene.traverse((o) => {
