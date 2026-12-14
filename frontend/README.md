@@ -152,8 +152,10 @@ stored one is. Any other endpoint at that server's host is written and read as i
 them, and names one that is set up. A profile's `name` is optional, at most 24 bytes, on one line.
 
 Version 1, from before profiles, had one service where `transcription` now has its profiles (`endpoint`, `model`,
-`language`, `apiKey`, `acceptAnyCertificate`). It still imports: as profile 1, put in use, with the other profiles
-left as the form has them.
+`language`, `apiKey`, `acceptAnyCertificate`). Such a file imports as profile 1, put in use, with the other profiles
+left as the form has them, but only if it has `display.batterySaver`: a version 1 file exported before Battery saver
+existed (2026-12-11) has none, and is refused. That is the owner's decision: no device but the owner's own is in use,
+so nothing is kept for files from older pages.
 
 Reading one checks every value against the firmware's own limits (the same `DEVICE` the fields' `maxlength` comes
 from, in bytes of UTF-8 as the device counts them) and refuses the whole file on any wrong type, length or range, or
@@ -163,11 +165,12 @@ hidden fields carry them in the save, `bright`, `aon`, `dim`, `beep` and `ble`, 
 leaves the device's preferences alone; the device takes all five or refuses the save. `tests/settingsfile.test.ts`
 covers the reading; `e2e/` the dialog, the download, the paste and the exact bodies.
 
-A file must hold every key of its version: one that lacks any is refused, `display.batterySaver` (Battery saver: the
-chip may sleep while the screen is dark) included. That one has a switch on the page, under Display, which is not a
-named field: like "Update firmware without asking", the page sends it (`saver=1` or `saver=0`, after `orient`) only
-when it was changed there or came from a file, and a save without it leaves the device's own alone, because the
-device has the same switch (Settings → Battery saver).
+A file must hold every key written above (a version 1 file its one service in place of `inUse` and `profiles`): one
+that lacks any is refused, `display.batterySaver` (Battery saver: the chip may sleep while the screen is dark)
+included. That one has a switch on the page, under Display, which is not a named field: like "Update firmware without
+asking", the page sends it (`saver=1` or `saver=0`, after `orient`) only when it was changed there or came from a
+file, and a save without it leaves the device's own alone, because the device has the same switch (Settings → Battery
+saver).
 
 The file never holds the Bluetooth pairings, and the page neither asks the device for them nor sends any. A file
 written by an earlier build of this page may have `identity` and `pairings` in `bluetooth`: reading it ignores them,

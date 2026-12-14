@@ -490,6 +490,11 @@ describe('the settings file, from before profiles (version 1)', () => {
     }
   });
 
+  test('one exported before Battery saver existed has no display.batterySaver, and is refused', () => {
+    const r = v1((f) => delete f.display.batterySaver);
+    expect('error' in r && r.error).toBe('This file cannot be imported: display.batterySaver must be true or false.');
+  });
+
   test('a name in one is not read: version 1 had none, and profile 1 keeps the one it has', () => {
     const r = v1((f) => (f.transcription.name = 'n'.repeat(99)));
     expect('file' in r && r.file.profiles[0]!.name).toBe(null);

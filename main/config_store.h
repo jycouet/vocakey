@@ -132,8 +132,9 @@ typedef struct {
 } app_config_t;
 
 /* Reads NVS into *cfg. Missing keys yield empty strings, not an error, and so
- * does a stored string that does not fit its field: it is taken as not stored.
- * On first boot, seeds NVS from main/secrets.h if that file exists. */
+ * does a stored string that does not fit its field, or a value of another NVS
+ * type under a string's key: either is taken as not stored. On first boot,
+ * seeds NVS from main/secrets.h if that file exists. */
 esp_err_t config_load(app_config_t *cfg);
 
 /* Writes every field. Not the transcription profile, nor which one is in

@@ -336,8 +336,12 @@ root. A patch that stops applying fails the build and names itself.
 - The firmware reads only the settings it writes itself: nothing is kept for another firmware's (TapTalk's, an older
   or a later VocaKey's), by the owner's decision, since no device but the owner's own is in use. A setting that is not
   stored gets its default, which is how a new device starts and how a new setting appears. A stored string that does
-  not fit its field, or that is not a string, is taken as not stored (`get_str()` in `main/config_store.c`), and a
-  number out of range as the default: nothing stored may stop the boot.
+  not fit its field, or that is not a string, is taken as not stored (`get_str()` in `main/config_store.c`). A stored
+  number that is not a value is the default (the Send key, the rotation, the two switches); the preferences set on
+  the device's own screens (brightness, dimming, the tones' volume) are instead clamped to the nearest value in range
+  (`clamp_ui_prefs()`). Nothing stored may stop the boot. A profile slot without an endpoint is no profile, whatever
+  else is left under its keys: it reads back all empty, and a profile made there later gets no key from it
+  (`sttprof_load()`, `sttprof_keeps_key()` in `core/sttprof.h`).
 - Three things stay as they are for the device in use: the NVS namespace (`taptalk`), every key's name, and the size
   of every stored string's field. Never rename a key, and **never make a field smaller** (it may grow). A stored
   value that no longer fits reads as not stored, so firmware with a shorter endpoint field would take a long endpoint
