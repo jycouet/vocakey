@@ -318,6 +318,8 @@ describe('home network', () => {
   fixed('a poll answered after the PIN step came back is dropped: no second refusal, no new poll', async () => {
     await pollingWithHeldAnswers(1500);
     await device(LAN, '/__device/new-pin?pin=654321');
+    // Something to save, so that it is the save that the device refuses (with nothing changed, Save does nothing)
+    await set('#lang', 'sv');
     await page.click('#sb');
     await untilVisible('#gate');
     await page.type('#pi', '65');
@@ -329,6 +331,7 @@ describe('home network', () => {
 
   fixed('a poll refused after a save went through leaves the remembered PIN', async () => {
     await pollingWithHeldAnswers(1500);
+    await set('#lang', 'sv'); // something to save
     await page.click('#sb');
     await untilText('h1', 'Saved');
     await device(LAN, '/__device/new-pin?pin=654321');
@@ -530,8 +533,10 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: Save stays in sight', () 
       await untilVisible('#sf');
       expect(await text('#sb')).toBe('Save');
       await saveInSight();
-      // A PIN the device no longer takes puts the PIN step back, and the bar goes with the form
+      // A PIN the device no longer takes puts the PIN step back, and the bar goes with the form (a save of something:
+      // with nothing changed, Save does nothing)
       await device(LAN, '/__device/new-pin?pin=654321');
+      await set('#lang', 'sv');
       await page.click('#sb');
       await untilVisible('#gate');
       expect(await visible('.sv')).toBe(false);

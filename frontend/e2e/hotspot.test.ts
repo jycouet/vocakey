@@ -379,6 +379,8 @@ describe('hotspot', () => {
 
   test('the browser checks the form before it goes', async () => {
     await load();
+    // Something to save but the network, which the form requires (with nothing changed, Save does nothing at all)
+    await choose('#sendkey', '2');
     await page.click('#sb');
     await Bun.sleep(300);
     expect(posts.filter((p) => p.path == '/save')).toEqual([]);
@@ -1727,7 +1729,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Battery saver', () => {
 
   test('off unless switched on, with its note; sent only when it was changed here, on or off', async () => {
     await load();
-    expect(await visible('#bs')).toBe(true);
+    expect(await visible('#bsl')).toBe(true);
     expect(await prop<boolean>('#bsv', 'checked')).toBe(false);
     expect(await text('#bsh')).toBe(NOTE);
     // Left alone, a save says nothing of it: the device keeps what it has (off, on a new one)

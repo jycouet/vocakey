@@ -166,6 +166,21 @@ export function fromStored(list: StoredProfile[] | undefined, count: number, d: 
   });
 }
 
+/** Whether a save of the profiles as fromStored() made them, with nothing changed on the page, changes what the device
+ *  has stored all the same: it drops what the page never keeps beside the VocaKey server (moded()), a key there (the
+ *  page says so: "Saving deletes the API key stored for this profile."), another model there, or "Accept any
+ *  certificate" at that server's host. */
+export function tidies(list: StoredProfile[] | undefined, profiles: Profile[], d: Defaults): boolean {
+  return profiles.some((p, k) => {
+    const s = (Array.isArray(list) && list[k]) || {};
+    const model = text(s.model);
+    return (
+      p.used &&
+      ((p.vk && (!!s.has_key || text(s.key) != '' || (model != '' && model != d.model))) || (!!s.insecure && !p.insecure))
+    );
+  });
+}
+
 /** The profile in use as the device takes it: the one named, if it is set up; else profile 0. */
 export function inUse(prof: unknown, profiles: Profile[]): number {
   return typeof prof == 'number' && Number.isInteger(prof) && prof >= 0 && prof < profiles.length && profiles[prof].used

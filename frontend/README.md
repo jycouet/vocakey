@@ -62,6 +62,62 @@ with no profile sends only its empty endpoint (`url2=`), which deletes a stored 
 entirely stays as stored. `prof`, the profile in use (from 0), goes only when it was changed on the page: the device
 switches profiles too. A success
 (`200`) replaces the page with the device's answer page. `e2e/` checks those bodies byte for byte.
+`src/lib/save.ts` builds the body (`body()`), and `tests/save.test.ts` holds it to these rules.
+
+### Save, greyed until there is something to save
+
+Save is clickable only when the request it would send differs from the one it would have sent right after the
+device's settings came: `compared()` in `src/lib/save.ts`, taken once the form is filled with the device's values (the
+baseline) and again after every `input`, `change`, `click` and `keydown` in the form, once the page has drawn what it
+changed. So it counts exactly what a save would change, and nothing that is only the page's: a tab, Advanced options,
+Show, the Bluetooth switch (which acts at once), a phrase field opened and left empty. Undone, a change is no change.
+The one difference from the body itself: `prof`, `unasked` and `saver` go only once they were changed on the page
+(above, and the settings file's section), and the comparison counts them by their value, so a switch thrown and thrown
+back is no change; a save with something else changed still sends it, as before.
+
+On the hotspot the form shows before `/config` answers, and what is typed meanwhile where the device has nothing (the
+network, picked from Nearby or filled in by a password manager, its password, a select) stays in the form, as it
+always did. It is a change: `fill()` takes the baseline with the device's own values in those fields, then puts the
+typing back.
+
+Three cases always have something to save, because a save as it is still does something:
+
+- **An imported file**, even one that matches what the device has: its save also sets the device's own preferences
+  (`bright`, `aon`, `dim`, `beep`, `ble`), which have no fields to compare, and the person asked for the device to be
+  what the file says (the page tells them to check, then tap Save).
+- **The setup hotspot of a device that has a network** (`ssid` in `/config`): there, **Save and connect** as it is
+  stores nothing new, but the device leaves its hotspot and joins that network again (`EV_PROVISIONED`), as its own
+  Back does. The hotspot comes up on a set-up device only when asked for, on the device (Settings, Wi-Fi), so that is
+  what an unchanged save is for. A fresh or erased device has no network: there Save is greyed until something is
+  entered, in practice the network, which the form requires.
+- **Something stored that the form drops** (`tidies()` in `src/lib/profiles.ts`): a key beside the VocaKey server's
+  endpoint, which the page says a save deletes ("Saving deletes the API key stored for this profile."), another model
+  there, which a save makes the server's own, or "Accept any certificate" at that server's host (which the firmware
+  never sends back, but the page would drop all the same).
+
+Before the device's settings have come (or when `/config` failed) Save is greyed too, with no line, and a press, or
+Enter in a field, is refused with the reason in the bar ("The device's settings have not loaded…"). The browser does
+not check the form first: an empty network would be all it pointed at, as if that were all it took.
+
+Greyed is `aria-disabled="true"`, never `disabled`: a disabled button leaves the Tab order, a screen reader may skip
+it, and nothing could say why it does nothing. This one stays where Tab finds it, a screen reader names it dimmed and
+reads the line above it (`aria-describedby`): **No changes to save yet.** on the home network, **Enter your Wi-Fi
+network first.** on the hotspot. A press, or Enter in a field (which presses it), sends nothing, and the browser does
+not check the form either: the line moves into the bar's alert (`#se`, `role=alert`), where a refusal goes. The same
+words said again (a second press, a refusal the page makes again) would change nothing in the alert, and a screen
+reader would stay silent: so `say()` empties the line and fills it 100 ms later, a blink that also shows the press was
+seen. A message in the bar goes when the form turns from something to save to nothing or back: a refusal of changes
+since undone, or that alert. `disabled` stays for the moment a save is under way.
+
+`e2e/controls.test.ts` holds Save to this control by control. On one page load for each of two situations (the home
+network of a device with a profile of every kind, phrases and both switches on, and a fresh device's hotspot) it
+changes every control in the form and changes it back, what a change shows included (a profile added, **Use my
+server**), and Save must be clickable exactly while the request differs from the one as loaded: read as the browser
+reads a form (`FormData`), compared as `compared()` compares. It takes the controls from the form itself, so it fails
+on one it does not know: a new control gets a kind there, or a line in its `PAGE_ONLY` if it is only the page's. It
+also fails on an id the page has twice. `e2e/save.test.ts` has the cases a walk does not reach: a profile removed and
+typed back (one of the person's own server with no key stays something to save, since a new profile's save sends
+`clearkey`), an endpoint's new host under **Accept any certificate**, a phrase of spaces, a key's spaces.
 
 **Use VocaKey server** or **Use my server**, at the top of each profile (`src/lib/profiles.ts`), stores nothing of its
 own: a profile on the VocaKey server is one whose endpoint is that server's, `CONFIG_DEFAULT_STT_URL`, which is also
