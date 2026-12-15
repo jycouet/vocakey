@@ -1729,7 +1729,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Battery saver', () => {
 
   test('off unless switched on, with its note; sent only when it was changed here, on or off', async () => {
     await load();
-    expect(await visible('#bs')).toBe(true);
+    expect(await visible('#bsl')).toBe(true);
     expect(await prop<boolean>('#bsv', 'checked')).toBe(false);
     expect(await text('#bsh')).toBe(NOTE);
     // Left alone, a save says nothing of it: the device keeps what it has (off, on a new one)

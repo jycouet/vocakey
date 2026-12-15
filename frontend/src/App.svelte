@@ -711,7 +711,7 @@
            sleep, with Wi-Fi and Bluetooth still connected (main/sleep_gate.h). Off by default. The same switch as
            Settings, Battery saver on the device, and the same words. No name: save() sends it only when it was
            changed here (saverChanged), as "Update firmware without asking" is. -->
-      <label class="o" id="bs"
+      <label class="o" id="bsl"
         >Battery saver<input
           type="checkbox"
           id="bsv"

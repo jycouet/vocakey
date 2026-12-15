@@ -109,6 +109,16 @@ reader would stay silent: so `say()` empties the line and fills it 100 ms later,
 seen. A message in the bar goes when the form turns from something to save to nothing or back: a refusal of changes
 since undone, or that alert. `disabled` stays for the moment a save is under way.
 
+`e2e/controls.test.ts` holds Save to this control by control. On one page load for each of two situations (the home
+network of a device with a profile of every kind, phrases and both switches on, and a fresh device's hotspot) it
+changes every control in the form and changes it back, what a change shows included (a profile added, **Use my
+server**), and Save must be clickable exactly while the request differs from the one as loaded: read as the browser
+reads a form (`FormData`), compared as `compared()` compares. It takes the controls from the form itself, so it fails
+on one it does not know: a new control gets a kind there, or a line in its `PAGE_ONLY` if it is only the page's. It
+also fails on an id the page has twice. `e2e/save.test.ts` has the cases a walk does not reach: a profile removed and
+typed back (one of the person's own server with no key stays something to save, since a new profile's save sends
+`clearkey`), an endpoint's new host under **Accept any certificate**, a phrase of spaces, a key's spaces.
+
 **Use VocaKey server** or **Use my server**, at the top of each profile (`src/lib/profiles.ts`), stores nothing of its
 own: a profile on the VocaKey server is one whose endpoint is that server's, `CONFIG_DEFAULT_STT_URL`, which is also
 what a device with nothing stored uses. So a fresh device, and a profile added with **Add profile**, start there. Such

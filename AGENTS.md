@@ -285,7 +285,10 @@ root. A patch that stops applying fails the build and names itself.
   `aria-disabled`, never `disabled`: it stays in the Tab order, and a press, or Enter in a field, sends nothing and
   says why in the bar, also before the settings have come. Messages in the bar go through `say()`, which says the
   same words again audibly. A new field or control that changes what a save sends needs nothing more if it is in the
-  form; anything that changes the form without an event inside it (an answer, a file) calls `changed()`.
+  form; anything that changes the form without an event inside it (an answer, a file) calls `changed()`. But
+  `frontend/e2e/controls.test.ts` changes and changes back every control in the form, and fails on one it does not
+  know: give a new one a kind there (`kindOf()`), or a line in `PAGE_ONLY` if it is only the page's. It also fails
+  on an id the page has twice.
 - The same page is served on the setup SoftAP (captive portal, `core/dnsreply.c`) and on the LAN behind a PIN. Form
   parsing (`core/formdec.c`, `core/phrases.c`), DNS, and SSID escaping for the `/scan` JSON (`core/jsonesc.c`) all
   handle untrusted input; the host tests cover them, and fuzz the DNS replies. The page shows every value as text

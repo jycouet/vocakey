@@ -18,6 +18,7 @@ import {
   PIN,
   posts,
   prop,
+  retype,
   set,
   settingsFile,
   setup,
@@ -51,7 +52,24 @@ async function stillGreyed(step: string) {
   if ((await attr('#sb', 'aria-disabled')) != 'true') throw new Error(`Save became clickable ${step}`);
 }
 
+/** Save is clickable, and stays so. */
+async function stillClickable(step: string) {
+  await Bun.sleep(80);
+  if ((await attr('#sb', 'aria-disabled')) != 'false') throw new Error(`Save became greyed ${step}`);
+}
+
 const saves = () => posts.filter((p) => p.path == '/save');
+const enc = encodeURIComponent;
+
+/** Stores these settings on the home network's device, as a save from another page would. */
+async function storeLan(body: string) {
+  const r = await fetch(`${LAN}/save`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `${body}&pin=${PIN}`,
+  });
+  expect(r.ok).toBe(true);
+}
 
 /** Presses Save, then waits two frames: what the bar's alert holds then. */
 const pressedAgain = () =>
@@ -465,4 +483,121 @@ describe.skipIf(!!process.env.E2E_ROOT)('home network: Save greyed until there i
       expect(active.save).toBe(greyed.save);
       expect(Math.round(active.top - greyed.top)).toBe(Math.round(greyed.line + greyed.gap));
     });
+});
+
+describe.skipIf(!!process.env.E2E_ROOT)('home network: Save, the edge cases', () => {
+  const LAB = 'https://stt.lab.example/v1/audio/transcriptions';
+  const DESK = 'http://192.168.1.50:8000/v1/audio/transcriptions';
+
+  test('a profile removed, added back and typed back as it was: nothing to save, but for one of my server with no key', async () => {
+    // Profile 2 on my server with a key, 3 on the VocaKey server, 4 on my server (a local one) with no key
+    await storeLan(
+      `ssid=HomeWiFi-5G&url=${enc(URL0)}&model=gpt-transcribe&key=sk-mock-0000` +
+        `&pname1=Lab&url1=${enc(LAB)}&model1=whisper-1&key1=sk-lab-1111` +
+        `&pname2=Free&url2=${enc(VK_URL)}&model2=vocakey&lang2=de&clearkey2=1&key2=` +
+        `&pname3=Desk&url3=${enc(DESK)}&model3=whisper-1&key3=&layout=se-mac&sendkey=1&orient=4`,
+    );
+    await unlock();
+    await saveIs(false, 'right after the PIN step');
+    // Profile 2, its key typed back too
+    await page.click('#pt1');
+    await page.click('#prm1');
+    await saveIs(true, 'after profile 2 was removed');
+    await page.click('#padd1');
+    await page.click('#my1');
+    await set('#pname1', 'Lab');
+    await set('#url1', LAB);
+    await set('#model1', 'whisper-1');
+    await set('#key1', 'sk-lab-1111');
+    await saveIs(false, 'after profile 2 was typed back, with its key');
+    // Profile 3 on the VocaKey server: its name and language
+    await page.click('#pt2');
+    await page.click('#prm2');
+    await saveIs(true, 'after profile 3 was removed');
+    await page.click('#padd2');
+    await set('#pname2', 'Free');
+    await set('#lang2', 'de');
+    await saveIs(false, 'after profile 3 was typed back');
+    // Profile 4, with no key to type back. Added on this page, the profile is new to it, and another page may have
+    // stored a key in its slot meanwhile: so a save of a new profile with its key empty asks the device to delete any
+    // key there (clearkey3=1: rules() in App.svelte), which the profile as stored did not. That is something to save,
+    // and Save stays clickable.
+    await page.click('#pt3');
+    await page.click('#prm3');
+    await saveIs(true, 'after profile 4 was removed');
+    await page.click('#padd3');
+    await page.click('#my3');
+    await set('#pname3', 'Desk');
+    await set('#url3', DESK);
+    await set('#model3', 'whisper-1');
+    await stillClickable('after profile 4 was typed back, with no key');
+    await page.click('#sb');
+    expect(await posted('/save')).toContain(
+      `&pname3=Desk&url3=${enc(DESK)}&model3=whisper-1&lang3=&clearkey3=1&key3=&`,
+    );
+    await untilText('h1', 'Saved');
+  });
+
+  test('another host turns Accept any certificate off; typed back, the switch stays off, so Save stays clickable until it is on again', async () => {
+    await storeLan(
+      `ssid=HomeWiFi-5G&url=${enc(LAB)}&model=whisper-1&key=sk-lab-1111&insecure=1&layout=se-mac&sendkey=1&orient=4`,
+    );
+    await unlock();
+    await saveIs(false, 'right after the PIN step');
+    expect(await prop<boolean>('#ins', 'checked')).toBe(true);
+    await retype('#url', 'https://other.example/v1/audio/transcriptions');
+    await saveIs(true, 'after the host changed');
+    expect(await prop<boolean>('#ins', 'checked')).toBe(false);
+    // The switch vouches for the server it was switched on for: an endpoint typed in never brings it back, not even
+    // one at that server's host
+    await retype('#url', LAB);
+    await stillClickable('after the host was typed back');
+    expect(await prop<boolean>('#ins', 'checked')).toBe(false);
+    await page.click('#ins');
+    await saveIs(false, 'after the switch was on again');
+  });
+
+  test('a phrase of only spaces is something to save: the request carries it (the device drops it)', async () => {
+    await unlock();
+    await page.click('#pa');
+    await stillGreyed('after Add phrase');
+    // The page sends what the field holds; the device tidies each phrase as it saves it (core/phrases.c), and drops
+    // one left empty. The page counts what it sends.
+    await page.type('#ph3', '   ');
+    await saveIs(true, 'with a phrase of spaces');
+    await set('#ph3', '');
+    await saveIs(false, 'with the phrase emptied');
+    await page.type('#ph3', '   ');
+    await saveIs(true, 'with the spaces again');
+    await page.click('#sb');
+    expect(await posted('/save')).toContain('&ph3=%20%20%20&ph4=&');
+    await untilText('h1', 'Saved');
+    expect((await stored(LAN)).phrases).toEqual(['On my way!', 'Quote " and back\\slash', 'Sounds good, thanks!']);
+  });
+
+  test('a space around the key is no change: a save trims it (a password it does not)', async () => {
+    await unlock();
+    await page.focus('#key');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' ');
+    await stillGreyed('with a space after the key');
+    await page.keyboard.press('Home');
+    await page.keyboard.type(' ');
+    await stillGreyed('with a space before it too');
+    await page.focus('#pass');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' ');
+    await saveIs(true, 'with a space after the password');
+  });
+
+  test('two changes, one undone: still something to save; the other undone too, nothing', async () => {
+    await unlock();
+    await set('#lang', 'sv');
+    await choose('#layout', 'us');
+    await saveIs(true, 'after two changes');
+    await set('#lang', '');
+    await stillClickable('after the first was undone');
+    await choose('#layout', 'se-mac');
+    await saveIs(false, 'after the second was undone');
+  });
 });
