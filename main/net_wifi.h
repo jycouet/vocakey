@@ -109,6 +109,19 @@ void net_device_name(char *out, size_t cap);
 
 uint32_t net_wifi_retries(void);
 
+/* The access point as the station has it now: its signal (dBm), its channel,
+ * and the seconds since the station last got an address there, for the
+ * upload's log line (stt_client.c). The station never roams: it stays with
+ * the access point it joined until the link breaks, so a long time on a weak
+ * signal means a far access point kept since a rejoin. False while not
+ * associated. Any task. */
+typedef struct {
+    int rssi;
+    unsigned channel;
+    uint32_t joined_s;
+} net_wifi_link_t;
+bool net_wifi_link(net_wifi_link_t *out);
+
 /* The last attempt ended with the access point refusing the association
  * (ASSOC_FAIL), and the retry that skips the driver's penalty for it has not
  * been spent since the last address: a retry now is quick, and wanted at once

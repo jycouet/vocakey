@@ -59,6 +59,18 @@ stt: timing: connect 1343 ms, waited for levelling 2 ms, body 1122 ms (142 KB/s)
 | answer | last byte written → the whole answer read: the rest of the body's way out (up to the send buffer), the server's work, and the response's way back |
 | total | the request task's start → the answer read (everything above plus the request's set-up) |
 
+Every request that got as far as a connection attempt, answered or not, then logs the link it went over:
+
+```
+stt: link: signal -53 dBm, channel 6, joined 11520 s ago
+```
+
+The access point's signal and channel as the station has them when the request ends, and the seconds since the
+station last got an address (`net_wifi_link()`). The station never roams: it keeps the access point it joined until
+the link breaks, so a weak signal with a long time since joining is a far access point kept since a rejoin. A slow
+body on a strong signal is the air (other networks on the channel), not the station. `link: not associated` when
+the link was gone by then.
+
 Compare builds with different send buffers by `total` or end to end (the bench's T), not by KB/s or body: a larger
 buffer moves time from body to answer.
 

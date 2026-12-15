@@ -1,5 +1,6 @@
 #include "stt_client.h"
 
+#include <inttypes.h>
 #include <string.h>
 #include <strings.h>
 
@@ -454,6 +455,17 @@ static void stt_task(void *arg)
     succeeded = true;
 
 done:
+    /* The link the request went over, failed or not (test/device/README.md):
+     * an upload that crawls on a strong signal is the air, not the station. */
+    {
+        net_wifi_link_t link;
+        if (net_wifi_link(&link)) {
+            ESP_LOGI(TAG, "link: signal %d dBm, channel %u, joined %" PRIu32 " s ago", link.rssi, link.channel,
+                     link.joined_s);
+        } else {
+            ESP_LOGI(TAG, "link: not associated");
+        }
+    }
     /* The session is copied while connected; the transport goes only once the
      * client has let go of it. */
     kept = succeeded && tls_keep_session();

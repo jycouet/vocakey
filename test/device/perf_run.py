@@ -358,6 +358,7 @@ FPS = re.compile(r"^vocakey: (\d+) fps drawn of (\d+) \((\d+)% behind the scan\)
 FPS_IDLE = re.compile(r"^vocakey: idle \((\d+) ticks/s\), update ([\d.]+) ms")
 DIAG = re.compile(r"diag: (\S+) \| ui (\d+)/5s audio (\d+)/5s sm (\d+) \| heap (\d+)K \(blk (\d+)K\) dma (\d+)K "
                   r"\(blk (\d+)K\) psram (\d+)K \| host (\S+), ble (\S+)")
+LINK = re.compile(r"stt: link: signal (-?\d+) dBm, channel (\d+), joined (\d+) s ago")
 TIMING = re.compile(r"timing: connect (\d+) ms, waited for levelling (\d+) ms, body (\d+) ms \((\d+) KB/s\), "
                     r"answer (\d+) ms, total (\d+) ms")
 LEVEL = re.compile(r"levelled in (\d+) ms: speech (-?[\d.]+) dBFS, floor (-?[\d.]+) dBFS, ([+-]?[\d.]+) dB(.*?); "
@@ -513,6 +514,9 @@ def parse_stt(lines):
         if m:
             cur.update(connect_ms=int(m.group(1)), waited_ms=int(m.group(2)), body_ms=int(m.group(3)),
                        kbps=int(m.group(4)), answer_ms=int(m.group(5)), total_ms=int(m.group(6)))
+        m = LINK.search(t)
+        if m:
+            cur.update(rssi_dbm=int(m.group(1)), channel=int(m.group(2)), joined_s=int(m.group(3)))
         if re.search(r"bench: stt \d+/\d+: .*not a measurement", t):
             cur["void"] = True  # a press came while the run levelled: its recording went over the upload
         m = BENCH.search(t)

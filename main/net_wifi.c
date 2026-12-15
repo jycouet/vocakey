@@ -85,6 +85,8 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static SemaphoreHandle_t s_ps_lock;
 static volatile bool s_ps_upload, s_ps_quiet;
 static int64_t s_ps_page_until_us; /* somebody is at the settings page until then; under s_mux */
+/* esp_timer at the last address (net_wifi_link()); 0 before the first. Under s_mux. */
+static int64_t s_joined_us;
 static volatile uint8_t s_ps_listen = CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS;
 /* What the driver has, as far as it can be known (core/sleepgate.h has the
  * record's rule, with its tests): the type it last took, which is read back
@@ -228,6 +230,23 @@ void net_wifi_ps_listen(bool on)
 
 uint32_t net_wifi_retries(void) { return s_retries; }
 
+bool net_wifi_link(net_wifi_link_t *out)
+{
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) {
+        return false;
+    }
+    portENTER_CRITICAL(&s_mux);
+    const int64_t joined = s_joined_us;
+    portEXIT_CRITICAL(&s_mux);
+    *out = (net_wifi_link_t){
+        .rssi     = ap.rssi,
+        .channel  = ap.primary,
+        .joined_s = joined > 0 ? (uint32_t)((esp_timer_get_time() - joined) / 1000000) : 0,
+    };
+    return true;
+}
+
 bool net_wifi_refused(void) { return s_last_reason == WIFI_REASON_ASSOC_FAIL && !s_quick_spent; }
 
 static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -261,6 +280,9 @@ static void on_got_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     char ip[20];
     snprintf(ip, sizeof(ip), IPSTR, IP2STR(&e->ip_info.ip));
     ESP_LOGI(TAG, "got ip %s", ip);
+    portENTER_CRITICAL(&s_mux);
+    s_joined_us = esp_timer_get_time();
+    portEXIT_CRITICAL(&s_mux);
     s_rejoining   = false;
     s_retries     = 0;
     s_last_reason = 0;
