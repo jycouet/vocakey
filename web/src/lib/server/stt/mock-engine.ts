@@ -4,7 +4,7 @@
 // clip (`letGoMs`: the real one first ends the model run it is in), and close() fails the clips under way at once.
 
 import { SAMPLE_RATE, type Audio, type Engine, type TranscribeOptions } from './types.ts';
-import { decodeWav } from './wav.ts';
+import { decodeAudio } from './audio.ts';
 
 export interface MockEngineOptions {
 	/** What every transcription answers. */
@@ -46,7 +46,7 @@ export class MockEngine implements Engine {
 		this.peak = Math.max(this.peak, this.running);
 		try {
 			// A WAV file is converted where this is called, which the real engine never does: it has threads for it
-			const pcm = audio instanceof Float32Array ? audio : decodeWav(audio.bytes, audio.wav);
+			const pcm = audio instanceof Float32Array ? audio : decodeAudio(audio.bytes, audio.format);
 			this.#onStart?.(pcm, options);
 			await this.#wait(Math.max(this.#minMs, (pcm.length / SAMPLE_RATE) * this.#cost * 1000), options?.signal);
 			return this.#text;

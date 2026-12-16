@@ -494,17 +494,20 @@ runs it) and the two routes in `web/src/routes/v1/`; `service.ts`'s header has t
   (`VKSERVER_KEY_B64`, `core/vkserver.h`), and `test/host/vkkey.py` (in `make test`, so in CI) fails if the two differ.
 - **The request** is OpenAI's multipart form. `file` is a PCM WAV: the device's 16 kHz mono 16-bit, or any other
   (8/16/24/32-bit integers, 32-bit floats, any channels, 8 to 48 kHz), averaged to one channel and resampled
-  (`wav.ts`). Anything else is a 400 that says what is accepted. `language` goes to the engine when it is one of the
+  (`wav.ts`); or FLAC (`flac.ts`: any FLAC of 1 to 8 channels, 4 to 24 bits, 8 to 48 kHz,
+  whose STREAMINFO gives its length, both CRCs of every frame checked). The two are told apart by their first bytes
+  (`audio.ts`), as OpenAI tells them, not by the name. Anything else is a 400 that says what is accepted. `language` goes to the engine when it is one of the
   engine's own (`types.ts`), else the engine detects it; `response_format` is `json` (the default), `text` or
   `verbose_json`; `prompt` and `temperature` are ignored, and so is `model`: the firmware sends `vocakey` for a
   VocaKey profile, which means whatever model this server runs, so the server can change it without a firmware update. The upload is read by the service itself and
   counted as it comes, so the 4 MiB limit holds for the whole body, with or without a `Content-Length`, and for
   whatever is in it; a form has 32 parts at most, counted before it is taken apart.
-- **Nothing heavy on the main thread**, which also serves the website. Of a recording the service reads the WAV's
-  header and no more; the job carries the file as it was uploaded, and the engine's thread converts it (mono,
-  16 kHz) when the job's turn comes, before it transcribes it: up to a quarter of a second for 4 MiB at an odd rate,
-  3 ms for the device's own. The mock engine converts where it is called. Keep it so: no `decodeWav()` in
-  `service.ts`.
+- **Nothing heavy on the main thread**, which also serves the website. Of a recording the service reads the file's
+  header and no more (a FLAC's STREAMINFO says its length, for the 120 s limit); the job carries the file as it was
+  uploaded, and the engine's thread converts it (mono, 16 kHz) when the job's turn comes, before it transcribes it:
+  up to a quarter of a second for 4 MiB at an odd rate, 3 ms for the device's own WAV. A FLAC's decoding stops at
+  the count STREAMINFO gave, whatever its frames claim. The mock engine converts where it is called. Keep it so: no
+  `decodeAudio()` in `service.ts`.
 - **The answers.** Errors are OpenAI's `{"error": {"message", "type", "code"}}`, and each message is one short
   sentence, for the device's screen. The device maps the status: 401 no key, 400 a request that cannot be used, 413
   over 120 s of audio or 4 MiB, 429 the address already has two requests in flight, 503 busy (the queue is full) or

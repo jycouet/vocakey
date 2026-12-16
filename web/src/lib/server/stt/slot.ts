@@ -3,7 +3,7 @@
 //
 // The thread says 'ready' once its transcriber is loaded, or 'failed' with the reason; then every clip sent to it is
 // answered with its text or its error. engine.ts sends one clip at a time and waits for the answer. A clip that
-// comes as a WAV file is converted here first (wav.ts): on this thread, not on the server's.
+// comes as a WAV or FLAC file is converted here first (audio.ts): on this thread, not on the server's.
 //
 // A model run cannot be broken off from outside, and a thread in the middle of one cannot be ended (worker.ts). So
 // the engine asks, and the transcriber gives up between two runs: 'abort' for the clip in progress, whose client has
@@ -11,7 +11,7 @@
 // 'stopped' once the model is released and it is safe to end.
 
 import type { Audio } from './types.ts';
-import { decodeWav } from './wav.ts';
+import { decodeAudio } from './audio.ts';
 
 export type Request =
 	| { type: 'clip'; id: number; audio: Audio; language: string | null }
@@ -79,7 +79,7 @@ export async function serveSlot(port: SlotPort, load: () => Promise<ClipTranscri
 		try {
 			if (!transcriber) throw new Error('the model is not loaded');
 			const { audio } = request;
-			const pcm = audio instanceof Float32Array ? audio : decodeWav(audio.bytes, audio.wav);
+			const pcm = audio instanceof Float32Array ? audio : decodeAudio(audio.bytes, audio.format);
 			const text = await transcriber.transcribe(pcm, request.language, () => stopping || abandoned);
 			answer({ type: 'text', text });
 		} catch (error) {

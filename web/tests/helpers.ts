@@ -126,9 +126,14 @@ export function formRequest(
 
 /**
  * The body the device sends, byte for byte as components/core/multipart.c frames it: model, response_format, language
- * when set, then the file, with CRLF line ends and the device's boundary.
+ * when set, then the file, with CRLF line ends and the device's boundary. The file is a WAV, or the FLAC the device
+ * sends to this server (core/sttfmt.h).
  */
-export function deviceBody(wav: Uint8Array, language?: string): { body: Uint8Array<ArrayBuffer>; contentType: string } {
+export function deviceBody(
+	wav: Uint8Array,
+	language?: string,
+	as: 'wav' | 'flac' = 'wav'
+): { body: Uint8Array<ArrayBuffer>; contentType: string } {
 	const boundary = '----vocakey0123abcd4567ef89';
 	const part = (name: string, value: string): string =>
 		`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
@@ -136,8 +141,8 @@ export function deviceBody(wav: Uint8Array, language?: string): { body: Uint8Arr
 		part('model', 'vocakey') +
 		part('response_format', 'json') +
 		(language ? part('language', language) : '') +
-		`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\n` +
-		'Content-Type: audio/wav\r\n\r\n';
+		`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.${as}"\r\n` +
+		`Content-Type: audio/${as}\r\n\r\n`;
 	const epilogue = `\r\n--${boundary}--\r\n`;
 	const encoder = new TextEncoder();
 	const head = encoder.encode(preamble);
