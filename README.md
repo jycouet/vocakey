@@ -568,7 +568,6 @@ components/core/   pure C, no esp_* headers, host-testable
   resetwhy.c       why the device last restarted, in words for the log and for About
                    until a recording or a tone wants them
   dnsreply.c       captive-portal DNS; untrusted input, fuzzed
-  flacenc.c        FLAC for the upload: the same samples in about half the bytes
   sttfmt.c         which services get FLAC (by their host), which the WAV
   wav.c  multipart.c  jsonesc.c
 
@@ -604,6 +603,7 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   stt_client.c     streams multipart straight out of PSRAM; never copies the WAV;
                    FLAC frame by frame where the service takes it (chunked);
                    resumes the last upload's TLS session
+  flac_upload.cpp  the FLAC encoder for that: esphome/micro-flac, behind a C face
   hid_kbd.c        composite CDC + HID, so installing HID does not blind the console
   ble_kbd.c        Bluetooth LE keyboard (NimBLE), with a gated pairing window;
                    named after the device (net_wifi.c's net_device_name())

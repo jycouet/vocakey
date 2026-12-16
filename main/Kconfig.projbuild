@@ -117,16 +117,17 @@ menu "VocaKey"
             See components/core/include/core/cleanup.h.
 
     config VOCAKEY_UPLOAD_FLAC
-        bool "Upload as FLAC to the VocaKey server and OpenAI"
+        bool "Upload as FLAC to the services that take it"
         default y
         help
-            Lossless: the same samples in about 60 % of the bytes for speech,
-            which a slow or lossy Wi-Fi link sends in about 60 % of the time.
-            Encoded as it is sent, in HTTP chunks: 9 ms per second of audio
-            at 240 MHz alone, 12 to 13 inside an upload, overlapped with the
-            sending. Only to the two services known to take it, by their
-            host; every other endpoint gets the WAV, with its length up
-            front, as before. See core/sttfmt.h.
+            Lossless: the same samples in about 58 % of the bytes for speech,
+            which a slow or lossy Wi-Fi link sends in about that share of the
+            time. Encoded as it is sent, in HTTP chunks, by esphome/micro-flac
+            (main/flac_upload.cpp): about 9 ms per second of audio at
+            240 MHz, overlapped with the sending. Only to the VocaKey server
+            and the services whose documentation lists FLAC, by their host;
+            every other endpoint gets the WAV, with its length up front, as
+            before. See core/sttfmt.h.
 
     config VOCAKEY_HID_DELAY_MS
         int "Delay before installing TinyUSB (debug)"

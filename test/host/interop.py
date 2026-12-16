@@ -3,7 +3,7 @@
 The point is to be judged by code that did not write the bytes: Python's `wave`
 module for the RIFF header, and `email` (an RFC 2046 parser) for the multipart
 framing. Both are stdlib, so this needs no install. The FLAC the device can
-send instead (core/flacenc.c) is decoded by ffmpeg, with every check it has,
+send instead (main/flac_upload.cpp, over esphome/micro-flac) is decoded by ffmpeg, with every check it has,
 when ffmpeg is installed; without it that part is skipped, and said so.
 
 A field-by-field unit test cannot catch a wrong `data` chunk offset — the

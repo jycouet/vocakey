@@ -1,13 +1,14 @@
-/* A 16-bit mono WAV to FLAC with core/flacenc.c, as the device encodes its
- * clip: for interop.py (ffmpeg decodes it, when installed) and for the
- * VocaKey server's test fixtures (web/scripts/flac-fixtures.ts).
+/* A 16-bit mono WAV to FLAC as the device encodes its clip
+ * (main/flac_upload.cpp, over esphome/micro-flac): for interop.py (ffmpeg
+ * decodes it, when installed) and for the VocaKey server's test fixtures
+ * (web/scripts/flac-fixtures.ts).
  *
  *   ./flac_encode in.wav out.flac      prints: wav bytes, flac bytes */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "core/flacenc.h"
+#include "flac_upload.h"
 
 static unsigned rd32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (unsigned)p[3] << 24; }
 static unsigned rd16(const unsigned char *p) { return p[0] | p[1] << 8; }
@@ -49,14 +50,15 @@ int main(int argc, char **argv)
     }
     if (pcm == NULL || rate == 0) return 1;
 
-    int16_t *x = malloc((size_t)n * 2 + 2); /* aligned */
-    uint8_t *out = malloc(flacenc_bound(n));
-    if (x == NULL || out == NULL) return 1;
+    int16_t *x    = malloc((size_t)n * 2 + 2); /* aligned */
+    void *state   = malloc(flac_upload_state_size());
+    uint8_t *out  = malloc((size_t)n * 2 + FLAC_UPLOAD_HEADER + ((size_t)n / FLAC_UPLOAD_BLOCK + 1) * 64 + FLAC_UPLOAD_FRAME_CAP);
+    if (x == NULL || state == NULL || out == NULL) return 1;
     memcpy(x, pcm, (size_t)n * 2);
-    flacenc_t e;
-    if (!flacenc_begin(&e, rate, n, out)) return 1;
-    size_t pos = FLACENC_HEADER_SIZE, k;
-    while ((k = flacenc_frame(&e, x, out + pos, FLACENC_FRAME_MAX(FLACENC_BLOCK))) > 0) pos += k;
+    if (!flac_upload_begin(state, rate, n, out)) return 1;
+    size_t pos = FLAC_UPLOAD_HEADER, k;
+    while ((k = flac_upload_frame(state, x, out + pos, FLAC_UPLOAD_FRAME_CAP)) > 0) pos += k;
+    if (flac_upload_left(state) != 0) return 1;
 
     f = fopen(argv[2], "wb");
     if (f == NULL || fwrite(out, 1, pos, f) != pos) return 1;

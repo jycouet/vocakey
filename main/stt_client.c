@@ -5,7 +5,6 @@
 
 #include "app_sm.h"
 #include "config_store.h"
-#include "core/flacenc.h"
 #include "core/multipart.h"
 #include "core/sttfmt.h"
 #include "core/sttresp.h"
@@ -21,6 +20,7 @@
 #include "esp_timer.h"
 #include "esp_transport.h"
 #include "esp_transport_ssl.h"
+#include "flac_upload.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -51,11 +51,11 @@ static char *s_transcript; /* that text after textnorm_clean() */
  * data, its CRLF. The data is a FLAC frame (8 KB at most), after the
  * stream's header in the first chunk; the last chunk also carries the form's
  * end, and then the zero-length chunk that ends the body. PSRAM, beside the
- * buffers above, as is the encoder's state (its frame's residual). */
+ * buffers above, as is the encoder's state (flac_upload.h). */
 #define CHUNK_HEAD 8 /* "%x\r\n" for a chunk under 16 MB */
-#define CHUNK_CAP  (CHUNK_HEAD + FLACENC_HEADER_SIZE + FLACENC_FRAME_MAX(FLACENC_BLOCK) + MULTIPART_EPILOGUE_CAP + 7)
+#define CHUNK_CAP  (CHUNK_HEAD + FLAC_UPLOAD_HEADER + FLAC_UPLOAD_FRAME_CAP + MULTIPART_EPILOGUE_CAP + 7)
 static uint8_t *s_chunk;
-static flacenc_t *s_enc; /* the encoder's state, 16 KB: PSRAM too */
+static void *s_enc; /* the encoder's state */
 #if CONFIG_VOCAKEY_UPLOAD_FLAC
 #define UPLOAD_FLAC true
 #else
@@ -278,30 +278,49 @@ static bool write_chunk(esp_http_client_handle_t c, uint8_t *data, size_t len, b
     return write_all(c, start, (size_t)h + end);
 }
 
-/* The clip as FLAC, each frame sent as soon as it is encoded, then the
- * form's end and the body's. The FLAC's length, 0 if anything failed; the
- * time spent encoding into *encode_us. */
+/* The clip as audio_capture.c made it: a 44-byte header, then the samples. */
+static const int16_t *clip_pcm(uint32_t *n, uint32_t *rate)
+{
+    *n    = (uint32_t)((s_wav_len - WAV_HEADER_SIZE) / sizeof(int16_t));
+    *rate = s_wav[24] | s_wav[25] << 8 | s_wav[26] << 16 | (uint32_t)s_wav[27] << 24;
+    return (const int16_t *)(s_wav + WAV_HEADER_SIZE);
+}
+
+/* The stream's next chunk into `data` (CHUNK_CAP from CHUNK_HEAD on): the
+ * header and the first frame when `first`, else the next frame. Its length,
+ * 0 on an error; *last when it is the stream's end. */
+static size_t encode_chunk(uint8_t *data, bool first, bool *last)
+{
+    uint32_t n, rate;
+    const int16_t *pcm = clip_pcm(&n, &rate);
+    size_t len = 0;
+    if (first) {
+        if (!flac_upload_begin(s_enc, rate, n, data)) {
+            return 0;
+        }
+        len = FLAC_UPLOAD_HEADER;
+    }
+    const size_t k = flac_upload_frame(s_enc, pcm, data + len, CHUNK_CAP - CHUNK_HEAD - len);
+    *last          = flac_upload_left(s_enc) == 0;
+    return k == 0 ? 0 : len + k;
+}
+
+/* The clip as FLAC, each frame sent as soon as it is encoded on this task,
+ * then the form's end and the body's. The FLAC's length, 0 if anything
+ * failed; the time spent encoding into *encode_us. */
 static size_t send_flac(esp_http_client_handle_t c, const multipart_t *mp, int64_t *encode_us)
 {
-    const int16_t *pcm = (const int16_t *)(s_wav + WAV_HEADER_SIZE);
-    const uint32_t n = (uint32_t)((s_wav_len - WAV_HEADER_SIZE) / sizeof(int16_t));
-    const uint32_t rate = s_wav[24] | s_wav[25] << 8 | s_wav[26] << 16 | (uint32_t)s_wav[27] << 24;
     uint8_t *const data = s_chunk + CHUNK_HEAD;
-    size_t len = FLACENC_HEADER_SIZE, sent = 0;
-    *encode_us = 0;
-    if (!flacenc_begin(s_enc, rate, n, data)) {
-        return 0;
-    }
-    for (;;) {
+    size_t sent = 0;
+    *encode_us  = 0;
+    for (bool first = true, last = false; !last; first = false) {
         const int64_t t0 = esp_timer_get_time();
-        const size_t k = flacenc_frame(s_enc, pcm, data + len, FLACENC_FRAME_MAX(FLACENC_BLOCK));
+        size_t len       = encode_chunk(data, first, &last);
         *encode_us += esp_timer_get_time() - t0;
-        if (k == 0) {
-            return 0; /* cannot happen: the room is always enough */
+        if (len == 0) {
+            return 0;
         }
-        len += k;
         sent += len;
-        const bool last = flacenc_next(s_enc) == 0;
         if (last) {
             memcpy(data + len, mp->epilogue, mp->epilogue_len);
             len += mp->epilogue_len;
@@ -309,11 +328,8 @@ static size_t send_flac(esp_http_client_handle_t c, const multipart_t *mp, int64
         if (!write_chunk(c, data, len, last)) {
             return 0;
         }
-        if (last) {
-            return sent;
-        }
-        len = 0;
     }
+    return sent;
 }
 
 /* Until stt_body_ready(), looking for an abort every 100 ms. The caller
@@ -592,25 +608,23 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
         return ESP_ERR_INVALID_ARG;
     }
     if (s_transcript == NULL) {
-        /* The encoder and the profile first: an allocation is aligned for
-         * them, and the encoder's size is a multiple of 4 */
-        _Static_assert(sizeof(flacenc_t) % 4 == 0, "the profile follows the encoder");
+        /* The profile first: an allocation is aligned for it. The encoder's
+         * state last: flac_upload.cpp aligns it itself */
         char *buf = heap_caps_calloc(1,
-                                     sizeof(flacenc_t) + sizeof(stt_profile_t) + STT_TRANSCRIPT_CAP + RAW_CAP +
-                                         CONFIG_STT_URL_CAP + CHUNK_CAP,
+                                     sizeof(stt_profile_t) + STT_TRANSCRIPT_CAP + RAW_CAP + CONFIG_STT_URL_CAP +
+                                         CHUNK_CAP + flac_upload_state_size(),
                                      MALLOC_CAP_SPIRAM);
         if (buf == NULL) {
             snprintf(s_error, sizeof(s_error), "Out of memory");
             return ESP_ERR_NO_MEM;
         }
-        s_enc        = (flacenc_t *)buf;
-        buf         += sizeof(flacenc_t);
         s_prof       = (stt_profile_t *)buf;
         buf         += sizeof(stt_profile_t);
         s_transcript = buf;
         s_raw        = buf + STT_TRANSCRIPT_CAP;
         s_tls_url    = s_raw + RAW_CAP;
         s_chunk      = (uint8_t *)s_tls_url + CONFIG_STT_URL_CAP;
+        s_enc        = s_chunk + CHUNK_CAP;
     }
 
     if (s_busy) {
