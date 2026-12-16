@@ -62,7 +62,7 @@ stt: timing: connect 1343 ms, waited for levelling 2 ms, body 1122 ms (142 KB/s)
 Compare builds with different send buffers by `total` or end to end (the bench's T), not by KB/s or body: a larger
 buffer moves time from body to answer.
 
-An upload that goes as FLAC (`core/sttfmt.h`: to the VocaKey server and OpenAI) says so on its `POST` line
+An upload that goes as FLAC (`core/sttfmt.h`: to the VocaKey server and the services that take it) says so on its `POST` line
 (`(as FLAC, chunked)` in place of the total, which is not known before the end), and its timing line ends
 `, FLAC N of M bytes (P %), encoded in E ms`: N is the FLAC (KB/s is of those bytes), M the WAV it stands for, E the
 time spent encoding, which is part of body (each frame is encoded just before it is written). `stt format wav` makes
