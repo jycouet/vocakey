@@ -110,15 +110,16 @@ void net_device_name(char *out, size_t cap);
 uint32_t net_wifi_retries(void);
 
 /* The access point as the station has it now: its signal (dBm), its channel,
- * and the seconds since the station last got an address there, for the
- * upload's log line (stt_client.c). The station never roams: it stays with
- * the access point it joined until the link breaks, so a long time on a weak
- * signal means a far access point kept since a rejoin. False while not
- * associated. Any task. */
+ * and the seconds since the station associated with it, for the upload's log
+ * line (stt_client.c). The station never roams: it stays with the access
+ * point it joined until the link breaks, so a long time on a weak signal
+ * means a far access point kept since a rejoin. joined_s is -1 for the moment
+ * between an association and its event, when the time is not known yet.
+ * False while not associated. Any task. */
 typedef struct {
     int rssi;
     unsigned channel;
-    uint32_t joined_s;
+    int32_t joined_s;
 } net_wifi_link_t;
 bool net_wifi_link(net_wifi_link_t *out);
 

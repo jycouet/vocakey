@@ -1352,6 +1352,20 @@ static esp_err_t start_http_server(void)
      * keep a stalled client from holding the single worker. */
     cfg.recv_wait_timeout = 5;
     cfg.send_wait_timeout = 5;
+    /* TCP keep-alive on every connection: one whose browser went away without
+     * closing it (a laptop gone to sleep, a phone off the network) would
+     * otherwise stay open for good, and an open connection keeps lwIP's TCP
+     * timer waking the chip 20 times a second while it is quiet
+     * (CONFIG_LWIP_TCP_TMR_INTERVAL, sdkconfig.defaults). After 30 s without a
+     * word from the browser a probe, then one every 10 s, and when three have
+     * gone unanswered a reset: gone a minute after its last word, with no
+     * TIME_WAIT. A browser that is there answers one probe per 30 s of
+     * silence, a frame each way, beside the 1,200 timer wake-ups a minute its
+     * open connection costs anyway; it closes an idle one itself. */
+    cfg.keep_alive_enable   = true;
+    cfg.keep_alive_idle     = 30;
+    cfg.keep_alive_interval = 10;
+    cfg.keep_alive_count    = 3;
 
     ESP_RETURN_ON_ERROR(httpd_start(&s_httpd, &cfg), TAG, "httpd");
 

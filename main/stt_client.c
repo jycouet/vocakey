@@ -459,11 +459,13 @@ done:
      * an upload that crawls on a strong signal is the air, not the station. */
     {
         net_wifi_link_t link;
-        if (net_wifi_link(&link)) {
-            ESP_LOGI(TAG, "link: signal %d dBm, channel %u, joined %" PRIu32 " s ago", link.rssi, link.channel,
-                     link.joined_s);
-        } else {
+        if (!net_wifi_link(&link)) {
             ESP_LOGI(TAG, "link: not associated");
+        } else if (link.joined_s < 0) { /* associated a moment ago: its event is still on its way */
+            ESP_LOGI(TAG, "link: signal %d dBm, channel %u", link.rssi, link.channel);
+        } else {
+            ESP_LOGI(TAG, "link: signal %d dBm, channel %u, associated %" PRId32 " s ago", link.rssi, link.channel,
+                     link.joined_s);
         }
     }
     /* The session is copied while connected; the transport goes only once the
