@@ -51,6 +51,21 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # heap's low point does not move.
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=65535
 
+# TCP's timer (PERF_REPORT.md, L8). lwIP counts round trips and the
+# retransmission timeout in ticks of twice this interval, and its estimate
+# never drops below three ticks: at IDF's 250 ms a lost segment that fast
+# retransmit does not catch costs at least 1.5 s of silence, doubled for each
+# loss of the same segment. A link that loses a few percent (2.4 GHz
+# interference: 3-6 % of the segments resent, seen in a soak) then uploads
+# at 17-39 KB/s instead of about 300. With about 5 % of the frames dropped in
+# bursts of two (a test hook), the median upload to the VocaKey server was
+# 34 KB/s at 250 ms, 67.5 at 100, 76 at 50 and 87 at 25; on a clean link all
+# four were the same, and none sent a segment twice. The cost: the timer runs
+# while a connection is open or in TIME_WAIT (two minutes after each upload),
+# and with the screen dark it wakes the chip, 20 times a second in the minute
+# after an upload instead of 13 (25 ms: 31).
+CONFIG_LWIP_TCP_TMR_INTERVAL=50
+
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
 # Built for size (-Os), not at ESP-IDF's debug default (-Og). That covers the

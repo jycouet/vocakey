@@ -26,7 +26,7 @@
  *     DTIM period are in the driver's own line at each connect, `wifi:AP's
  *     beacon interval = ..., DTIM period = ...`);
  *   - lwIP's TCP connections by state: an active one or one in TIME_WAIT
- *     keeps its 250 ms timer running;
+ *     keeps its TCP timer (CONFIG_LWIP_TCP_TMR_INTERVAL) running;
  *   - I2C transfers.
  * `radio ps 0|1`: the quiet's fewer beacons switched off (every beacon, as
  * when not quiet) or on again, until the next restart: for an A/B in one

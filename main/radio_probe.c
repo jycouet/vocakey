@@ -295,9 +295,9 @@ void radio_probe_command(const char *a)
 
     tcp_count_t t = {0};
     if (esp_netif_tcpip_exec(tcp_count, &t) == ESP_OK) {
-        printf("radio: TCP connections: %d active, %d in TIME_WAIT (either keeps lwIP's 250 ms timer running), %d"
+        printf("radio: TCP connections: %d active, %d in TIME_WAIT (either keeps lwIP's %d ms timer running), %d"
                " listening\n",
-               t.active, t.time_wait, t.listening);
+               t.active, t.time_wait, CONFIG_LWIP_TCP_TMR_INTERVAL, t.listening);
     }
     printf("radio: %.1f I2C transfers/s\n", secs > 0 ? (i2c - i2c0) / secs : 0.0);
 

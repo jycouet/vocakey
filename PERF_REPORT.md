@@ -77,7 +77,8 @@ In the acceptance session, every text typed matched exactly. Recordings still st
 - The 80 ↔ 240 MHz switch comes whenever the screen dims or lights, not only when both cores are idle as ESP-IDF's
   own scaling does: a busy-wait under way then ends early or late (`docs/hardware.md`). No fault seen.
 - With the 64 KB send buffer, a TCP retransmission timeout resends up to 64 KB of unacknowledged data instead of 32,
-  so on a congested network the gain could shrink. Untested.
+  so on a congested network the gain could shrink. Measured since (L8): with 5 % of the frames lost, an upload sent
+  about as many segments again as were lost, not windows' worth.
 
 **The dark screen (8 December 2026, PR #18).** A power investigation of the black screen (Always On off) found the
 chip and its radios awake all the time, and three chips never switched off. Two of this report's deferred items turned
@@ -185,7 +186,7 @@ Then shipping builds on a charger, 410 s each:
   one due 200 ms later, off the grid too, and nothing brings it back: counted with the other tasks' grid points it
   made more wake-ups than the grid alone unless the radios woke the chip three times a second or more.
 - **Measured and not fixed: TCP's TIME_WAIT.** The connection a dictation closes stays in TIME_WAIT for two minutes,
-  and lwIP's TCP timer runs every 250 ms meanwhile. In the minute after an upload the chip took 15.5 and 15.0 naps a
+  and lwIP's TCP timer runs every 250 ms meanwhile (50 ms since L8, below). In the minute after an upload the chip took 15.5 and 15.0 naps a
   second (two uploads, `radio` showing the connection); three minutes after it, 13.1 and 13.0. A few milliwatts at
   most for two minutes after each dictation, which windows of a minute do not tell from Bluetooth's spread. Closing
   with a reset or a shorter `CONFIG_LWIP_TCP_MSL` would end it.
@@ -194,6 +195,12 @@ Then shipping builds on a charger, 410 s each:
   run of events could put either off for as long as it lasted.
 
 `docs/hardware.md` has each in full.
+
+**Uploads over a link that loses packets (16 December 2026, L8).** A dictation of a minute that took 54 s to upload
+(34 KB/s, -53 dBm) was found to be the air, not the board: in an eight-hour soak the upload held 282–344 KB/s for
+seven hours, then fell to 17–39 KB/s for a quarter of an hour at the same signal, through a Wi-Fi rejoin and a
+restart, with 3–6 % of the TCP segments sent twice. lwIP's retransmission timeout is what turns a few percent of loss
+into a tenth of the speed: `CONFIG_LWIP_TCP_TMR_INTERVAL` goes from IDF's 250 ms to 50 (item L8).
 
 ## How this was made
 
@@ -379,6 +386,7 @@ first") apply to every step below:
 | **L5** | mbedTLS fixed-point ECC tables (flash) | 100–300 ms per full handshake | low | S | [docs] [estimate] | Gc |
 | **L6** | Clean-up DSP: limiter fast path and selection (bit-exact) | −43% release CPU on limited clips | none | S | [host] | Oc Gc |
 | **L7** | High-pass and frame energies during capture (bit-exact) | 65–137 ms → ~10–20 ms | low | M | [host] | Oc Gc |
+| **L8** | lwIP TCP timer 250 → 50 ms (added 16 December 2026) | 2.2× upload under 5 % loss | low | S | [measured] | board |
 | **T1** | USB typing paced by the endpoint, not a 6 ms sleep | −33% typing and Undo time | low | S | [code], built | Ot Gt |
 | **T2** | BLE typing paced by the connection interval | −37 to −69% | medium | S–M | [estimate] | Ot Gt |
 | **T3** | Drop the release report between different keys | −42 to −46% frames | medium | M | [host] | Ot Gt |
@@ -881,6 +889,38 @@ the flash items (F) and the measure-first items (X).
   - `levelled in` per second of audio.
   - `diag` `audio` stays about 1000 per 5 s.
   - No I²S drops.
+
+### L8: A lost segment costs at least 1.5 s of silence [measured]
+
+- **Where:** lwIP counts round trips and the retransmission timeout in ticks of `TCP_SLOW_INTERVAL`, twice
+  `CONFIG_LWIP_TCP_TMR_INTERVAL` (IDF: 250 ms, so 500 ms ticks). Its estimate (`tcp_in.c`, Jacobson's) never goes
+  below three ticks, since `sv >> 2` is 0 at 3: a segment that fast retransmit does not recover is resent 1.5 s
+  later at the earliest, and each loss of the same segment doubles that (`tcp_backoff`). The round trip to the
+  VocaKey server is 33–45 ms. lwIP has no SACK, so a burst of two losses in one window usually ends in a timeout.
+- **Seen:** two real dictations at 34 and 80 KB/s, and a quarter of an hour of an eight-hour soak at 17–39 KB/s
+  (above), on a strong signal. One upload of the test below failed at the request's 60 s limit.
+- **Fix:** `CONFIG_LWIP_TCP_TMR_INTERVAL=50`: ticks of 100 ms, a floor of about 300 ms.
+- **Measured** with a bring-up hook (not in the repository) that drops a share of the station's frames over 1,000 bytes
+  in `netif->linkoutput`, 25 per mille starting a burst of two (about 5 % of the frames), 20 s clips uploaded to the
+  VocaKey server, the builds flashed in turn (two passes, the second in reverse order; eight lossy uploads each):
+
+  | Timer | Median under loss | Range | Clean link | Naps a second, dark minute after an upload |
+  |---|---|---|---|---|
+  | 250 ms | 34 KB/s | 27–132 | 298–343 | 13.1 |
+  | 100 ms | 67.5 KB/s | 29–98 | 283–346 | 14.3 |
+  | 50 ms | 76 KB/s | 56–202 | 318–342 | 20.1 |
+  | 25 ms | 87 KB/s | 60–117 | 245–328 | 31.3 |
+
+  A first run the day before (ten lossy uploads at 250 and 100 ms, four at 50) gave 33, 45.5 and 46.5 KB/s, with one
+  of the ten at 250 ms failed. On a clean link no setting sent a segment twice (913–919 segments for two 20 s clips),
+  so the shorter timeout did not fire early.
+- **Why 50:** most of the gain, a third fewer wake-ups than 25 ms, and a floor of 300 ms, well above the round trips
+  over this board's Wi-Fi (25 ms, often 60). 25 ms would resend after 150 ms, which a late acknowledgement in real
+  interference could reach.
+- **Cost:** the timer runs only while a connection is open or in TIME_WAIT (two minutes after each upload): with the
+  screen dark, 20 naps a second in that minute instead of 13. The share of the time asleep stayed about 60 % for all
+  four (one window each, within its noise); not on a meter.
+- **On the device:** each upload's `stt: link:` line (signal, channel, time since joining) beside its `timing:` line.
 
 ### T1: USB typing paced by the endpoint, not a 6 ms sleep [code, built]
 

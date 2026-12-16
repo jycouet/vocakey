@@ -217,10 +217,11 @@ once after:
   quiet, somebody at the settings page), the listen interval the access point was told and the one the quiet uses.
   Printed after a window it is the awake state again: `MIN_MODEM`, off. The driver logs each change itself
   (`wifi:Set ps type: 2, coexist: 1`), and the access point's beacon interval and DTIM period at each connect.
-- **TCP connections:** active, in TIME_WAIT, listening. An active one or one in TIME_WAIT keeps lwIP's 250 ms timer
-  running: a dictation's connection is in TIME_WAIT for two minutes after it, because the device closes first.
-  Measured (PR #31): one in TIME_WAIT in the minute after an upload and about two naps a second more, none three
-  minutes after it.
+- **TCP connections:** active, in TIME_WAIT, listening. An active one or one in TIME_WAIT keeps lwIP's TCP timer
+  running (`CONFIG_LWIP_TCP_TMR_INTERVAL`, 50 ms; the line says it): a dictation's connection is in TIME_WAIT for two
+  minutes after it, because the device closes first. Measured (PR #31, when the timer ran every 250 ms): one in
+  TIME_WAIT in the minute after an upload and about two naps a second more, none three minutes after it. At 50 ms
+  the minute after an upload takes about seven naps a second more than at 250 (PERF_REPORT.md, L8).
 - **I²C transfers a second:** between 9 and 10 while quiet (5 for PWR, 2 for the cable's power, the battery's five
   registers every two seconds), 12.8 awake.
 
