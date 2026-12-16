@@ -85,6 +85,10 @@ static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static SemaphoreHandle_t s_ps_lock;
 static volatile bool s_ps_upload, s_ps_quiet;
 static int64_t s_ps_page_until_us; /* somebody is at the settings page until then; under s_mux */
+/* esp_timer when the station associated (net_wifi_link()); 0 while it is not
+ * associated, or has just done it and the event is still on its way. Under
+ * s_mux. */
+static int64_t s_joined_us;
 static volatile uint8_t s_ps_listen = CONFIG_VOCAKEY_QUIET_LISTEN_BEACONS;
 /* What the driver has, as far as it can be known (core/sleepgate.h has the
  * record's rule, with its tests): the type it last took, which is read back
@@ -228,6 +232,30 @@ void net_wifi_ps_listen(bool on)
 
 uint32_t net_wifi_retries(void) { return s_retries; }
 
+bool net_wifi_link(net_wifi_link_t *out)
+{
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) {
+        return false;
+    }
+    portENTER_CRITICAL(&s_mux);
+    const int64_t joined = s_joined_us;
+    portEXIT_CRITICAL(&s_mux);
+    *out = (net_wifi_link_t){
+        .rssi     = ap.rssi,
+        .channel  = ap.primary,
+        .joined_s = joined > 0 ? (int32_t)((esp_timer_get_time() - joined) / 1000000) : -1,
+    };
+    return true;
+}
+
+static void set_joined(int64_t us)
+{
+    portENTER_CRITICAL(&s_mux);
+    s_joined_us = us;
+    portEXIT_CRITICAL(&s_mux);
+}
+
 bool net_wifi_refused(void) { return s_last_reason == WIFI_REASON_ASSOC_FAIL && !s_quick_spent; }
 
 static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -238,7 +266,10 @@ static void on_wifi_event(void *arg, esp_event_base_t base, int32_t id, void *da
         if (s_want_connect) {
             esp_wifi_connect();
         }
+    } else if (id == WIFI_EVENT_STA_CONNECTED) {
+        set_joined(esp_timer_get_time());
     } else if (id == WIFI_EVENT_STA_DISCONNECTED) {
+        set_joined(0); /* also after a scan: not associated now, either way */
         if (!s_want_connect) {
             return; /* a scan ended, not a lost connection */
         }

@@ -77,7 +77,8 @@ In the acceptance session, every text typed matched exactly. Recordings still st
 - The 80 ↔ 240 MHz switch comes whenever the screen dims or lights, not only when both cores are idle as ESP-IDF's
   own scaling does: a busy-wait under way then ends early or late (`docs/hardware.md`). No fault seen.
 - With the 64 KB send buffer, a TCP retransmission timeout resends up to 64 KB of unacknowledged data instead of 32,
-  so on a congested network the gain could shrink. Untested.
+  so on a congested network the gain could shrink. Measured since (L8): with 5 % of the frames lost, an upload sent
+  about as many segments again as were lost, not windows' worth.
 
 **The dark screen (8 December 2026, PR #18).** A power investigation of the black screen (Always On off) found the
 chip and its radios awake all the time, and three chips never switched off. Two of this report's deferred items turned
@@ -185,15 +186,25 @@ Then shipping builds on a charger, 410 s each:
   one due 200 ms later, off the grid too, and nothing brings it back: counted with the other tasks' grid points it
   made more wake-ups than the grid alone unless the radios woke the chip three times a second or more.
 - **Measured and not fixed: TCP's TIME_WAIT.** The connection a dictation closes stays in TIME_WAIT for two minutes,
-  and lwIP's TCP timer runs every 250 ms meanwhile. In the minute after an upload the chip took 15.5 and 15.0 naps a
-  second (two uploads, `radio` showing the connection); three minutes after it, 13.1 and 13.0. A few milliwatts at
-  most for two minutes after each dictation, which windows of a minute do not tell from Bluetooth's spread. Closing
-  with a reset or a shorter `CONFIG_LWIP_TCP_MSL` would end it.
+  and lwIP's TCP timer runs meanwhile, every 250 ms then (50 ms since L8, below). In the minute after an upload the
+  chip took 15.5 and 15.0 naps a second (two uploads, `radio` showing the connection); three minutes after it, 13.1
+  and 13.0. A few milliwatts at most for two minutes after each dictation, which windows of a minute do not tell from
+  Bluetooth's spread. Closing with a reset or a shorter `CONFIG_LWIP_TCP_MSL` would end it. These figures compare
+  with each other only: on another day (L8) a minute after an upload took 13.1 at 250 ms, with connections in
+  TIME_WAIT.
 - **Also on the branch:** the error screen's four seconds and the waits between Wi-Fi attempts go by `esp_timer`'s
   clock and are looked at on every pass of the state machine's loop. Counted in idle ticks, as on `main`, a steady
   run of events could put either off for as long as it lasted.
 
 `docs/hardware.md` has each in full.
+
+**Uploads over a link that loses packets (16 December 2026, L8).** A dictation of a minute that took 54 s to upload
+(34 KB/s, -53 dBm) was found to be the air, not the board: in an eight-hour soak the upload held 282–344 KB/s for
+seven hours, then fell to 17–39 KB/s for a quarter of an hour at the same signal, through a Wi-Fi rejoin and a
+restart, with 3–6 % of the TCP segments sent twice. lwIP's retransmission timeout is what turns a few percent of loss
+into a tenth of the speed: `CONFIG_LWIP_TCP_TMR_INTERVAL` goes from IDF's 250 ms to 50 (item L8). With it, the
+settings page's server resets a connection whose browser went away without closing it (TCP keep-alive), which the
+timer would otherwise serve 20 times a second for good.
 
 ## How this was made
 
@@ -379,6 +390,7 @@ first") apply to every step below:
 | **L5** | mbedTLS fixed-point ECC tables (flash) | 100–300 ms per full handshake | low | S | [docs] [estimate] | Gc |
 | **L6** | Clean-up DSP: limiter fast path and selection (bit-exact) | −43% release CPU on limited clips | none | S | [host] | Oc Gc |
 | **L7** | High-pass and frame energies during capture (bit-exact) | 65–137 ms → ~10–20 ms | low | M | [host] | Oc Gc |
+| **L8** | lwIP TCP timer 250 → 50 ms (added 16 December 2026) | 2.2× upload under 5 % loss | low | S | [measured] | board |
 | **T1** | USB typing paced by the endpoint, not a 6 ms sleep | −33% typing and Undo time | low | S | [code], built | Ot Gt |
 | **T2** | BLE typing paced by the connection interval | −37 to −69% | medium | S–M | [estimate] | Ot Gt |
 | **T3** | Drop the release report between different keys | −42 to −46% frames | medium | M | [host] | Ot Gt |
@@ -882,6 +894,67 @@ the flash items (F) and the measure-first items (X).
   - `diag` `audio` stays about 1000 per 5 s.
   - No I²S drops.
 
+### L8: A lost segment costs a second or more of silence [measured]
+
+- **Where:** lwIP counts round trips and the retransmission timeout in ticks of `TCP_SLOW_INTERVAL`, twice
+  `CONFIG_LWIP_TCP_TMR_INTERVAL` (IDF: 250 ms, so 500 ms ticks). Its estimate (`tcp_in.c`, Jacobson's) never goes
+  below three ticks, since `sv >> 2` is 0 at 3. The count held against it (`rtime`) starts again at 0 at each
+  acknowledgement and goes up at each slow tick, and the first tick comes anywhere within one tick's time: three
+  ticks run out 2 to 3 ticks after the last acknowledgement. So a segment that fast retransmit does not recover is
+  resent after 1.0–1.5 s of silence at the earliest, and each loss of the same segment doubles that (`tcp_backoff`).
+  The round trip to the VocaKey server is 33–45 ms. lwIP has no SACK, so a burst of two losses in one window usually
+  ends in a timeout.
+- **Seen:** two real dictations at 34 and 80 KB/s, and a quarter of an hour of an eight-hour soak at 17–39 KB/s
+  (above), on a strong signal. One upload of the test below failed at the request's 60 s limit.
+- **Fix:** `CONFIG_LWIP_TCP_TMR_INTERVAL=50`: ticks of 100 ms, a floor of 200–300 ms.
+- **Measured** with a bring-up hook (not in the repository) that drops a share of the station's frames over 1,000 bytes
+  in `netif->linkoutput`, 25 per mille starting a burst of two (about 5 % of the frames), 20 s clips uploaded to the
+  VocaKey server, the builds flashed in turn (two passes, the second in reverse order; eight lossy uploads each):
+
+  | Timer | Median under loss | Range | Clean link | Naps a second, dark minute after an upload |
+  |---|---|---|---|---|
+  | 250 ms | 34 KB/s | 27–132 | 298–343 | 13.1 |
+  | 100 ms | 67.5 KB/s | 29–98 | 283–346 | 14.3 |
+  | 50 ms | 76 KB/s | 56–202 | 318–342 | 20.1 |
+  | 25 ms | 87 KB/s | 60–117 | 245–328 | 31.3 |
+
+  A first run the day before (ten lossy uploads at 250 and 100 ms, four at 50) gave 33, 45.5 and 46.5 KB/s, with one
+  of the ten at 250 ms failed. On a clean link no setting sent a segment twice (913–919 segments for two 20 s clips),
+  so the shorter timeout did not fire early on that link.
+- **Why 50:** most of the gain, a third fewer wake-ups than 25 ms, and a floor of 200–300 ms, well above the round
+  trips over this board's Wi-Fi (25 ms, often 60). 25 ms would resend after 100–150 ms, which a late acknowledgement
+  in real interference could reach.
+- **Risk, not measured: acknowledgements that come late rather than never.** The test hook only dropped frames.
+  lwIP has no F-RTO or Eifel detection, so a timeout that runs out while the acknowledgement is still on its way is
+  taken for a loss all the same: the window goes back to one segment, the threshold for growing it fast is halved,
+  and what was unacknowledged goes out again from its first segment. At 250 ms the floor rode out a pause of up to a
+  second in the acknowledgements; at 50 ms a pause over 200 ms sets one off. Where such a pause could come from:
+  Wi-Fi's own retries under interference, a phone's hotspot, a "Use my server" endpoint far away, and the settings
+  page served while Wi-Fi is in modem sleep (an acknowledgement then waits at the access point for the next beacon
+  the station listens to). During an upload the radio is held awake (`net_wifi_ps_upload()`), so that last one does
+  not apply there. The clean link above showed none; none of these was tried.
+- **Cost:** the timer runs while any TCP connection is open or in TIME_WAIT. An upload's is in TIME_WAIT for two
+  minutes after it, since the device closes first. The settings page's are open while a browser keeps one: a browser
+  closes an idle one itself (the device's side then has no TIME_WAIT), and the Bluetooth panel's poll every 3 s keeps
+  one busy while it waits for a computer. One whose browser went away without closing it (a laptop gone to sleep, a
+  phone off the network) would stay open for good, at 20 wake-ups a second where it was 4: the page's server now
+  resets it (below). With the screen dark, the minute after an upload took 20.1 naps a second at 50 ms against 13.1 at 250,
+  measured the same way on the same day, with connections in TIME_WAIT in both (`radio` showed 5–8 before the window
+  and 2–3 after). The share of the time asleep stayed about 60 % for all four (one window each, within its noise);
+  not on a meter.
+- **Keep-alive on the settings page** (`start_http_server()` in `provisioning.c`): a probe after 30 s without a word
+  from the browser, then one every 10 s, and a reset when three have gone unanswered. A connection whose browser has
+  gone ends a minute after its last word, with no TIME_WAIT, and the timer with it if nothing else is open. A browser
+  that is there answers one probe per 30 s of silence, a frame each way, beside the 1,200 timer wake-ups a minute its
+  open connection costs anyway. Closing idle connections from the device would not do better: the side that closes
+  first keeps the connection in TIME_WAIT for two minutes, and the timer with it. Built; not measured on the board.
+- **Out-of-order data:** lwIP drops what it received out of order once nothing has come from the peer for
+  `TCP_OOSEQ_TIMEOUT` retransmission timeouts. IDF's 6, at the floor of three ticks, kept it 9 s with 500 ms ticks and
+  would keep it 1.8 s with 100 ms ones; `CONFIG_LWIP_TCP_OOSEQ_TIMEOUT=30` keeps about 9 s. It concerns only data the device receives (a settings page's
+  POST over a lossy link), and costs no wake-up: the timer looks at it as it runs.
+- **On the device:** each upload's `stt: link:` line (signal, channel, time since the station associated) beside its
+  `timing:` line.
+
 ### T1: USB typing paced by the endpoint, not a 6 ms sleep [code, built]
 
 - **Where:** `hid_kbd.c:293-307` (`send_frame`) and `Kconfig.projbuild:35-42` (`VOCAKEY_KEY_INTERVAL_MS`, 6).
@@ -1155,7 +1228,7 @@ screen dark, Battery saver on) it draws 0.092 W. These are the other ideas from 
 | Bluetooth's early wake | The `bt` lock held 6.9–7.8 points of the time more than Bluetooth had the radio, in every leg [measured]. Its power was not measured | ESP-IDF wakes the chip 7 % of each Bluetooth sleep early when the slow clock is the internal RC: a constant, with no option. Changing it means patching ESP-IDF, or another slow clock (next row) |
 | A 32 kHz crystal as Bluetooth's sleep clock | Light sleep 3.3 mA with the main crystal kept on, 230 µA with a 32 kHz crystal, in Espressif's NimBLE power-save example on the S3 [datasheet; its intervals not stated] | Hardware: the board has none, and its pins (GPIO15 and 16) are in use |
 | `CONFIG_ESP_PHY_MAC_BB_PD`: the radios' MAC and baseband powered down in the sleep | Not tried. About 5.3 KB of internal RAM for 1–2 mA [estimate, one investigation's; not built] | Internal RAM, the pool this board runs out of first |
-| TCP's TIME_WAIT after a dictation | 15.5 and 15.0 naps a second in the minute after an upload, 13.1 and 13.0 three minutes after [measured]. A few milliwatts at most, for two minutes [estimate] | Each fix reaches beyond the quiet: a shorter `CONFIG_LWIP_TCP_MSL` changes every connection's close, an abortive close sends the server a reset. Neither tried (Status, "Fewer wake-ups while it sleeps") |
+| TCP's TIME_WAIT after a dictation | At 250 ms (PR #31): 15.5 and 15.0 naps a second in the minute after an upload, 13.1 and 13.0 three minutes after [measured]; a few milliwatts at most, for two minutes [estimate]. At 50 ms (L8, another day): 20.1 in the minute after an upload, against 13.1 at 250 ms that day, both with connections in TIME_WAIT [measured]; not on a meter. Two days differ by more than TIME_WAIT's two naps a second, so each day's figures compare only with each other | Each fix reaches beyond the quiet: a shorter `CONFIG_LWIP_TCP_MSL` changes every connection's close, an abortive close sends the server a reset. Neither tried (Status, "Fewer wake-ups while it sleeps") |
 | lwIP's 1 s timers (ARP, DHCP, IPv6's neighbours) | Not measured. Under half a point of time asleep [estimate, model] | `CONFIG_LWIP_DHCP_COARSE_TIMER_SECS` 1 → 10 removes only DHCP's; IPv6 off removes the neighbours' but is the owner's call (F6). Measure first |
 
 **The ESP32 itself.**
