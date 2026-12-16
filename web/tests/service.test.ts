@@ -4,6 +4,9 @@ import { MockEngine, MOCK_TEXT, type MockEngineOptions } from '#lib/server/stt/m
 import { SttService, type SttConfig } from '#lib/server/stt/service.ts';
 import type { Audio, Engine, TranscribeOptions } from '#lib/server/stt/types.ts';
 import { acceptedKeys, VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import { FLAC_FIXTURES } from './flac-sources.ts';
 import { API, AUTH, deviceBody, deviceRequest, formRequest, KEY, makeWav, slowRequest, until } from './helpers.ts';
 
 const logs: string[] = [];
@@ -174,9 +177,9 @@ describe('the answer', () => {
 		const response = await s.handle(formRequest(wav), 'a');
 		expect(await response.json()).toEqual({ text: 'Heard.' });
 		expect(given.length).toBe(1);
-		const { bytes, wav: header } = given[0] as { bytes: Uint8Array; wav: Record<string, number> };
+		const { bytes, format: header } = given[0] as { bytes: Uint8Array; format: Record<string, unknown> };
 		expect(bytes).toEqual(wav);
-		expect(header).toMatchObject({ sampleRate: 44100, channels: 2, frames: 44100 });
+		expect(header).toMatchObject({ container: 'wav', sampleRate: 44100, channels: 2, frames: 44100 });
 	});
 
 	test('any PCM WAV: it reaches the engine as 16 kHz mono', async () => {
@@ -249,7 +252,7 @@ describe('errors', () => {
 		});
 	});
 
-	test('not a WAV: 400, and it says that only WAV is accepted', async () => {
+	test('neither WAV nor FLAC: 400, and it says what is accepted', async () => {
 		const { s, engine } = await start();
 		const mp3 = new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0, 0xff, 0xfb, 0x90, 0x00, 1, 2, 3, 4]);
 		const ogg = new TextEncoder().encode('OggS\u0000\u0002\u0000\u0000\u0000\u0000\u0000\u0000 opus');
@@ -257,7 +260,7 @@ describe('errors', () => {
 			const error = await errorOf(await s.handle(formRequest(bytes, {}, { filename: 'audio.mp3' }), 'a'));
 			expect(error).toEqual({
 				status: 400,
-				message: 'Only WAV audio is accepted.',
+				message: 'Only WAV or FLAC audio is accepted.',
 				type: 'invalid_request_error',
 				code: 'unsupported_audio'
 			});
@@ -296,6 +299,61 @@ describe('errors', () => {
 			const error = await errorOf(await s.handle(formRequest(ONE_SECOND, { response_format }), 'a'));
 			expect(error).toMatchObject({ status: 400, code: 'unsupported_response_format' });
 		}
+		expect(engine.peak).toBe(0);
+	});
+
+	test("the device's FLAC, chunked as the device sends it: transcribed, at its length", async () => {
+		const seen: number[] = [];
+		const { s } = await start({}, { onStart: (pcm) => seen.push(pcm.length) });
+		const flac = new Uint8Array(fs.readFileSync(path.join(FLAC_FIXTURES, 'device.flac')));
+		const { body, contentType } = deviceBody(flac, 'en', 'flac');
+		// In pieces, with no Content-Length: Transfer-Encoding: chunked
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (let at = 0; at < body.length; at += 4096) controller.enqueue(body.slice(at, at + 4096));
+				controller.close();
+			}
+		});
+		const request = new Request(API, {
+			method: 'POST',
+			body: stream,
+			headers: { 'content-type': contentType, ...AUTH },
+			duplex: 'half'
+		} as RequestInit);
+		const response = await s.handle(request, 'a');
+		expect(response.status).toBe(200);
+		expect(seen).toEqual([12000]);
+	});
+
+	test('a FLAC whose frames turn out damaged when the engine decodes it: 400, and no line in the log', async () => {
+		const { s } = await start();
+		const flac = new Uint8Array(fs.readFileSync(path.join(FLAC_FIXTURES, 'device.flac')));
+		// Its header is whole, so it is let in; one byte of its last frame is not
+		flac[flac.length - 50] ^= 0x40;
+		expect(await errorOf(await s.handle(formRequest(flac, {}, { filename: 'audio.flac' }), 'a'))).toEqual({
+			status: 400,
+			message: 'The FLAC file is damaged.',
+			type: 'invalid_request_error',
+			code: 'unsupported_audio'
+		});
+		expect(logs).toEqual([]);
+	});
+
+	test('a FLAC too long by what its header says: 413, and nothing decoded', async () => {
+		const { s, engine } = await start();
+		// The device's file, its sample count raised to 121 s: STREAMINFO's last 4 bytes of the count
+		const flac = new Uint8Array(fs.readFileSync(path.join(FLAC_FIXTURES, 'device.flac')));
+		new DataView(flac.buffer, flac.byteOffset).setUint32(22, 121 * 16000);
+		const error = await errorOf(await s.handle(formRequest(flac, {}, { filename: 'audio.flac' }), 'a'));
+		expect(error).toMatchObject({ status: 413, code: 'audio_too_long' });
+		// and one that does not say how long it is
+		new DataView(flac.buffer, flac.byteOffset).setUint32(22, 0);
+		expect(await errorOf(await s.handle(formRequest(flac, {}, { filename: 'audio.flac' }), 'a'))).toEqual({
+			status: 400,
+			message: 'The FLAC file must say how long it is.',
+			type: 'invalid_request_error',
+			code: 'unsupported_audio'
+		});
 		expect(engine.peak).toBe(0);
 	});
 

@@ -11,11 +11,12 @@
 // 2. Its address already has `perAddress` requests in flight, uploading, waiting or being transcribed: 429.
 // 3. The queue is full, `queueMax` recordings waiting and every slot at work: 503, at once, with the upload left
 //    unparsed.
-// 4. The form: multipart with `file`, a PCM WAV (wav.ts), and optionally `language` and `response_format`. `model`,
-//    `prompt`, `temperature` and anything else are accepted and ignored (the firmware's `model` is `vocakey`: this
-//    server's own model, whatever it is). Not a WAV, a bad field, or more parts than
-//    any client sends: 400. Over `maxAudioSeconds` of audio, or an upload over `maxBodyBytes`, counted as it comes:
-//    413. Of the recording only the header is read here; the engine converts it, on its own threads.
+// 4. The form: multipart with `file`, a PCM WAV or a FLAC file (audio.ts), and optionally `language` and
+//    `response_format`. `model`, `prompt`, `temperature` and anything else are accepted and ignored (the firmware's
+//    `model` is `vocakey`: this server's own model, whatever it is). Neither a WAV nor a FLAC, a bad field, or more
+//    parts than any client sends: 400. Over `maxAudioSeconds` of audio (by the file's header), or an upload over
+//    `maxBodyBytes`, counted as it comes: 413. Of the recording only the header is read here; the engine converts
+//    it, on its own threads.
 // 5. Is there still a place? The queue may have filled while the upload came: 503 then. If not, the job is counted
 //    in that same step, with nothing awaited between the look and the count: requests whose uploads end together
 //    are let in one by one, and a burst gets the places there are and no more.
@@ -27,7 +28,9 @@
 //    an answer nobody will read. A job that is given up is still a job, in its slot and counted for its address,
 //    until the engine has let go of it (some seconds at most, engine.ts): the next job starts when the slot is
 //    really free.
-// 7. Its turn comes, and it is transcribed. A job that has started and still has its client runs to its end.
+// 7. Its turn comes, and it is transcribed. A job that has started and still has its client runs to its end. A FLAC
+//    is decoded only now, on the engine's thread, and one that turns out to be damaged is a 400 then, as one whose
+//    header is.
 //
 // Nothing of a request is kept. The recording lives in this module's memory until its job ends; the transcript goes
 // into the response and nowhere else; an address is remembered only while it has a request in flight. The log gets
@@ -36,8 +39,8 @@
 import { ApiError, badRequest, busy, failed, noKey, notReady, tooLarge, tooLong, tooMany } from './errors.ts';
 import { acceptedKeys, Keys } from './key.ts';
 import { startQueue, type JobQueue } from './queue.ts';
-import { LANGUAGES, type Engine, type WavClip } from './types.ts';
-import { parseWav, wavSeconds, WavError, type WavFormat } from './wav.ts';
+import { AudioError, audioSeconds, parseAudio, type AudioFormat } from './audio.ts';
+import { LANGUAGES, type AudioFile, type Engine } from './types.ts';
 
 export interface SttConfig {
 	/** Transcriptions at a time. */
@@ -84,7 +87,7 @@ type Outcome = { text: string } | ApiError;
 interface Job {
 	id: string;
 	/** The recording, as it was uploaded; let go of as soon as the engine has it, or the job leaves. */
-	audio: WavClip | undefined;
+	audio: AudioFile | undefined;
 	language: string | undefined;
 	/** Seconds of audio. */
 	seconds: number;
@@ -303,28 +306,28 @@ export class SttService {
 	}
 
 	/**
-	 * Reads a request's upload: its recording, or an error. Only the WAV file's header is read here. The recording
-	 * is converted by the engine, on the thread that transcribes it, when the job's turn has come: that is work
-	 * (wav.ts), and this thread also serves the website.
+	 * Reads a request's upload: its recording, or an error. Only the file's header is read here, which says how long
+	 * the recording is. The recording is converted by the engine, on the thread that transcribes it, when the job's
+	 * turn has come: that is work (audio.ts), and this thread also serves the website.
 	 */
 	async #take(
 		request: Request
-	): Promise<{ audio: WavClip; seconds: number; format: Format; language: string | undefined }> {
+	): Promise<{ audio: AudioFile; seconds: number; format: Format; language: string | undefined }> {
 		const config = this.config;
 		const { file, format, language } = await readForm(request, config.maxBodyBytes);
 		const bytes = new Uint8Array(await file.arrayBuffer());
-		let wav: WavFormat;
+		let header: AudioFormat;
 		try {
-			wav = parseWav(bytes);
+			header = parseAudio(bytes);
 		} catch (error) {
-			if (error instanceof WavError) throw badRequest(error.message, 'unsupported_audio');
+			if (error instanceof AudioError) throw badRequest(error.message, 'unsupported_audio');
 			throw error;
 		}
-		const seconds = wavSeconds(wav);
+		const seconds = audioSeconds(header);
 		if (seconds > config.maxAudioSeconds) throw tooLong(config.maxAudioSeconds);
-		if (wav.frames === 0) throw badRequest('The recording is empty.', 'empty_audio');
+		if (header.frames === 0) throw badRequest('The recording is empty.', 'empty_audio');
 		if (request.signal.aborted) throw GONE;
-		return { audio: { bytes, wav }, seconds, format, language };
+		return { audio: { bytes, format: header }, seconds, format, language };
 	}
 
 	/**
@@ -373,6 +376,8 @@ export class SttService {
 		} catch (error) {
 			// Given up, because the client went away or the server is stopping: not a failure, and nothing to log
 			if (job.signal.aborted || this.#stopping) outcome = busy();
+			// A recording that turned out to be damaged when it was decoded: the client's, and refused as at step 4
+			else if (error instanceof AudioError) outcome = badRequest(error.message, 'unsupported_audio');
 			else {
 				this.#log(`stt: a transcription failed: ${firstLine(error)}`);
 				outcome = failed();
@@ -491,7 +496,7 @@ async function readForm(
 	}
 	const file = form.get('file');
 	if (file === null) throw badRequest('The recording is missing: send it as "file".', 'missing_file');
-	if (typeof file === 'string') throw badRequest('"file" must be a WAV file.', 'unsupported_audio');
+	if (typeof file === 'string') throw badRequest('"file" must be a WAV or FLAC file.', 'unsupported_audio');
 
 	return { file, format: format as Format, language: languageOf(text(form, 'language')) };
 }

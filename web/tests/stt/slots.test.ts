@@ -4,10 +4,12 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
+import path from 'node:path';
 import { loadEngine } from '../../src/lib/server/stt/engine.ts';
 import { serveSlot, type Answer, type Request } from '../../src/lib/server/stt/slot.ts';
 import type { Engine } from '../../src/lib/server/stt/types.ts';
-import { parseWav } from '../../src/lib/server/stt/wav.ts';
+import { AudioError, parseAudio } from '../../src/lib/server/stt/audio.ts';
+import { FLAC_FIXTURES } from '../flac-sources.ts';
 import { makeWav } from '../helpers.ts';
 import { STAND_IN_WORKER, standIn, standInText, type StandIn } from './stand-in-worker.ts';
 
@@ -55,21 +57,30 @@ describe('the slots', () => {
 		expect(await engine.transcribe(clip(0.1))).toBe(standInText(1600, null, 0));
 	});
 
-	test('a WAV file is converted by the thread that takes it', async () => {
+	test('a WAV or FLAC file is converted by the thread that takes it', async () => {
 		const engine = await load({}, 1);
 		// 44.1 kHz stereo, 24-bit: 16 kHz mono when the transcriber gets it
 		const bytes = makeWav({ rate: 44100, channels: 2, bits: 24, seconds: 1, extensible: true });
 		const before = bytes.slice();
-		expect(await engine.transcribe({ bytes, wav: parseWav(bytes) }, { language: 'en' })).toBe(standInText(16000, 'en', 0));
+		expect(await engine.transcribe({ bytes, format: parseAudio(bytes) }, { language: 'en' })).toBe(standInText(16000, 'en', 0));
 		// what the device sends, and a file with nothing in it
 		const device = makeWav({ seconds: 0.5 });
-		expect(await engine.transcribe({ bytes: device, wav: parseWav(device) })).toBe(standInText(8000, null, 0));
+		expect(await engine.transcribe({ bytes: device, format: parseAudio(device) })).toBe(standInText(8000, null, 0));
 		const empty = makeWav({ rate: 48000, seconds: 0 });
-		expect(await engine.transcribe({ bytes: empty, wav: parseWav(empty) })).toBe(standInText(0, null, 0));
+		expect(await engine.transcribe({ bytes: empty, format: parseAudio(empty) })).toBe(standInText(0, null, 0));
+		// the device's FLAC: 0.75 s, decoded by libFLAC on the thread
+		const flac = new Uint8Array(fs.readFileSync(path.join(FLAC_FIXTURES, 'device.flac')));
+		expect(await engine.transcribe({ bytes: flac, format: parseAudio(flac) })).toBe(standInText(12000, null, 0));
+		// one whose last frame turns out damaged there: refused with the client's message, and the thread goes on
+		const cut = flac.slice(0, flac.length - 100);
+		const refused = await outcome(engine.transcribe({ bytes: cut, format: parseAudio(cut) }));
+		expect(refused).toBeInstanceOf(AudioError);
+		expect((refused as Error).message).toBe('The FLAC file is damaged.');
+		expect(await engine.transcribe({ bytes: flac, format: parseAudio(flac) })).toBe(standInText(12000, null, 0));
 		// The file stays the caller's: the thread got a copy
 		expect(bytes).toEqual(before);
 		// Anything else is not audio
-		expect(engine.transcribe(bytes as unknown as Float32Array)).rejects.toThrow('must be a Float32Array or a WAV file');
+		expect(engine.transcribe(bytes as unknown as Float32Array)).rejects.toThrow('must be a Float32Array or a WAV or FLAC file');
 	});
 
 	test('a clip aborted before its turn never starts, and one aborted before the call is refused', async () => {

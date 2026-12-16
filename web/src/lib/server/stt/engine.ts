@@ -14,6 +14,7 @@
 // once.
 
 import { Worker } from 'node:worker_threads';
+import { AudioError } from './audio.ts';
 import { LANGUAGES, type Audio, type Engine, type TranscribeOptions } from './types.ts';
 import type { Answer, Request } from './slot.ts';
 import type { WorkerData } from './worker.ts';
@@ -77,7 +78,7 @@ export async function loadEngine(
 	function give(slot: Slot, clip: Clip): void {
 		slot.clip = clip;
 		// The copy is the worker's to keep: the caller's samples stay the caller's, and a view into a larger buffer
-		// does not take the whole buffer along. A WAV file goes as it is, for the worker to convert.
+		// does not take the whole buffer along. A WAV or FLAC file goes as it is, for the worker to convert.
 		const given = clip.audio;
 		const audio = given instanceof Float32Array ? given.slice() : { ...given, bytes: given.bytes.slice() };
 		const buffer = audio instanceof Float32Array ? audio.buffer : audio.bytes.buffer;
@@ -120,6 +121,7 @@ export async function loadEngine(
 					// after this, with the slot free
 					if (clip.signal?.aborted) clip.reject(abortReason(clip.signal));
 					else if (answer.type === 'text') clip.resolve(answer.text);
+					else if (answer.type === 'refused') clip.reject(new AudioError(answer.message));
 					else clip.reject(new Error(`transcription failed: ${answer.message}`));
 					if (!closed) free(slot);
 				}
@@ -178,8 +180,8 @@ export async function loadEngine(
 	return {
 		transcribe(audio: Audio, options: TranscribeOptions = {}): Promise<string> {
 			if (ended) return Promise.reject(ended);
-			if (!(audio instanceof Float32Array) && !(audio?.bytes instanceof Uint8Array && audio.wav)) {
-				return Promise.reject(new TypeError('transcribe: the audio must be a Float32Array or a WAV file'));
+			if (!(audio instanceof Float32Array) && !(audio?.bytes instanceof Uint8Array && audio.format)) {
+				return Promise.reject(new TypeError('transcribe: the audio must be a Float32Array or a WAV or FLAC file'));
 			}
 			const { signal } = options;
 			if (signal?.aborted) return Promise.reject(abortReason(signal));
