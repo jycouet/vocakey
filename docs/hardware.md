@@ -556,20 +556,33 @@ no task is due for 8 ms and nobody holds a power-management lock:
   What else wakes the chip by the clock is not the firmware's own: the
   radios (above), and lwIP's timers, once a second each for ARP, DHCP and
   IPv6's neighbours [from the code, not measured], and TCP's every 50 ms
-  (`CONFIG_LWIP_TCP_TMR_INTERVAL`) while a connection is open or in
-  TIME_WAIT, which the one a dictation closes is for two minutes afterwards.
-  That one is measured and not fixed. When it ran every 250 ms (IDF's
-  default), in the minute after an upload `radio` showed one connection in
-  TIME_WAIT and the chip took 15.5 and 15.0 naps a second (two uploads);
-  three minutes after the upload it showed none, and 13.1 and 13.0. So
-  about two naps a second more and a few points less of the time asleep,
-  for two minutes after each dictation: a few milliwatts at most, which
-  windows of a minute do not tell from Bluetooth's own spread. At 50 ms,
-  chosen for uploads over a link that loses packets (PERF_REPORT.md, L8),
-  a dark minute right after an upload took 20.1 naps a second against
-  13.1 at 250 ms, measured the same way on the same day. Closing the
-  transcription's connection with a reset, or a shorter
-  `CONFIG_LWIP_TCP_MSL`, would end it; neither was tried.
+  (`CONFIG_LWIP_TCP_TMR_INTERVAL`) while any connection is open or in
+  TIME_WAIT. The one a dictation closes is in TIME_WAIT for two minutes
+  afterwards. The settings page's are open while a browser keeps one, and
+  the Bluetooth panel asks every 3 s while it waits for a computer; a
+  browser closes an idle connection itself, and the device's side then
+  has no TIME_WAIT. One whose browser went away without closing it (a
+  laptop gone to sleep, a phone off the network) would stay open for good:
+  the page's server resets it by TCP keep-alive a minute after the
+  browser's last word (`start_http_server()` in `provisioning.c`).
+
+  The dictation's TIME_WAIT is measured and not fixed. When the timer ran
+  every 250 ms (IDF's default), in the minute after an upload `radio`
+  showed one connection in TIME_WAIT and the chip took 15.5 and 15.0 naps
+  a second (two uploads, PR #31); three minutes after the upload it showed
+  none, and 13.1 and 13.0. So about two naps a second more and a few
+  points less of the time asleep, for two minutes after each dictation: a
+  few milliwatts at most, which windows of a minute do not tell from
+  Bluetooth's own spread. At 50 ms, chosen for uploads over a link that
+  loses packets (PERF_REPORT.md, L8), a dark minute right after an upload
+  took 20.1 naps a second against 13.1 at 250 ms, measured the same way on
+  the same day (16 December), with connections in TIME_WAIT in both
+  (`radio` showed 5–8 before the window and 2–3 after). That day's 13.1
+  at 250 ms, with connections in TIME_WAIT, equals PR #31's figure with
+  none: the two days differ by the spread from one day to the next, not
+  by the timer, so each day's figures compare only with each other.
+  Closing the transcription's connection with a reset, or a shorter
+  `CONFIG_LWIP_TCP_MSL`, would end its TIME_WAIT; neither was tried.
 
 **What wakes it.**
 

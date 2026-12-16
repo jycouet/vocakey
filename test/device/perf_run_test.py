@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""What perf_run.py can be held to without a board: that it never sends `stt bench` at the VocaKey server unasked.
+"""What perf_run.py can be held to without a board: that it never sends `stt bench` at the VocaKey server unasked,
+and that each upload's lines go to the run they belong to.
 
   python3 test/device/perf_run_test.py
 
@@ -131,6 +132,60 @@ dev.lines.append(config_line(VOCAKEY, 60000))
 check(refused(dev, "stt bench 3 30 3") and len(dev.ser.sent) == 1, "the VocaKey server put in use mid-run: refused")
 dev = console(BOOT + [config_line(VOCAKEY)], allow=True)
 check(not refused(dev, "stt bench 1 5 3") and dev.ser.sent == ["stt bench 1 5 3\n"], "--vocakey-server: sent")
+
+# --- the bench's lines, run by run: the request's timing and link lines go to the upload they belong to
+def console_lines(*texts):
+    return [(0.0, f"I ({1000 + n}) {t}") for n, t in enumerate(texts)]
+
+
+def post():
+    return f"stt: POST 640044 bytes of audio to {OWN} using gpt-4o-transcribe (640400 total)"
+
+
+def timing(kbps):
+    return (f"stt: timing: connect 1343 ms, waited for levelling 2 ms, body 1122 ms ({kbps} KB/s), answer 1333 ms, "
+            "total 3803 ms")
+
+
+def link(rssi, age=None):
+    return f"stt: link: signal {rssi} dBm, channel 6" + (f", associated {age} s ago" if age is not None else "")
+
+
+def bench(r, n, result):
+    return f"bench: stt {r}/{n} 20 s: {result}"
+
+
+OK_RUN = [post(), timing(142), link(-53, 11520), bench(1, 2, 'OK in 4200 ms: "hello"')]
+runs = perf_run.parse_stt(console_lines(*OK_RUN, post(), timing(300), link(-60), bench(2, 3, 'OK in 2100 ms: "x"'),
+                                        post(), "stt: link: not associated",
+                                        bench(3, 3, "FAIL in 60 ms: Upload failed"), "bench: stt: done, 2 of 3 ok"))
+check([(r["result"], r.get("kbps"), r["rssi_dbm"], r["channel"], r["joined_s"]) for r in runs]
+      == [("OK", 142, -53, 6, 11520), ("OK", 300, -60, 6, None), ("FAIL", None, None, None, None)],
+      f"the link line, its age left out, and the link gone: {runs}")
+check(perf_run.parse_stt(console_lines(post(), timing(142), link(-53, 0), bench(1, 1, 'OK in 9 ms: "x"')))[0]
+      ["joined_s"] == 0, "an age of 0 s is an age")
+
+# NO ANSWER: the bench gave up after 75 s, and the request's end comes after the bench's own line, even after `done`
+late = [post(), bench(1, 1, "NO ANSWER in 75010 ms"), "bench: stt: done, 0 of 1 ok", timing(9), link(-71, 400)]
+runs = perf_run.parse_stt(console_lines(*late))
+check(len(runs) == 1 and runs[0].get("kbps") == 9 and runs[0].get("rssi_dbm") == -71 and runs[0]["joined_s"] == 400,
+      f"a late timing and link line go to the run the bench gave up on: {runs}")
+runs = perf_run.parse_stt(console_lines(*late[:3]))
+check(perf_run.awaits_link(runs[-1]), "until they come, cmd_run waits for them after `done`")
+runs = perf_run.parse_stt(console_lines(*OK_RUN))
+check(not perf_run.awaits_link(runs[-1]), "an answered run waits for nothing")
+runs = perf_run.parse_stt(console_lines(post(), bench(1, 2, "NO ANSWER in 75010 ms"), link(-71, 400),
+                                        post(), timing(300), link(-50, 480), bench(2, 2, 'OK in 2100 ms: "y"')))
+check([(r["result"], r.get("kbps"), r["rssi_dbm"]) for r in runs] == [("NO ANSWER", None, -71), ("OK", 300, -50)],
+      f"the next run's own link line stays its own: {runs}")
+runs = perf_run.parse_stt(console_lines(post(), bench(1, 2, "NO ANSWER in 75010 ms"), "stt: link: not associated",
+                                        post(), timing(300), link(-50, 3), bench(2, 2, 'OK in 2100 ms: "y"')))
+check(runs[0]["rssi_dbm"] is None and runs[1]["rssi_dbm"] == -50, f"a late `not associated` ends it too: {runs}")
+# A request that failed before it connected logs no link line, and waits for none
+runs = perf_run.parse_stt(console_lines(bench(1, 2, "FAIL in 3 ms: Request too large"),
+                                        post(), timing(300), link(-50, 480), bench(2, 2, 'OK in 2100 ms: "y"')))
+check("rssi_dbm" not in runs[0] and runs[1]["rssi_dbm"] == -50 and not perf_run.awaits_link(runs[0]),
+      f"a failed run takes no other run's link: {runs}")
 
 # --- the command line has the way on (with pyserial only: the script itself needs it)
 if HAVE_SERIAL:

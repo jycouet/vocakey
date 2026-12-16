@@ -62,14 +62,15 @@ stt: timing: connect 1343 ms, waited for levelling 2 ms, body 1122 ms (142 KB/s)
 Every request that got as far as a connection attempt, answered or not, then logs the link it went over:
 
 ```
-stt: link: signal -53 dBm, channel 6, joined 11520 s ago
+stt: link: signal -53 dBm, channel 6, associated 11520 s ago
 ```
 
 The access point's signal and channel as the station has them when the request ends, and the seconds since the
-station last got an address (`net_wifi_link()`). The station never roams: it keeps the access point it joined until
-the link breaks, so a weak signal with a long time since joining is a far access point kept since a rejoin. A slow
-body on a strong signal is the air (other networks on the channel), not the station. `link: not associated` when
-the link was gone by then.
+station associated with it (`net_wifi_link()`). The station never roams: it keeps the access point it joined until
+the link breaks, so a weak signal a long time after associating is a far access point kept since a rejoin. A slow
+body on a strong signal is the air (other networks on the channel), not the station. The age is left out for the
+moment between an association and its event, and the line reads `link: not associated` when the link was gone by
+then. A request that `stt bench` gave up on (NO ANSWER, below) logs it later, after the bench's own line.
 
 Compare builds with different send buffers by `total` or end to end (the bench's T), not by KB/s or body: a larger
 buffer moves time from body to answer.
@@ -126,7 +127,9 @@ the samples are limited; from 34, 80% and more.
   is the same on two builds that level the same clip the same way, byte for byte (a level stage that must not change
   the audio is checked with it on the board), and the transcript is in the log so that a run that changes what the
   server hears shows.
-  `bench: stt: done, K of N ok` closes the set.
+  `bench: stt: done, K of N ok` closes the set. NO ANSWER is the bench giving up after 75 s while the request goes
+  on: its timing and link lines come after the bench's own, after `done` if it was the last run, and the next run
+  is refused while it lasts.
 
 ### `stt level [RUNS [SECONDS [DB]]]` (bring-up builds)
 
@@ -219,9 +222,12 @@ once after:
   (`wifi:Set ps type: 2, coexist: 1`), and the access point's beacon interval and DTIM period at each connect.
 - **TCP connections:** active, in TIME_WAIT, listening. An active one or one in TIME_WAIT keeps lwIP's TCP timer
   running (`CONFIG_LWIP_TCP_TMR_INTERVAL`, 50 ms; the line says it): a dictation's connection is in TIME_WAIT for two
-  minutes after it, because the device closes first. Measured (PR #31, when the timer ran every 250 ms): one in
-  TIME_WAIT in the minute after an upload and about two naps a second more, none three minutes after it. At 50 ms
-  the minute after an upload takes about seven naps a second more than at 250 (PERF_REPORT.md, L8).
+  minutes after it, because the device closes first, and the settings page's are active while a browser keeps one
+  open (a browser that went away without closing it is reset a minute after its last word: TCP keep-alive).
+  Measured (PR #31, when the timer ran every 250 ms): one in TIME_WAIT in the minute after an upload and about two
+  naps a second more, none three minutes after it. At 50 ms the minute after an upload takes about seven naps a
+  second more than at 250, measured the same way on the same day (PERF_REPORT.md, L8). Compare figures from one day
+  only: two days differed by more than TIME_WAIT's two naps a second.
 - **I²C transfers a second:** between 9 and 10 while quiet (5 for PWR, 2 for the cable's power, the battery's five
   registers every two seconds), 12.8 awake.
 
@@ -343,7 +349,7 @@ What the JSON holds:
 | `idle_diag` | the `diag` line at Ready + 30 s: internal heap and largest block, DMA heap and largest block, PSRAM, beats |
 | `idle_sys` | `sys` at Ready + 40 s: internal free / largest / lowest ever, DMA, PSRAM (KB, rounded down), CPU load per core and per task over 10 s, every task's stack high-water mark (bytes free) |
 | `stt_cpu_mhz` | the CPU's clock with the Transcribing screen up, before the benches: 240, or no benches |
-| `stt` | per upload: `level_ms`, the levelling report, `connect_ms`, `waited_ms`, `body_ms`, `kbps`, `answer_ms`, `total_ms`, `end_to_end_ms` (the bench's T), result, transcript, `clip_crc`, endpoint host and model; `void` on a run a press spoiled (left out of the medians) |
+| `stt` | per upload: `level_ms`, the levelling report, `connect_ms`, `waited_ms`, `body_ms`, `kbps`, `answer_ms`, `total_ms`, `end_to_end_ms` (the bench's T), result, transcript, `clip_crc`, endpoint host and model; the link line's `rssi_dbm`, `channel` and `joined_s` (seconds since the station associated), `null` for what the line leaves out; `void` on a run a press spoiled (left out of the medians). A run the bench gave up on (NO ANSWER) gets its request's timing and link lines when they come, after the bench's; for the set's last run `run` waits up to 60 s after `done` for them |
 | `sys_after_stt` | `sys` after the uploads: `internal_lowest_kb` is the dictation path's low point |
 | `frames` | per screen: the fps lines (`frame_ms` average and `frame_max_ms`, `fps`, `behind_pct` of frames drawn behind the scan, `update_ms`, `missed`, `late`) and `bench_ms`, Halo's whole frame drawn on one core |
 | `sys_end` | `sys` at the end; Halo's `bench` has kept 11.8 KB of internal RAM by then |

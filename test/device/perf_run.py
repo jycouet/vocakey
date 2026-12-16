@@ -358,7 +358,8 @@ FPS = re.compile(r"^vocakey: (\d+) fps drawn of (\d+) \((\d+)% behind the scan\)
 FPS_IDLE = re.compile(r"^vocakey: idle \((\d+) ticks/s\), update ([\d.]+) ms")
 DIAG = re.compile(r"diag: (\S+) \| ui (\d+)/5s audio (\d+)/5s sm (\d+) \| heap (\d+)K \(blk (\d+)K\) dma (\d+)K "
                   r"\(blk (\d+)K\) psram (\d+)K \| host (\S+), ble (\S+)")
-LINK = re.compile(r"stt: link: signal (-?\d+) dBm, channel (\d+), joined (\d+) s ago")
+# The link a request went over, at its end (stt_client.c): the age is left out for a moment after an association
+LINK = re.compile(r"stt: link: (?:signal (-?\d+) dBm, channel (\d+)(?:, associated (\d+) s ago)?|not associated)")
 TIMING = re.compile(r"timing: connect (\d+) ms, waited for levelling (\d+) ms, body (\d+) ms \((\d+) KB/s\), "
                     r"answer (\d+) ms, total (\d+) ms")
 LEVEL = re.compile(r"levelled in (\d+) ms: speech (-?[\d.]+) dBFS, floor (-?[\d.]+) dBFS, ([+-]?[\d.]+) dB(.*?); "
@@ -495,10 +496,22 @@ def parse_boot(lines):
     return {"ms": out, "estimated": sorted(est), **fig}
 
 
+# The longest stt_client.c's request waits for any one step (STT_TIMEOUT_MS)
+STT_STEP_S = 60
+
+
+def awaits_link(run):
+    """A run the bench gave up on (NO ANSWER, after 75 s) whose request has not ended yet: its link line, and its
+    timing line if it gets an answer, are still to come, after the bench's own, and belong to it. The bench starts no
+    other run while an upload is running, so nothing of the next run comes before them."""
+    return run.get("result") == "NO ANSWER" and "rssi_dbm" not in run
+
+
 def parse_stt(lines):
     """The `stt bench` runs in these lines: what the level stage, the request and the bench said about each."""
     runs, cur = [], {}
     for _, t in lines:
+        req = runs[-1] if runs and awaits_link(runs[-1]) else cur  # where the request's own end goes
         m = LEVEL.search(t)
         if m:
             cur.update(level_ms=int(m.group(1)), speech_dbfs=float(m.group(2)), floor_dbfs=float(m.group(3)),
@@ -512,11 +525,12 @@ def parse_stt(lines):
             cur["clip_crc"] = m.group(1)
         m = TIMING.search(t)
         if m:
-            cur.update(connect_ms=int(m.group(1)), waited_ms=int(m.group(2)), body_ms=int(m.group(3)),
+            req.update(connect_ms=int(m.group(1)), waited_ms=int(m.group(2)), body_ms=int(m.group(3)),
                        kbps=int(m.group(4)), answer_ms=int(m.group(5)), total_ms=int(m.group(6)))
         m = LINK.search(t)
-        if m:
-            cur.update(rssi_dbm=int(m.group(1)), channel=int(m.group(2)), joined_s=int(m.group(3)))
+        if m:  # None for what the line leaves out: the age just after an association, all three with no link
+            num = [int(g) if g is not None else None for g in m.groups()]
+            req.update(rssi_dbm=num[0], channel=num[1], joined_s=num[2])
         if re.search(r"bench: stt \d+/\d+: .*not a measurement", t):
             cur["void"] = True  # a press came while the run levelled: its recording went over the upload
         m = BENCH.search(t)
@@ -672,6 +686,11 @@ def cmd_run(a):
                     print("  no end of the bench seen", file=sys.stderr)
                     j = len(dev.lines) - 1
                 runs = parse_stt(dev.lines[i:j + 1])
+                if runs and awaits_link(runs[-1]):  # the last upload goes on after `done`: its end, if it comes
+                    k, _ = dev.wait(LINK.pattern, STT_STEP_S, j + 1)
+                    if k is not None:
+                        j = k
+                        runs = parse_stt(dev.lines[i:j + 1])
                 res["stt"] += runs
                 for r in runs:
                     print(f"  {r.get('secs')} s: {r.get('result')} connect {r.get('connect_ms')} body {r.get('body_ms')}"
