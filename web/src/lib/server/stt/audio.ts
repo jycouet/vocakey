@@ -3,7 +3,8 @@
 // bytes. Anything else is a 400 whose message says what is accepted.
 //
 // As for a WAV, the main thread reads the header alone (parseAudio), which says how long the recording is; the
-// engine's thread converts it, when its turn comes (decodeAudio, from slot.ts).
+// engine's thread converts it, when its turn comes (decodeAudio, from slot.ts). A FLAC is decoded only then, and can
+// turn out to be damaged only then: that is an AudioError too, and the client's 400 as one from the header is.
 
 import { decodeFlac, FlacError, flacSeconds, parseFlac, type FlacFormat } from './flac.ts';
 import { SAMPLE_RATE } from './types.ts';
@@ -36,7 +37,13 @@ export const audioSeconds = (format: AudioFormat): number =>
 	format.container === 'flac' ? flacSeconds(format) : wavSeconds(format);
 
 /** The whole way: a parsed recording's audio as the engine takes it, mono at SAMPLE_RATE. */
-export function decodeAudio(bytes: Uint8Array, format: AudioFormat): Float32Array {
-	const mono = format.container === 'flac' ? decodeFlac(bytes, format) : toMono(bytes, format);
+export async function decodeAudio(bytes: Uint8Array, format: AudioFormat): Promise<Float32Array> {
+	let mono: Float32Array;
+	try {
+		mono = format.container === 'flac' ? await decodeFlac(bytes, format) : toMono(bytes, format);
+	} catch (error) {
+		if (error instanceof FlacError) throw new AudioError(error.message);
+		throw error;
+	}
 	return resample(mono, format.sampleRate, SAMPLE_RATE);
 }

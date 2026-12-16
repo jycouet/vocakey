@@ -1,9 +1,11 @@
 // The built server (`bun run build` first; `bun run e2e` does both) with the mock engine, over real HTTP: the API as
 // a device and other clients use it, behind the adapter and SvelteKit, beside the site.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
 import path from 'node:path';
 import { MOCK_TEXT } from '#lib/server/stt/mock-engine.ts';
 import { VOCAKEY_KEY_B64 } from '#lib/server/stt/key.ts';
+import { FLAC_FIXTURES } from '../tests/flac-sources.ts';
 import { AUTH, deviceBody, KEY, makeWav, until } from '../tests/helpers.ts';
 import { BUILD, form, health, serve, type Site } from './site.ts';
 
@@ -27,6 +29,27 @@ describe('the API on the built server', () => {
 		expect(response.headers.get('content-type')).toStartWith('application/json');
 		expect(response.headers.get('cache-control')).toBe('no-store');
 		expect(await response.json()).toEqual({ text: MOCK_TEXT });
+	});
+
+	test("the device's FLAC: decoded by libFLAC in the built server; one damaged inside, 400", async () => {
+		const flac = new Uint8Array(fs.readFileSync(path.join(FLAC_FIXTURES, 'device.flac')));
+		const { body, contentType } = deviceBody(flac, 'en', 'flac');
+		const response = await fetch(site.api, { method: 'POST', body, headers: { 'content-type': contentType, ...AUTH } });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ text: MOCK_TEXT });
+		// Its header whole, a byte of its last frame not: it is let in, and refused when it is decoded (and the log,
+		// checked below, has no line for it)
+		flac[flac.length - 50] ^= 0x40;
+		const damaged = deviceBody(flac, 'en', 'flac');
+		const refused = await fetch(site.api, {
+			method: 'POST',
+			body: damaged.body,
+			headers: { 'content-type': damaged.contentType, ...AUTH }
+		});
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toEqual({
+			error: { message: 'The FLAC file is damaged.', type: 'invalid_request_error', code: 'unsupported_audio' }
+		});
 	});
 
 	test('the longest recording the device makes: 120 s', async () => {

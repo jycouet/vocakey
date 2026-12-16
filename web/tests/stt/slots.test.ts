@@ -8,7 +8,7 @@ import path from 'node:path';
 import { loadEngine } from '../../src/lib/server/stt/engine.ts';
 import { serveSlot, type Answer, type Request } from '../../src/lib/server/stt/slot.ts';
 import type { Engine } from '../../src/lib/server/stt/types.ts';
-import { parseAudio } from '../../src/lib/server/stt/audio.ts';
+import { AudioError, parseAudio } from '../../src/lib/server/stt/audio.ts';
 import { FLAC_FIXTURES } from '../flac-sources.ts';
 import { makeWav } from '../helpers.ts';
 import { STAND_IN_WORKER, standIn, standInText, type StandIn } from './stand-in-worker.ts';
@@ -68,8 +68,14 @@ describe('the slots', () => {
 		expect(await engine.transcribe({ bytes: device, format: parseAudio(device) })).toBe(standInText(8000, null, 0));
 		const empty = makeWav({ rate: 48000, seconds: 0 });
 		expect(await engine.transcribe({ bytes: empty, format: parseAudio(empty) })).toBe(standInText(0, null, 0));
-		// the device's FLAC: 0.75 s
+		// the device's FLAC: 0.75 s, decoded by libFLAC on the thread
 		const flac = new Uint8Array(fs.readFileSync(path.join(FLAC_FIXTURES, 'device.flac')));
+		expect(await engine.transcribe({ bytes: flac, format: parseAudio(flac) })).toBe(standInText(12000, null, 0));
+		// one whose last frame turns out damaged there: refused with the client's message, and the thread goes on
+		const cut = flac.slice(0, flac.length - 100);
+		const refused = await outcome(engine.transcribe({ bytes: cut, format: parseAudio(cut) }));
+		expect(refused).toBeInstanceOf(AudioError);
+		expect((refused as Error).message).toBe('The FLAC file is damaged.');
 		expect(await engine.transcribe({ bytes: flac, format: parseAudio(flac) })).toBe(standInText(12000, null, 0));
 		// The file stays the caller's: the thread got a copy
 		expect(bytes).toEqual(before);

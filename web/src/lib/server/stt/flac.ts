@@ -1,16 +1,26 @@
-// A FLAC file's audio (RFC 9639), as wav.ts gives a WAV file's: one channel of floats at the file's own rate.
+// A FLAC file's audio, as wav.ts gives a WAV file's: one channel of floats at the file's own rate.
 //
-// Any encoder's FLAC is taken (the device's will be mono, 16-bit, fixed predictors: draft PR #51): every subframe type (constant, verbatim, fixed, LPC), wasted bits, both
-// residual codings and their escapes, the three stereo decorrelations, 1 to 8 channels of 4 to 24 bits, fixed or
-// variable block sizes. The STREAMINFO block must say how many samples there are: that is how the server knows a
-// recording's length before it is decoded (the 120 s limit), as it does a WAV's from its header. The MD5 signature
-// is not checked; both CRCs of every frame are, and a frame that fails either is a damaged file.
+// libFLAC decodes it: Xiph's reference decoder, compiled to WebAssembly (@wasm-audio-decoders/flac). What is here
+// reads the headers around the audio (RFC 9639), as wav.ts reads a WAV file's, and holds the decoding to them:
 //
-// The input is whatever a stranger posted. Every read is checked against the bytes that are really there; a frame
-// may not be larger than STREAMINFO says frames are; and decoding stops at the number of samples STREAMINFO gives,
-// so memory and time go by that number (which the service has held to its limit) and by the size of the upload,
-// whatever the frames claim. Reading the header (parseFlac) costs nothing, and is all the server's main thread does
-// with a recording; decoding (decodeFlac) is the engine's, on its own thread (slot.ts), like a WAV's conversion.
+// - STREAMINFO says how many samples there are, so the server knows how long a recording is before anything is
+//   decoded (the 120 s limit), as it does a WAV's from its header. A FLAC that does not say is refused. Reading it
+//   (parseFlac) costs nothing, and is all the server's main thread does with a recording.
+// - Each frame's header says how many samples the frame holds. Decoding (decodeFlac, on the engine's thread, like a
+//   WAV's conversion: slot.ts) gives libFLAC one frame at a time and stops at the count STREAMINFO gave, whatever the
+//   frames claim, and no frame may hold more than STREAMINFO says frames do. So memory and time go by that count,
+//   which the service has held to its limit, and by the size of the upload: a few bytes of FLAC can claim hours.
+//
+// libFLAC takes a stream a whole frame at a time, and a FLAC frame does not say how long it is: it ends where its
+// CRC-16 holds and the next frame's header starts. frames() finds that place in one pass, the CRC kept as it goes.
+// (The library's own frame finder, codec-parser, computes the CRC again from the frame's start at every place that
+// looks like a header: a crafted 512 KB of them took it 5 s, and an upload holds eight.) Frames follow each other
+// with nothing between them and are numbered in order; libFLAC checks both CRCs again, and every frame must come out
+// as the samples its header said, with no error, or the file is damaged.
+//
+// The samples come out exact: see decodeFlac.
+
+import { FLACDecoder, type FLACDecodedAudio } from '@wasm-audio-decoders/flac';
 
 export class FlacError extends Error {}
 
@@ -20,7 +30,7 @@ export interface FlacFormat {
 	bitsPerSample: number;
 	/** samples in each channel, as STREAMINFO says */
 	frames: number;
-	/** the largest a frame may be, in samples of each channel */
+	/** the most samples a frame may hold, in each channel */
 	maxBlock: number;
 	/** where the first frame starts */
 	dataOffset: number;
@@ -33,10 +43,15 @@ const MAX_CHANNELS = 8;
 /** As for a WAV file (wav.ts): from a telephone's rate to a sound card's. */
 const MIN_RATE = 8000;
 const MAX_RATE = 48_000;
+/** The sample sizes the library gives exactly (see decodeFlac): any other comes out of it as infinities, and 32 bits
+ *  do not fit in a float. */
+const BITS = [8, 16, 24];
+/** "fLaC", and STREAMINFO with its own header: 4 + 4 + 34 bytes. */
+const STREAMINFO_END = 42;
 
 /** Where the samples are and what they are, from the file's metadata. Reads no audio. */
 export function parseFlac(bytes: Uint8Array): FlacFormat {
-	if (bytes.byteLength < 4 + 4 + 34 || String.fromCharCode(...bytes.subarray(0, 4)) !== 'fLaC') {
+	if (bytes.byteLength < STREAMINFO_END || String.fromCharCode(...bytes.subarray(0, 4)) !== 'fLaC') {
 		throw new FlacError(NOT_FLAC);
 	}
 	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -54,7 +69,7 @@ export function parseFlac(bytes: Uint8Array): FlacFormat {
 
 	if (minBlock < 16 || maxBlock < minBlock) throw new FlacError(BROKEN);
 	if (channels > MAX_CHANNELS) throw new FlacError('The FLAC file has too many channels.');
-	if (bitsPerSample < 4 || bitsPerSample > 24) throw new FlacError('The FLAC file must have 4 to 24 bits a sample.');
+	if (!BITS.includes(bitsPerSample)) throw new FlacError('The FLAC file must have 8, 16 or 24 bits a sample.');
 	if (sampleRate < MIN_RATE || sampleRate > MAX_RATE) {
 		throw new FlacError("The FLAC file's sample rate must be 8 to 48 kHz.");
 	}
@@ -77,251 +92,206 @@ export function parseFlac(bytes: Uint8Array): FlacFormat {
 /** How long the audio is, in seconds. */
 export const flacSeconds = (flac: FlacFormat): number => flac.frames / flac.sampleRate;
 
-/** Bits, most significant first, of bytes that are really there: a read past the end is a damaged file. */
-class Bits {
-	/** in bits */
-	pos: number;
-	readonly #bytes: Uint8Array;
-	readonly #end: number;
-
-	constructor(bytes: Uint8Array, byteOffset: number) {
-		this.#bytes = bytes;
-		this.pos = byteOffset * 8;
-		this.#end = bytes.byteLength * 8;
+const CRC8 = new Uint8Array(256);
+const CRC16 = new Uint16Array(256);
+for (let i = 0; i < 256; i++) {
+	let c8 = i;
+	let c16 = i << 8;
+	for (let k = 0; k < 8; k++) {
+		c8 = c8 & 0x80 ? ((c8 << 1) ^ 0x07) & 0xff : (c8 << 1) & 0xff;
+		c16 = c16 & 0x8000 ? ((c16 << 1) ^ 0x8005) & 0xffff : (c16 << 1) & 0xffff;
 	}
-
-	get left(): number {
-		return this.#end - this.pos;
-	}
-
-	/** n bits, 0 to 32, unsigned */
-	read(n: number): number {
-		if (n === 0) return 0;
-		if (this.pos + n > this.#end) throw new FlacError(BROKEN);
-		if (n > 24) return this.read(n - 16) * 65536 + this.read(16);
-		const b = this.#bytes;
-		const i = this.pos >>> 3;
-		// Four bytes from where the bits start, zeros past the end (never among the n read)
-		const word = ((b[i] << 24) | ((b[i + 1] ?? 0) << 16) | ((b[i + 2] ?? 0) << 8) | (b[i + 3] ?? 0)) >>> 0;
-		const v = ((word << (this.pos & 7)) >>> 0) >>> (32 - n);
-		this.pos += n;
-		return v;
-	}
-
-	/** n bits, 1 to 32, two's complement */
-	signed(n: number): number {
-		const v = this.read(n);
-		return v >= 2 ** (n - 1) ? v - 2 ** n : v;
-	}
-
-	/** zeros up to the next 1, which is read too */
-	unary(): number {
-		let count = 0;
-		for (;;) {
-			if (this.pos >= this.#end) throw new FlacError(BROKEN);
-			const shift = this.pos & 7;
-			const rest = (this.#bytes[this.pos >>> 3] << shift) & 0xff;
-			if (rest === 0) {
-				count += 8 - shift;
-				this.pos += 8 - shift;
-			} else {
-				const zeros = Math.clz32(rest) - 24;
-				count += zeros;
-				this.pos += zeros + 1;
-				return count;
-			}
-		}
-	}
-
-	align(): void {
-		this.pos = (this.pos + 7) & ~7;
-	}
-}
-
-let crc16Table: Uint16Array | undefined;
-function crc16(bytes: Uint8Array, from: number, to: number): number {
-	if (!crc16Table) {
-		crc16Table = new Uint16Array(256);
-		for (let i = 0; i < 256; i++) {
-			let c = i << 8;
-			for (let k = 0; k < 8; k++) c = c & 0x8000 ? ((c << 1) ^ 0x8005) & 0xffff : (c << 1) & 0xffff;
-			crc16Table[i] = c;
-		}
-	}
-	let c = 0;
-	for (let i = from; i < to; i++) c = ((c << 8) & 0xffff) ^ crc16Table[(c >>> 8) ^ bytes[i]];
-	return c;
-}
-
-function crc8(bytes: Uint8Array, from: number, to: number): number {
-	let c = 0;
-	for (let i = from; i < to; i++) {
-		c ^= bytes[i];
-		for (let k = 0; k < 8; k++) c = c & 0x80 ? ((c << 1) ^ 0x07) & 0xff : (c << 1) & 0xff;
-	}
-	return c;
+	CRC8[i] = c8;
+	CRC16[i] = c16;
 }
 
 /** The sample rates a frame header names by its code (9.1.2); 0: STREAMINFO's, -1: given after the header. */
-const RATES = [0, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000, -1, -1, -1];
+const RATES = [0, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000, -1, -1, -1, -1];
 /** The sample sizes by code (9.1.4); 0: STREAMINFO's, -1: reserved. */
 const SIZES = [0, 8, 12, -1, 16, 20, 24, 32];
 
-/** One subframe's samples into `out[0..n)`, at `bits` a sample (9.2). */
-function subframe(r: Bits, out: Int32Array, n: number, bits: number): void {
-	if (r.read(1) !== 0) throw new FlacError(BROKEN);
-	const type = r.read(6);
-	let wasted = 0;
-	if (r.read(1)) wasted = r.unary() + 1;
-	if (wasted >= bits) throw new FlacError(BROKEN);
-	const width = bits - wasted;
-
-	if (type === 0) {
-		out.fill(r.signed(width), 0, n);
-	} else if (type === 1) {
-		for (let i = 0; i < n; i++) out[i] = r.signed(width);
-	} else if (type >= 8 && type <= 12) {
-		const order = type - 8;
-		if (order > n) throw new FlacError(BROKEN);
-		for (let i = 0; i < order; i++) out[i] = r.signed(width);
-		residual(r, out, n, order);
-		// The fixed predictors (9.2.5): the residual is what is left after them
-		for (let i = order; i < n; i++) {
-			if (order === 1) out[i] += out[i - 1];
-			else if (order === 2) out[i] += 2 * out[i - 1] - out[i - 2];
-			else if (order === 3) out[i] += 3 * out[i - 1] - 3 * out[i - 2] + out[i - 3];
-			else if (order === 4) out[i] += 4 * out[i - 1] - 6 * out[i - 2] + 4 * out[i - 3] - out[i - 4];
-		}
-	} else if (type >= 32) {
-		const order = type - 31;
-		if (order > n) throw new FlacError(BROKEN);
-		for (let i = 0; i < order; i++) out[i] = r.signed(width);
-		const precision = r.read(4) + 1;
-		if (precision === 16) throw new FlacError(BROKEN);
-		const shift = r.signed(5);
-		if (shift < 0) throw new FlacError(BROKEN);
-		const coefs = new Float64Array(order);
-		for (let j = 0; j < order; j++) coefs[j] = r.signed(precision);
-		residual(r, out, n, order);
-		// The linear predictor (9.2.6). In doubles, which hold every sum exactly: under 2^15 * 2^31 * 32
-		const scale = 2 ** shift;
-		for (let i = order; i < n; i++) {
-			let sum = 0;
-			for (let j = 0; j < order; j++) sum += coefs[j] * out[i - 1 - j];
-			out[i] += Math.floor(sum / scale);
-		}
-	} else {
-		throw new FlacError(BROKEN);
-	}
-	if (wasted) for (let i = 0; i < n; i++) out[i] *= 2 ** wasted;
+interface FrameHeader {
+	/** samples in each channel */
+	samples: number;
+	/** blocking strategy: the number is the first sample's (variable) or the frame's (fixed) */
+	variable: boolean;
+	number: number;
+	channels: number;
+	/** 0: STREAMINFO's */
+	sampleRate: number;
+	/** 0: STREAMINFO's */
+	bitsPerSample: number;
+	/** bytes, with the CRC-8 */
+	length: number;
 }
 
-/** The residual after `order` warm-up samples, into out[order..n) (9.2.7). */
-function residual(r: Bits, out: Int32Array, n: number, order: number): void {
-	const method = r.read(2);
-	if (method > 1) throw new FlacError(BROKEN);
-	const paramBits = method === 0 ? 4 : 5;
-	const escape = method === 0 ? 15 : 31;
-	const partitionOrder = r.read(4);
-	const partitions = 2 ** partitionOrder;
-	const size = n / partitions;
-	if (!Number.isInteger(size) || size < order) throw new FlacError(BROKEN);
-	let i = order;
-	for (let p = 0; p < partitions; p++) {
-		const end = (p + 1) * size;
-		const k = r.read(paramBits);
-		if (k === escape) {
-			const raw = r.read(5);
-			for (; i < end; i++) out[i] = raw === 0 ? 0 : r.signed(raw);
-			continue;
+/** The frame header at `at` (9.1), if one is there: its codes valid and its CRC-8 right. Reads nothing past the end. */
+function frameHeader(bytes: Uint8Array, at: number): FrameHeader | undefined {
+	const end = bytes.byteLength;
+	if (at + 6 > end || bytes[at] !== 0xff || (bytes[at + 1] & 0xfe) !== 0xf8 || bytes[at + 3] & 1) return undefined;
+	const variable = (bytes[at + 1] & 1) === 1;
+	const sizeCode = bytes[at + 2] >>> 4;
+	const rateCode = bytes[at + 2] & 15;
+	const assignment = bytes[at + 3] >>> 4;
+	const bitsPerSample = SIZES[(bytes[at + 3] >>> 1) & 7];
+	if (sizeCode === 0 || rateCode === 15 || assignment > 10 || bitsPerSample < 0) return undefined;
+
+	// The number, coded as UTF-8 codes a character, up to 7 bytes
+	const lead = bytes[at + 4];
+	let ones = 0;
+	while (ones < 8 && lead & (0x80 >>> ones)) ones++;
+	if (ones === 1 || ones === 8) return undefined;
+	const extra = ones === 0 ? 0 : ones - 1;
+	let i = at + 5;
+	if (i + extra > end) return undefined;
+	let number = lead & (0x7f >>> ones);
+	for (let k = 0; k < extra; k++, i++) {
+		if ((bytes[i] & 0xc0) !== 0x80) return undefined;
+		number = number * 64 + (bytes[i] & 0x3f);
+	}
+
+	// The block size and the rate, when they follow, then the CRC-8 of all of it
+	const after = (sizeCode === 6 ? 1 : sizeCode === 7 ? 2 : 0) + (rateCode === 12 ? 1 : rateCode >= 13 ? 2 : 0);
+	if (i + after + 1 > end) return undefined;
+	let samples: number;
+	if (sizeCode === 1) samples = 192;
+	else if (sizeCode <= 5) samples = 576 * 2 ** (sizeCode - 2);
+	else if (sizeCode === 6) samples = bytes[i++] + 1;
+	else if (sizeCode === 7) samples = ((bytes[i++] << 8) | bytes[i++]) + 1;
+	else samples = 256 * 2 ** (sizeCode - 8);
+	let sampleRate = RATES[rateCode];
+	if (rateCode === 12) sampleRate = bytes[i++] * 1000;
+	else if (rateCode === 13) sampleRate = (bytes[i++] << 8) | bytes[i++];
+	else if (rateCode === 14) sampleRate = ((bytes[i++] << 8) | bytes[i++]) * 10;
+	let crc = 0;
+	for (let k = at; k < i; k++) crc = CRC8[crc ^ bytes[k]];
+	if (crc !== bytes[i]) return undefined;
+
+	const channels = assignment < 8 ? assignment + 1 : 2;
+	return { samples, variable, number, channels, sampleRate, bitsPerSample, length: i + 1 - at };
+}
+
+/** Whether a frame with this header may follow `last` in this stream: its channels, rate and sample size (or
+ *  STREAMINFO's), no more samples than its largest block, and the next number (the first frame's may be any). */
+function fits(header: FrameHeader, flac: FlacFormat, last?: FrameHeader): boolean {
+	const { channels, sampleRate, bitsPerSample, samples, variable, number } = header;
+	if (channels !== flac.channels || samples > flac.maxBlock) return false;
+	if (sampleRate !== 0 && sampleRate !== flac.sampleRate) return false;
+	if (bitsPerSample !== 0 && bitsPerSample !== flac.bitsPerSample) return false;
+	if (!last) return true;
+	return variable === last.variable && number === (variable ? last.number + last.samples : last.number + 1);
+}
+
+interface Frame {
+	start: number;
+	end: number;
+	/** in each channel */
+	samples: number;
+}
+
+/**
+ * The frames, in order, from where the metadata ends. Each starts where the last ended, and ends at the first place
+ * where its CRC-16 holds (the CRC of a frame with its own CRC at its end is 0) and a frame header starts, or the
+ * bytes end. That header must be the next frame's, of this stream: anything else is a damaged file. One pass over the
+ * bytes, however many places look like a header.
+ */
+function* frames(bytes: Uint8Array, flac: FlacFormat): Generator<Frame> {
+	const length = bytes.byteLength;
+	let start = flac.dataOffset;
+	let header = frameHeader(bytes, start);
+	if (!header || !fits(header, flac)) throw new FlacError(BROKEN);
+	for (;;) {
+		let crc = 0;
+		let p = start;
+		let next: FrameHeader | undefined;
+		for (; p < start + header.length; p++) crc = ((crc << 8) & 0xffff) ^ CRC16[(crc >>> 8) ^ bytes[p]];
+		while (p < length) {
+			crc = ((crc << 8) & 0xffff) ^ CRC16[(crc >>> 8) ^ bytes[p++]];
+			if (crc === 0 && p < length && bytes[p] === 0xff && (next = frameHeader(bytes, p))) break;
 		}
-		const unit = 2 ** k;
-		for (; i < end; i++) {
-			const u = r.unary() * unit + r.read(k);
-			// Folded (9.2.7.1): 0, 1, 2, 3 ... are 0, -1, 1, -2 ...
-			out[i] = u % 2 ? -(u + 1) / 2 : u / 2;
-		}
+		// The bytes end inside the frame, or what follows it is not the next frame of this stream
+		if (crc !== 0 || (next && !fits(next, flac, header))) throw new FlacError(BROKEN);
+		yield { start, end: p, samples: header.samples };
+		if (!next) return;
+		start = p;
+		header = next;
 	}
 }
 
-/** The file's samples as one channel of floats in [-1, 1], at the file's own rate. */
-export function decodeFlac(bytes: Uint8Array, flac: FlacFormat): Float32Array {
-	const { channels, bitsPerSample, maxBlock, frames: total } = flac;
+/**
+ * The file's samples as one channel of floats in [-1, 1], at the file's own rate, exactly as wav.ts gives the same
+ * samples in a WAV file. No more than STREAMINFO's count: a file that ends sooner gives what there is.
+ *
+ * The library gives a sample s of b bits as the single-precision float s / (2^(b-1) - 1): 0x7F, 0x7FFF and 0x7FFFFF
+ * for 8, 16 and 24 bits (write_cb in its flac_decoder.c, which leaves the divisor unset for any other size but 32: it
+ * comes out as 0, and the samples as infinities). s and the divisor are exact in a float, and the division rounds
+ * once, so the float is within 2^-24 of the quotient, relatively: multiplied back (exactly, in a double), within
+ * |s| * 2^-24 < 0.5 of s for b up to 24, and Math.round() gives s again. Each s is then scaled as wav.ts scales an
+ * integer sample (s / 2^(b-1)), and the channels are averaged in the same order with the same operations: the floats
+ * are the WAV's to the bit.
+ */
+export async function decodeFlac(bytes: Uint8Array, flac: FlacFormat): Promise<Float32Array> {
+	const { channels, bitsPerSample: bits, frames: total } = flac;
 	if (total > 2 ** 31) throw new FlacError(BROKEN);
 	const out = new Float32Array(total);
-	const planes = Array.from({ length: channels }, () => new Int32Array(maxBlock));
-	const scale = 1 / (channels * 2 ** (bitsPerSample - 1));
-	const r = new Bits(bytes, flac.dataOffset);
-	let done = 0;
+	const divisor = 2 ** (bits - 1) - 1;
+	const full = 2 ** (bits - 1);
 
-	while (done < total && r.left >= 8 * 6) {
-		const start = r.pos >>> 3;
-		// The header (9.1)
-		if (r.read(15) !== 0b111111111111100) throw new FlacError(BROKEN);
-		r.read(1); // fixed or variable block size: the frame says its own either way
-		const sizeCode = r.read(4);
-		const rateCode = r.read(4);
-		const assignment = r.read(4);
-		const sizeBits = SIZES[r.read(3)];
-		r.read(1);
-		// The frame's or its first sample's number, coded as UTF-8 codes a character, up to 7 bytes
-		const lead = r.read(8);
-		let extra = 0;
-		while (extra < 8 && lead & (0x80 >>> extra)) extra++;
-		if (extra === 1 || extra === 8) throw new FlacError(BROKEN);
-		for (let i = 1; i < extra; i++) if ((r.read(8) & 0xc0) !== 0x80) throw new FlacError(BROKEN);
+	const decoder = new FLACDecoder();
+	await decoder.ready;
+	try {
+		// STREAMINFO first, marked as the last block: a frame header may leave its rate and sample size to it
+		const info = bytes.slice(0, STREAMINFO_END);
+		info[4] |= 0x80;
+		await decode(decoder, info, 0, channels, bits);
 
-		let n: number;
-		if (sizeCode === 0) throw new FlacError(BROKEN);
-		else if (sizeCode === 1) n = 192;
-		else if (sizeCode <= 5) n = 576 * 2 ** (sizeCode - 2);
-		else if (sizeCode === 6) n = r.read(8) + 1;
-		else if (sizeCode === 7) n = r.read(16) + 1;
-		else n = 256 * 2 ** (sizeCode - 8);
-
-		let rate = RATES[rateCode] ?? -2;
-		if (rateCode === 12) rate = r.read(8) * 1000;
-		else if (rateCode === 13) rate = r.read(16);
-		else if (rateCode === 14) rate = r.read(16) * 10;
-		if (rate === 0) rate = flac.sampleRate;
-
-		const stereo = assignment >= 8;
-		const inFrame = stereo ? 2 : assignment + 1;
-		if (assignment > 10 || inFrame !== channels) throw new FlacError(BROKEN);
-		if (rate !== flac.sampleRate || (sizeBits !== 0 && sizeBits !== bitsPerSample)) throw new FlacError(BROKEN);
-		if (n > maxBlock) throw new FlacError(BROKEN);
-		const headerEnd = r.pos >>> 3;
-		if (r.read(8) !== crc8(bytes, start, headerEnd)) throw new FlacError(BROKEN);
-
-		// The subframes (9.2): a side channel has one bit more
-		for (let c = 0; c < channels; c++) {
-			const side = (assignment === 8 && c === 1) || (assignment === 9 && c === 0) || (assignment === 10 && c === 1);
-			subframe(r, planes[c], n, bitsPerSample + (side ? 1 : 0));
-		}
-		r.align();
-		const end = r.pos >>> 3;
-		if (r.read(16) !== crc16(bytes, start, end)) throw new FlacError(BROKEN);
-
-		// Back to left and right (4.2), then to one channel
-		const [a, b] = planes;
-		if (assignment === 8) for (let i = 0; i < n; i++) b[i] = a[i] - b[i];
-		else if (assignment === 9) for (let i = 0; i < n; i++) a[i] += b[i];
-		else if (assignment === 10) {
-			for (let i = 0; i < n; i++) {
-				const mid = a[i] * 2 + (b[i] & 1);
-				a[i] = (mid + b[i]) >> 1;
-				b[i] = (mid - b[i]) >> 1;
+		let done = 0;
+		for (const frame of frames(bytes, flac)) {
+			const piece = bytes.subarray(frame.start, frame.end);
+			const { channelData } = await decode(decoder, piece, frame.samples, channels, bits);
+			const count = Math.min(frame.samples, total - done);
+			for (let i = 0; i < count; i++) {
+				let sum = 0;
+				for (let c = 0; c < channels; c++) sum += Math.round(channelData[c][i] * divisor) / full;
+				const v = sum / channels;
+				out[done + i] = v > 1 ? 1 : v < -1 ? -1 : v;
 			}
+			done += count;
+			if (done === total) break;
 		}
-		const count = Math.min(n, total - done);
-		for (let i = 0; i < count; i++) {
-			let sum = 0;
-			for (let c = 0; c < channels; c++) sum += planes[c][i];
-			const v = sum * scale;
-			out[done + i] = v > 1 ? 1 : v < -1 ? -1 : v;
-		}
-		done += count;
+		// A file that ends before the count it gave: what there is
+		return done < total ? out.slice(0, done) : out;
+	} finally {
+		decoder.free();
 	}
-	// A file that ends before the count it gave: what there is
-	return done < total ? out.slice(0, done) : out;
+}
+
+/** One whole frame (or STREAMINFO) through libFLAC: its samples, which must be the `samples` its header said. */
+async function decode(
+	decoder: FLACDecoder,
+	frame: Uint8Array,
+	samples: number,
+	channels: number,
+	bits: number
+): Promise<FLACDecodedAudio> {
+	// The library writes every error it meets to console.error, on top of returning it. A damaged upload is refused,
+	// and the log has no line for a refused request: so it is quiet for the call, which does all its work before it
+	// returns (the promise is settled already)
+	const error = console.error;
+	console.error = () => {};
+	let decoding: Promise<FLACDecodedAudio>;
+	try {
+		decoding = decoder.decodeFrames([frame]);
+	} finally {
+		console.error = error;
+	}
+	const decoded = await decoding;
+	// The count too: frames() hands over one whole frame each time, and libFLAC decodes one frame a call. If a piece
+	// ever held a part of a frame, or two, libFLAC would wait for the rest, or fall a frame behind, and say nothing
+	const whole =
+		decoded.errors.length === 0 &&
+		decoded.samplesDecoded === samples &&
+		(samples === 0 || (decoded.channelData.length === channels && decoded.bitDepth === bits));
+	if (!whole) throw new FlacError(BROKEN);
+	return decoded;
 }

@@ -14,6 +14,7 @@
 // once.
 
 import { Worker } from 'node:worker_threads';
+import { AudioError } from './audio.ts';
 import { LANGUAGES, type Audio, type Engine, type TranscribeOptions } from './types.ts';
 import type { Answer, Request } from './slot.ts';
 import type { WorkerData } from './worker.ts';
@@ -120,6 +121,7 @@ export async function loadEngine(
 					// after this, with the slot free
 					if (clip.signal?.aborted) clip.reject(abortReason(clip.signal));
 					else if (answer.type === 'text') clip.resolve(answer.text);
+					else if (answer.type === 'refused') clip.reject(new AudioError(answer.message));
 					else clip.reject(new Error(`transcription failed: ${answer.message}`));
 					if (!closed) free(slot);
 				}

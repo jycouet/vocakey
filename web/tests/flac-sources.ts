@@ -1,6 +1,7 @@
 // What each FLAC fixture in tests/fixtures/flac/ was encoded from, made again here sample for sample, so that
-// flac.test.ts holds each file's decoding to the samples it was made of. scripts/flac-fixtures.ts writes these as
-// WAV files and encodes them (ffmpeg, and the device's own encoder); run it again if a source changes.
+// flac.test.ts holds each file's decoding to the samples it was made of, and to what the WAV of them gives.
+// scripts/flac-fixtures.ts writes these as WAV files and encodes them (ffmpeg, and the device's own encoder); run it
+// again if a source changes.
 //
 // Real speech, so that the encoders choose what they would for a recording: the first 0.75 s of two of the engine's
 // fixtures (tests/stt/fixtures), as their 16-bit samples.
@@ -24,7 +25,7 @@ function speech(file: string): Int32Array {
 
 export interface Source {
 	rate: number;
-	bits: 16 | 24;
+	bits: 8 | 16 | 24;
 	/** each channel's samples, as integers at `bits` */
 	channels: Int32Array[];
 }
@@ -71,7 +72,7 @@ export const FLAC_FILES: Array<{ file: string; source: string; encoder: 'device'
 	{ file: '11025.flac', source: 'mono-11025', encoder: [] }
 ];
 
-/** A source as a PCM WAV file. */
+/** A source as a PCM WAV file: 8-bit samples unsigned, as WAV keeps them. */
 export function sourceWav(source: Source): Uint8Array {
 	const width = source.bits / 8;
 	const channels = source.channels.length;
@@ -96,7 +97,8 @@ export function sourceWav(source: Source): Uint8Array {
 	for (let i = 0; i < frames; i++) {
 		for (const channel of source.channels) {
 			const v = channel[i];
-			if (width === 2) view.setInt16(at, v, true);
+			if (width === 1) view.setUint8(at, v + 128);
+			else if (width === 2) view.setInt16(at, v, true);
 			else {
 				view.setUint16(at, v & 0xffff, true);
 				view.setInt8(at + 2, v >> 16);

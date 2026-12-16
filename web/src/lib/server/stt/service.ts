@@ -28,7 +28,9 @@
 //    an answer nobody will read. A job that is given up is still a job, in its slot and counted for its address,
 //    until the engine has let go of it (some seconds at most, engine.ts): the next job starts when the slot is
 //    really free.
-// 7. Its turn comes, and it is transcribed. A job that has started and still has its client runs to its end.
+// 7. Its turn comes, and it is transcribed. A job that has started and still has its client runs to its end. A FLAC
+//    is decoded only now, on the engine's thread, and one that turns out to be damaged is a 400 then, as one whose
+//    header is.
 //
 // Nothing of a request is kept. The recording lives in this module's memory until its job ends; the transcript goes
 // into the response and nowhere else; an address is remembered only while it has a request in flight. The log gets
@@ -374,6 +376,8 @@ export class SttService {
 		} catch (error) {
 			// Given up, because the client went away or the server is stopping: not a failure, and nothing to log
 			if (job.signal.aborted || this.#stopping) outcome = busy();
+			// A recording that turned out to be damaged when it was decoded: the client's, and refused as at step 4
+			else if (error instanceof AudioError) outcome = badRequest(error.message, 'unsupported_audio');
 			else {
 				this.#log(`stt: a transcription failed: ${firstLine(error)}`);
 				outcome = failed();

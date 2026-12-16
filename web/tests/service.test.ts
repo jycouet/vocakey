@@ -325,6 +325,20 @@ describe('errors', () => {
 		expect(seen).toEqual([12000]);
 	});
 
+	test('a FLAC whose frames turn out damaged when the engine decodes it: 400, and no line in the log', async () => {
+		const { s } = await start();
+		const flac = new Uint8Array(fs.readFileSync(path.join(FLAC_FIXTURES, 'device.flac')));
+		// Its header is whole, so it is let in; one byte of its last frame is not
+		flac[flac.length - 50] ^= 0x40;
+		expect(await errorOf(await s.handle(formRequest(flac, {}, { filename: 'audio.flac' }), 'a'))).toEqual({
+			status: 400,
+			message: 'The FLAC file is damaged.',
+			type: 'invalid_request_error',
+			code: 'unsupported_audio'
+		});
+		expect(logs).toEqual([]);
+	});
+
 	test('a FLAC too long by what its header says: 413, and nothing decoded', async () => {
 		const { s, engine } = await start();
 		// The device's file, its sample count raised to 121 s: STREAMINFO's last 4 bytes of the count
