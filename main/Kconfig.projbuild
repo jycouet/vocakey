@@ -120,12 +120,13 @@ menu "VocaKey"
         bool "Upload as FLAC to the VocaKey server and OpenAI"
         default y
         help
-            Lossless: the same samples in about half the bytes (42 to 60 %
-            of the WAV for speech), which a slow or lossy Wi-Fi link sends in
-            about half the time. Encoded as it is sent, in HTTP chunks, at
-            about N ms per second of audio. Only to the two services known to
-            take it, by their host; every other endpoint gets the WAV, with
-            its length up front, as before. See core/sttfmt.h.
+            Lossless: the same samples in about 60 % of the bytes for speech,
+            which a slow or lossy Wi-Fi link sends in about 60 % of the time.
+            Encoded as it is sent, in HTTP chunks: 9 ms per second of audio
+            at 240 MHz alone, 12 to 13 inside an upload, overlapped with the
+            sending. Only to the two services known to take it, by their
+            host; every other endpoint gets the WAV, with its length up
+            front, as before. See core/sttfmt.h.
 
     config VOCAKEY_HID_DELAY_MS
         int "Delay before installing TinyUSB (debug)"

@@ -183,21 +183,68 @@ static void put_utf8(bits_t *w, uint32_t v)
     }
 }
 
-/* Sample i's residual after the fixed predictor of `order` (9.2.5.1). */
-static inline int32_t residual(const int16_t *x, size_t i, unsigned order)
-{
-    switch (order) {
-    case 0: return x[i];
-    case 1: return (int32_t)x[i] - x[i - 1];
-    case 2: return (int32_t)x[i] - 2 * (int32_t)x[i - 1] + x[i - 2];
-    case 3: return (int32_t)x[i] - 3 * (int32_t)x[i - 1] + 3 * (int32_t)x[i - 2] - x[i - 3];
-    default:
-        return (int32_t)x[i] - 4 * (int32_t)x[i - 1] + 6 * (int32_t)x[i - 2] - 4 * (int32_t)x[i - 3] + x[i - 4];
-    }
-}
-
 /* Signed to the unsigned Rice codes (9.2.7.1): 0, -1, 1, -2 ... -> 0, 1, 2, 3 ... */
 static inline uint32_t fold(int32_t e) { return ((uint32_t)e << 1) ^ (uint32_t)(e >> 31); }
+
+static inline uint32_t mag(int32_t e) { return (uint32_t)(e < 0 ? -e : e); }
+
+/* The fixed predictor whose residual is smallest (9.2.5.1), over the samples
+ * every order predicts (from the fifth). Each order's residual is the
+ * difference of the one below it from one sample to the next, so one pass
+ * makes all five, as libFLAC does. Their sums fit 32 bits: 16 times full
+ * scale at most (2^19), times 4092. */
+static unsigned best_order(const int16_t *x, uint32_t n)
+{
+    int32_t d0 = x[3], d1 = x[3] - x[2], d2 = d1 - (x[2] - x[1]), d3 = d2 - ((x[2] - x[1]) - (x[1] - x[0]));
+    uint32_t s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0;
+    for (uint32_t i = 4; i < n; i++) {
+        const int32_t e0 = x[i], e1 = e0 - d0, e2 = e1 - d1, e3 = e2 - d2, e4 = e3 - d3;
+        s0 += mag(e0), s1 += mag(e1), s2 += mag(e2), s3 += mag(e3), s4 += mag(e4);
+        d0 = e0, d1 = e1, d2 = e2, d3 = e3;
+    }
+    const uint32_t sum[5] = {s0, s1, s2, s3, s4};
+    unsigned order = 0;
+    for (unsigned o = 1; o <= 4; o++) {
+        if (sum[o] < sum[order]) {
+            order = o;
+        }
+    }
+    return order;
+}
+
+/* The residual after `order` into u[order..n), folded, and its sum in each
+ * of `parts` equal partitions into psum (the first without the warm-up). */
+static void residual(const int16_t *x, uint32_t n, unsigned order, uint32_t *u, uint32_t parts, uint64_t *psum)
+{
+    const uint32_t size = n / parts;
+    uint32_t i = order;
+    for (uint32_t p = 0; p < parts; p++) {
+        uint32_t s = 0; /* at most 64 values of 2^20, or one partition under 4096 */
+        const uint32_t end = (p + 1) * size;
+        switch (order) {
+        case 0:
+            for (; i < end; i++) s += u[i] = fold(x[i]);
+            break;
+        case 1:
+            for (; i < end; i++) s += u[i] = fold((int32_t)x[i] - x[i - 1]);
+            break;
+        case 2:
+            for (; i < end; i++) s += u[i] = fold((int32_t)x[i] - 2 * (int32_t)x[i - 1] + x[i - 2]);
+            break;
+        case 3:
+            for (; i < end; i++) {
+                s += u[i] = fold((int32_t)x[i] - 3 * ((int32_t)x[i - 1] - x[i - 2]) - x[i - 3]);
+            }
+            break;
+        default:
+            for (; i < end; i++) {
+                s += u[i] = fold((int32_t)x[i] - 4 * ((int32_t)x[i - 1] + x[i - 3]) + 6 * (int32_t)x[i - 2] + x[i - 4]);
+            }
+            break;
+        }
+        psum[p] = s;
+    }
+}
 
 /* The Rice parameter for m values summing to `sum`, and the bits they then
  * take, estimated as libFLAC does: (k + 1) bits each, and the sum shifted
@@ -245,9 +292,9 @@ static inline void put_rice(bits_t *w, uint32_t u, unsigned k)
     }
 }
 
-/* The fixed predictor's subframe at `order`, its residual in 2^porder
- * partitions with their parameters (9.2.5, 9.2.7). */
-static void put_fixed(bits_t *w, const int16_t *x, uint32_t n, unsigned order, unsigned porder,
+/* The fixed predictor's subframe at `order`, its residual (u, folded) in
+ * 2^porder partitions with their parameters (9.2.5, 9.2.7). */
+static void put_fixed(bits_t *w, const int16_t *x, const uint32_t *u, uint32_t n, unsigned order, unsigned porder,
                       const uint8_t *params)
 {
     put(w, (0x08 | order) << 1, 8); /* 0, type 001xxx, no wasted bits */
@@ -262,7 +309,7 @@ static void put_fixed(bits_t *w, const int16_t *x, uint32_t n, unsigned order, u
         const unsigned k = params[p];
         put(w, k, 4);
         for (const uint32_t end = (p + 1) * part; i < end; i++) {
-            put_rice(w, fold(residual(x, i, order)), k);
+            put_rice(w, u[i], k);
         }
     }
 }
@@ -305,36 +352,16 @@ size_t flacenc_frame(flacenc_t *e, const int16_t *pcm, uint8_t *out, size_t cap)
         put(&w, 0, 8);
         put(&w, (uint16_t)x[0], 16);
     } else if (n > 4) {
-        /* The predictor whose residual is smallest, over the samples every
-         * order predicts (from the fifth). */
-        uint64_t sum[5] = {0};
-        for (uint32_t i = 4; i < n; i++) {
-            for (unsigned o = 0; o <= 4; o++) {
-                const int32_t r = residual(x, i, o);
-                sum[o] += (uint32_t)(r < 0 ? -r : r);
-            }
-        }
-        for (unsigned o = 1; o <= 4; o++) {
-            if (sum[o] < sum[order]) {
-                order = o;
-            }
-        }
+        order = best_order(x, n);
 
-        /* Its residual's sums in the most partitions allowed: n splits into
-         * them evenly, and the first holds more than the warm-up. */
+        /* Its residual, and the sums in the most partitions allowed: n splits
+         * into them evenly, and the first holds more than the warm-up. */
         unsigned top = 0;
         while (top < FLACENC_MAX_PORDER && (n % (2u << top)) == 0 && (n >> (top + 1)) > order) {
             top++;
         }
         uint64_t psum[1u << FLACENC_MAX_PORDER];
-        const uint32_t part = n >> top;
-        for (uint32_t p = 0, i = order; p < (1u << top); p++) {
-            uint64_t s = 0;
-            for (const uint32_t end = (p + 1) * part; i < end; i++) {
-                s += fold(residual(x, i, order));
-            }
-            psum[p] = s;
-        }
+        residual(x, n, order, e->u, 1u << top, psum);
         /* Each partition order from the most down, merging pairs; the
          * cheapest by the estimate wins. */
         uint64_t best = UINT64_MAX;
@@ -368,7 +395,7 @@ size_t flacenc_frame(flacenc_t *e, const int16_t *pcm, uint8_t *out, size_t cap)
          * the estimate can be a little off. */
         bits_t try = w;
         try.cap = head + 2 * (size_t)n;
-        put_fixed(&try, x, n, order, porder, params);
+        put_fixed(&try, x, e->u, n, order, porder, params);
         if (!try.over) {
             w     = try;
             w.cap = cap;

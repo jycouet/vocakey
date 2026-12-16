@@ -17,8 +17,8 @@
  *
  * Pure: host-tested (test/host/test_flacenc.c), decoded there by ffmpeg when
  * it is installed (flac_interop.py), and by the VocaKey server's decoder
- * (web/src/lib/server/stt/flac.ts). State is the caller's, and small; the
- * encoder needs no scratch and almost no stack. */
+ * (web/src/lib/server/stt/flac.ts). State is the caller's (flacenc_t, 16 KB);
+ * the encoder allocates nothing and takes under 1 KB of stack. */
 #pragma once
 
 #include <stdbool.h>
@@ -32,12 +32,15 @@
  * they are (2 each), and its CRC-16 (2). */
 #define FLACENC_FRAME_MAX(n) (2 * (size_t)(n) + 19)
 
+/* 16 KB, nearly all of it the frame's residual: the caller keeps it in
+ * PSRAM on the device. */
 typedef struct {
     uint32_t rate;   /* samples a second */
     uint32_t total;  /* in the stream */
     uint32_t done;   /* encoded so far */
     uint32_t frame;  /* the next frame's number */
     uint32_t block;  /* samples per frame: FLACENC_BLOCK, or the whole stream if shorter */
+    uint32_t u[FLACENC_BLOCK]; /* the frame's residual, folded: worked out once, written once */
 } flacenc_t;
 
 /* Starts a stream of `total` samples at `rate` and writes its header,

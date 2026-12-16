@@ -16,3 +16,7 @@ idf_component_register(
 # Xtensa, and -mno-target-align. With them the level stage took 209 ms for a 30 s clip instead of 181; the two
 # negations give back the -O2 code byte for byte.
 set_source_files_properties("cleanup.c" PROPERTIES COMPILE_OPTIONS "-O2;-fno-reorder-blocks;-mtarget-align")
+
+# The FLAC encoder runs over every sample of an upload that goes as FLAC, as the upload is sent: -O2 too, for the same
+# reason and with the same two negations (main/stt_client.c, core/flacenc.h).
+set_source_files_properties("flacenc.c" PROPERTIES COMPILE_OPTIONS "-O2;-fno-reorder-blocks;-mtarget-align")

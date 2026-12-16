@@ -51,10 +51,11 @@ static char *s_transcript; /* that text after textnorm_clean() */
  * data, its CRLF. The data is a FLAC frame (8 KB at most), after the
  * stream's header in the first chunk; the last chunk also carries the form's
  * end, and then the zero-length chunk that ends the body. PSRAM, beside the
- * buffers above. */
+ * buffers above, as is the encoder's state (its frame's residual). */
 #define CHUNK_HEAD 8 /* "%x\r\n" for a chunk under 16 MB */
 #define CHUNK_CAP  (CHUNK_HEAD + FLACENC_HEADER_SIZE + FLACENC_FRAME_MAX(FLACENC_BLOCK) + MULTIPART_EPILOGUE_CAP + 7)
 static uint8_t *s_chunk;
+static flacenc_t *s_enc; /* the encoder's state, 16 KB: PSRAM too */
 #if CONFIG_VOCAKEY_UPLOAD_FLAC
 #define UPLOAD_FLAC true
 #else
@@ -286,22 +287,21 @@ static size_t send_flac(esp_http_client_handle_t c, const multipart_t *mp, int64
     const uint32_t n = (uint32_t)((s_wav_len - WAV_HEADER_SIZE) / sizeof(int16_t));
     const uint32_t rate = s_wav[24] | s_wav[25] << 8 | s_wav[26] << 16 | (uint32_t)s_wav[27] << 24;
     uint8_t *const data = s_chunk + CHUNK_HEAD;
-    flacenc_t enc;
     size_t len = FLACENC_HEADER_SIZE, sent = 0;
     *encode_us = 0;
-    if (!flacenc_begin(&enc, rate, n, data)) {
+    if (!flacenc_begin(s_enc, rate, n, data)) {
         return 0;
     }
     for (;;) {
         const int64_t t0 = esp_timer_get_time();
-        const size_t k = flacenc_frame(&enc, pcm, data + len, FLACENC_FRAME_MAX(FLACENC_BLOCK));
+        const size_t k = flacenc_frame(s_enc, pcm, data + len, FLACENC_FRAME_MAX(FLACENC_BLOCK));
         *encode_us += esp_timer_get_time() - t0;
         if (k == 0) {
             return 0; /* cannot happen: the room is always enough */
         }
         len += k;
         sent += len;
-        const bool last = flacenc_next(&enc) == 0;
+        const bool last = flacenc_next(s_enc) == 0;
         if (last) {
             memcpy(data + len, mp->epilogue, mp->epilogue_len);
             len += mp->epilogue_len;
@@ -592,14 +592,19 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
         return ESP_ERR_INVALID_ARG;
     }
     if (s_transcript == NULL) {
-        /* The profile first: an allocation is aligned for it */
-        char *buf = heap_caps_calloc(
-            1, sizeof(stt_profile_t) + STT_TRANSCRIPT_CAP + RAW_CAP + CONFIG_STT_URL_CAP + CHUNK_CAP,
-            MALLOC_CAP_SPIRAM);
+        /* The encoder and the profile first: an allocation is aligned for
+         * them, and the encoder's size is a multiple of 4 */
+        _Static_assert(sizeof(flacenc_t) % 4 == 0, "the profile follows the encoder");
+        char *buf = heap_caps_calloc(1,
+                                     sizeof(flacenc_t) + sizeof(stt_profile_t) + STT_TRANSCRIPT_CAP + RAW_CAP +
+                                         CONFIG_STT_URL_CAP + CHUNK_CAP,
+                                     MALLOC_CAP_SPIRAM);
         if (buf == NULL) {
             snprintf(s_error, sizeof(s_error), "Out of memory");
             return ESP_ERR_NO_MEM;
         }
+        s_enc        = (flacenc_t *)buf;
+        buf         += sizeof(flacenc_t);
         s_prof       = (stt_profile_t *)buf;
         buf         += sizeof(stt_profile_t);
         s_transcript = buf;
