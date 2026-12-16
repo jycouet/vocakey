@@ -5,10 +5,13 @@
 
 #include "app_sm.h"
 #include "config_store.h"
+#include "core/flacenc.h"
 #include "core/multipart.h"
+#include "core/sttfmt.h"
 #include "core/sttresp.h"
 #include "core/textnorm.h"
 #include "core/vkserver.h"
+#include "core/wav.h"
 #include "esp_check.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -42,6 +45,21 @@ static const char *TAG = "stt";
 #define RAW_CAP (4 * STT_TRANSCRIPT_CAP)
 static char *s_raw;        /* the response body as received, then its "text" */
 static char *s_transcript; /* that text after textnorm_clean() */
+
+/* A FLAC upload goes out as it is encoded, one HTTP chunk at a time
+ * (core/sttfmt.h), each built here in place: the chunk's size line, the
+ * data, its CRLF. The data is a FLAC frame (8 KB at most), after the
+ * stream's header in the first chunk; the last chunk also carries the form's
+ * end, and then the zero-length chunk that ends the body. PSRAM, beside the
+ * buffers above. */
+#define CHUNK_HEAD 8 /* "%x\r\n" for a chunk under 16 MB */
+#define CHUNK_CAP  (CHUNK_HEAD + FLACENC_HEADER_SIZE + FLACENC_FRAME_MAX(FLACENC_BLOCK) + MULTIPART_EPILOGUE_CAP + 7)
+static uint8_t *s_chunk;
+#if CONFIG_VOCAKEY_UPLOAD_FLAC
+#define UPLOAD_FLAC true
+#else
+#define UPLOAD_FLAC false
+#endif
 static char s_error[64];
 static volatile bool s_abort;
 /* A request's task is alive, from stt_start() until it has let go of the
@@ -67,6 +85,7 @@ static const char *s_language;
 static bool s_insecure;
 static const uint8_t *s_wav;
 static size_t s_wav_len;
+static sttfmt_t s_fmt; /* what the clip goes out as */
 
 /* TLS session resumption. A full TLS 1.2 handshake with api.openai.com takes
  * about 1.35 s on this board: ECDHE, and the certificate chain's
@@ -96,8 +115,10 @@ static bool s_tls_resumable; /* s_tls holds a session from a request that succee
  * goes to s_bench_result, and nothing reaches the state machine. */
 static volatile bool s_bench;
 static volatile app_event_t s_bench_result = EV_NONE;
+static bool s_bench_wav; /* `stt format wav`: every upload as WAV, to compare */
 bool stt_busy(void) { return s_busy; }
 app_event_t stt_bench_result(void) { return s_bench_result; }
+void stt_bench_force_wav(bool on) { s_bench_wav = on; }
 
 /* Where a request's outcome goes: the state machine, or the bench. */
 static void report(app_event_t ev)
@@ -234,6 +255,67 @@ static bool write_all(esp_http_client_handle_t c, const void *data, size_t len)
     return true;
 }
 
+/* One HTTP chunk of `len` bytes at `data`, which is inside s_chunk with
+ * CHUNK_HEAD bytes free before it and room after it for the CRLF, and for the
+ * body's last chunk when `last`. One write, so one TLS record per 4 KB. */
+static bool write_chunk(esp_http_client_handle_t c, uint8_t *data, size_t len, bool last)
+{
+    char head[CHUNK_HEAD + 1];
+    const int h = snprintf(head, sizeof(head), "%x\r\n", (unsigned)len);
+    if (h <= 0 || h > CHUNK_HEAD) {
+        return false;
+    }
+    uint8_t *start = data - h;
+    memcpy(start, head, (size_t)h);
+    size_t end = len;
+    memcpy(data + end, "\r\n", 2);
+    end += 2;
+    if (last) {
+        memcpy(data + end, "0\r\n\r\n", 5);
+        end += 5;
+    }
+    return write_all(c, start, (size_t)h + end);
+}
+
+/* The clip as FLAC, each frame sent as soon as it is encoded, then the
+ * form's end and the body's. The FLAC's length, 0 if anything failed; the
+ * time spent encoding into *encode_us. */
+static size_t send_flac(esp_http_client_handle_t c, const multipart_t *mp, int64_t *encode_us)
+{
+    const int16_t *pcm = (const int16_t *)(s_wav + WAV_HEADER_SIZE);
+    const uint32_t n = (uint32_t)((s_wav_len - WAV_HEADER_SIZE) / sizeof(int16_t));
+    const uint32_t rate = s_wav[24] | s_wav[25] << 8 | s_wav[26] << 16 | (uint32_t)s_wav[27] << 24;
+    uint8_t *const data = s_chunk + CHUNK_HEAD;
+    flacenc_t enc;
+    size_t len = FLACENC_HEADER_SIZE, sent = 0;
+    *encode_us = 0;
+    if (!flacenc_begin(&enc, rate, n, data)) {
+        return 0;
+    }
+    for (;;) {
+        const int64_t t0 = esp_timer_get_time();
+        const size_t k = flacenc_frame(&enc, pcm, data + len, FLACENC_FRAME_MAX(FLACENC_BLOCK));
+        *encode_us += esp_timer_get_time() - t0;
+        if (k == 0) {
+            return 0; /* cannot happen: the room is always enough */
+        }
+        len += k;
+        sent += len;
+        const bool last = flacenc_next(&enc) == 0;
+        if (last) {
+            memcpy(data + len, mp->epilogue, mp->epilogue_len);
+            len += mp->epilogue_len;
+        }
+        if (!write_chunk(c, data, len, last)) {
+            return 0;
+        }
+        if (last) {
+            return sent;
+        }
+        len = 0;
+    }
+}
+
 /* Until stt_body_ready(), looking for an abort every 100 ms. The caller
  * levels the clip meanwhile, a second or two at most for the longest one;
  * the cap is only for a caller that never says, so that a request cannot
@@ -273,9 +355,11 @@ static void stt_task(void *arg)
              (unsigned long)esp_random());
 
     multipart_t mp;
-    /* json: OpenAI's gpt-4o transcribe models accept nothing else. */
-    if (!multipart_build(&mp, boundary, s_model, "json",
-                         s_language[0] ? s_language : NULL, "audio.wav", s_wav_len)) {
+    const bool flac = s_fmt == STTFMT_FLAC;
+    /* json: OpenAI's gpt-4o transcribe models accept nothing else. A FLAC
+     * file's length is not known yet, and not needed: the WAV's stands in. */
+    if (!multipart_build(&mp, boundary, s_model, "json", s_language[0] ? s_language : NULL,
+                         sttfmt_filename(s_fmt), sttfmt_mime(s_fmt), s_wav_len)) {
         fail("Request too large");
         tls_drop();
         finish();
@@ -338,14 +422,20 @@ static void stt_task(void *arg)
     esp_http_client_set_header(c, "Content-Type", mp.content_type);
     bool succeeded = false, kept = false;
 
-    ESP_LOGI(TAG, "POST %u bytes of audio to %s using %s (%u total)%s", (unsigned)s_wav_len,
-             s_url, s_model, (unsigned)mp.content_length, resuming ? ", resuming TLS" : "");
+    if (flac) {
+        ESP_LOGI(TAG, "POST %u bytes of audio to %s using %s (as FLAC, chunked)%s", (unsigned)s_wav_len, s_url,
+                 s_model, resuming ? ", resuming TLS" : "");
+    } else {
+        ESP_LOGI(TAG, "POST %u bytes of audio to %s using %s (%u total)%s", (unsigned)s_wav_len, s_url, s_model,
+                 (unsigned)mp.content_length, resuming ? ", resuming TLS" : "");
+    }
 
     /* Where the time goes, for the log (test/device/README.md): DNS, TCP and
      * TLS; then the wait for the levelling, which runs meanwhile; then the
      * body as handed to lwIP, with its rate; then from there to the answer. */
     const int64_t t_open = esp_timer_get_time();
-    esp_err_t err = esp_http_client_open(c, (int)mp.content_length);
+    /* -1: Transfer-Encoding: chunked */
+    esp_err_t err = esp_http_client_open(c, flac ? -1 : (int)mp.content_length);
     const int64_t t_conn = esp_timer_get_time();
     if (err != ESP_OK) {
         /* Almost always Wi-Fi or DNS, but a certificate the bundle does not
@@ -373,12 +463,27 @@ static void stt_task(void *arg)
     /* Nothing above read the clip. Its audio goes out only once the caller
      * has finished levelling it, on the other core, while this one
      * connected. */
-    if (!write_all(c, mp.preamble, mp.preamble_len) || !wait_for_body()) {
+    bool wrote;
+    if (flac) {
+        memcpy(s_chunk + CHUNK_HEAD, mp.preamble, mp.preamble_len);
+        wrote = write_chunk(c, s_chunk + CHUNK_HEAD, mp.preamble_len, false);
+    } else {
+        wrote = write_all(c, mp.preamble, mp.preamble_len);
+    }
+    if (!wrote || !wait_for_body()) {
         fail(s_abort ? "Cancelled" : "Upload failed");
         goto done;
     }
     const int64_t t_body = esp_timer_get_time();
-    if (!write_all(c, s_wav, s_wav_len) || !write_all(c, mp.epilogue, mp.epilogue_len)) {
+    size_t body_len = s_wav_len; /* the file's bytes */
+    int64_t encode_us = 0;
+    if (flac) {
+        body_len = send_flac(c, &mp, &encode_us);
+        wrote    = body_len > 0;
+    } else {
+        wrote = write_all(c, s_wav, s_wav_len) && write_all(c, mp.epilogue, mp.epilogue_len);
+    }
+    if (!wrote) {
         fail(s_abort ? "Cancelled" : "Upload failed");
         goto done;
     }
@@ -411,10 +516,17 @@ static void stt_task(void *arg)
 
     const int n = esp_http_client_read_response(c, s_raw, RAW_CAP - 1);
     const int64_t t_done = esp_timer_get_time();
-    ESP_LOGI(TAG, "timing: connect %d ms, waited for levelling %d ms, body %d ms (%d KB/s), answer %d ms, total %d ms",
+    /* For FLAC, KB/s is of the FLAC's bytes, and the line ends with how many
+     * of them for how many of the WAV's, and what encoding them took. */
+    char how[64] = "";
+    if (flac) {
+        snprintf(how, sizeof(how), ", FLAC %u of %u bytes (%u %%), encoded in %d ms", (unsigned)body_len,
+                 (unsigned)s_wav_len, (unsigned)(body_len * 100 / s_wav_len), (int)(encode_us / 1000));
+    }
+    ESP_LOGI(TAG, "timing: connect %d ms, waited for levelling %d ms, body %d ms (%d KB/s), answer %d ms, total %d ms%s",
              (int)((t_conn - t_open) / 1000), (int)((t_body - t_conn) / 1000), (int)((t_sent - t_body) / 1000),
-             (int)(t_sent > t_body ? (int64_t)s_wav_len * 1000 / (t_sent - t_body) : 0),
-             (int)((t_done - t_sent) / 1000), (int)((t_done - t_start) / 1000));
+             (int)(t_sent > t_body ? (int64_t)body_len * 1000 / (t_sent - t_body) : 0),
+             (int)((t_done - t_sent) / 1000), (int)((t_done - t_start) / 1000), how);
     if (n < 0) {
         fail("Truncated response");
         goto done;
@@ -481,8 +593,9 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
     }
     if (s_transcript == NULL) {
         /* The profile first: an allocation is aligned for it */
-        char *buf = heap_caps_calloc(1, sizeof(stt_profile_t) + STT_TRANSCRIPT_CAP + RAW_CAP + CONFIG_STT_URL_CAP,
-                                     MALLOC_CAP_SPIRAM);
+        char *buf = heap_caps_calloc(
+            1, sizeof(stt_profile_t) + STT_TRANSCRIPT_CAP + RAW_CAP + CONFIG_STT_URL_CAP + CHUNK_CAP,
+            MALLOC_CAP_SPIRAM);
         if (buf == NULL) {
             snprintf(s_error, sizeof(s_error), "Out of memory");
             return ESP_ERR_NO_MEM;
@@ -492,6 +605,7 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
         s_transcript = buf;
         s_raw        = buf + STT_TRANSCRIPT_CAP;
         s_tls_url    = s_raw + RAW_CAP;
+        s_chunk      = (uint8_t *)s_tls_url + CONFIG_STT_URL_CAP;
     }
 
     if (s_busy) {
@@ -523,9 +637,15 @@ static esp_err_t start_request(const app_config_t *config, const uint8_t *wav, s
     s_insecure = vkserver_any_cert(s_url, s_prof->insecure);
     s_wav     = wav;
     s_wav_len = wav_len;
+    /* FLAC where the service takes it, for a clip as audio_capture.c makes
+     * it: its 44-byte header, then at least FLAC's 16 samples */
+    s_fmt = wav_len >= WAV_HEADER_SIZE + 16 * sizeof(int16_t) ? sttfmt_for(s_url, UPLOAD_FLAC) : STTFMT_WAV;
 #if PERF_HARNESS
     s_bench        = bench;
     s_bench_result = EV_NONE;
+    if (bench && s_bench_wav) {
+        s_fmt = STTFMT_WAV;
+    }
 #endif
 
     /* Core 0, next to Wi-Fi and lwIP. 8 KB: the mbedTLS handshake is

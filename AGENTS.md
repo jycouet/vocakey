@@ -184,7 +184,10 @@ root. A patch that stops applying fails the build and names itself.
    5 ms, on the beeper's or the capture task, never on Halo's frame task. Whether the path should be up is
    `core/audiopath.c`'s answer. `docs/hardware.md` has what stays on and why, measured.
 2. `stt_client.c` streams a multipart body (`core/wav.c`, `core/multipart.c`) straight from PSRAM without copying.
-   It asks for `response_format=json` (OpenAI's gpt-4o transcribe models accept nothing else), and
+   To the VocaKey server and to OpenAI (by their hosts, `core/sttfmt.h`) the clip goes as FLAC (`core/flacenc.c`:
+   lossless, about half the bytes), encoded frame by frame as it is sent, in HTTP chunks; every other endpoint gets
+   the WAV with its Content-Length, as some local servers take nothing else (`CONFIG_VOCAKEY_UPLOAD_FLAC` turns FLAC
+   off). It asks for `response_format=json` (OpenAI's gpt-4o transcribe models accept nothing else), and
    `core/sttresp.c` takes the `text` member out of the answer; a plain-text answer is taken as is.
 3. `hid_kbd_type()` runs `core/textnorm.c`, then `core/keymap*.c` (codepoint to HID step sequence; dead keys take
    two steps), then `core/typeplan.c` (press/release framing). `test_typesnap` freezes the exact reports this path

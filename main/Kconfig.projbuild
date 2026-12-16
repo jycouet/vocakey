@@ -116,6 +116,17 @@ menu "VocaKey"
             worse. Takes about 5 ms per second of speech.
             See components/core/include/core/cleanup.h.
 
+    config VOCAKEY_UPLOAD_FLAC
+        bool "Upload as FLAC to the VocaKey server and OpenAI"
+        default y
+        help
+            Lossless: the same samples in about half the bytes (42 to 60 %
+            of the WAV for speech), which a slow or lossy Wi-Fi link sends in
+            about half the time. Encoded as it is sent, in HTTP chunks, at
+            about N ms per second of audio. Only to the two services known to
+            take it, by their host; every other endpoint gets the WAV, with
+            its length up front, as before. See core/sttfmt.h.
+
     config VOCAKEY_HID_DELAY_MS
         int "Delay before installing TinyUSB (debug)"
         default 0
