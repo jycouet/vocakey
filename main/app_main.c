@@ -65,6 +65,10 @@ void app_main(void)
 
     vTaskDelay(pdMS_TO_TICKS(POWER_SETTLE_MS));
 
+    /* Plugged in while it was switched off, the board stays off (pmic.h).
+     * Before the screen, which would light: this does not return if so. */
+    pmic_stay_off();
+
     /* NVS before anything else: the screen reads its brightness from it for
      * the very first frame, and Wi-Fi and Bluetooth keep their state there. */
     esp_err_t nvs = nvs_flash_init();

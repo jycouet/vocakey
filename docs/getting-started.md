@@ -109,6 +109,10 @@ Under **Ready**, the screen says how VocaKey types: **USB keyboard** or
 
 Good to know:
 
+- If VocaKey is switched off, plugging it in only charges it. Press PWR to
+  switch it on. Without a battery, it starts when you plug it in.
+- While it is plugged in, the screen dims when you leave it alone, but never
+  goes dark.
 - Once a computer is paired over Bluetooth, VocaKey types over Bluetooth only,
   even with the cable plugged in. To type over the cable again, switch
   Bluetooth off on that Bluetooth screen.

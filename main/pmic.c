@@ -1,9 +1,14 @@
 #include "pmic.h"
 
 #include "board.h"
+#include "core/stayoff.h"
 #include "driver/i2c_master.h"
+#include "esp_app_desc.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "pmic";
 
@@ -16,6 +21,8 @@ static const char *TAG = "pmic";
 #define REG_STATUS2   0x01
 #define REG_CHIP_ID   0x03
 #define REG_NOTE      0x04 /* DATA_BUFFER 0: a byte the chip only keeps (pmic_note()) */
+#define REG_RAN       0x05 /* DATA_BUFFER 1, another: which firmware ran last (core/stayoff.h) */
+#define REG_COMMON    0x10 /* bit 0: written 1, the chip switches the board off. The other bits stay as they are */
 #define REG_PWRON_STS 0x20
 #define REG_PWROFF_STS 0x21
 #define REG_PWROFF_EN 0x22 /* bit1: holding PWR for OFFLEVEL powers the board off */
@@ -55,6 +62,11 @@ static const char *TAG = "pmic";
 static uint8_t aldo_mv_to_code(uint16_t mv) { return (uint8_t)((mv - 500u) / 100u); }
 static uint16_t aldo_code_to_mv(uint8_t code) { return (uint16_t)(500u + (code & ALDO_VOL_MASK) * 100u); }
 
+static const i2c_device_config_t AXP2101_DEV = {
+    .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+    .device_address  = AXP2101_ADDR,
+    .scl_speed_hz    = 100000,
+};
 static i2c_master_dev_handle_t s_dev;
 
 /* Called twice on purpose: once from app_main() straight after ui_init(),
@@ -82,6 +94,8 @@ static esp_err_t reg_read(uint8_t reg, uint8_t *val)
 }
 
 #define STATUS1_VBUS_GOOD (1u << 5)
+#define STATUS1_BATTERY   (1u << 3)
+#define COMMON_SOFT_OFF   0x01
 
 bool pmic_vbus_present(void)
 {
@@ -194,6 +208,71 @@ uint8_t pmic_note_take(void)
     return note;
 }
 
+static uint8_t own_mark(void)
+{
+    const esp_app_desc_t *app = esp_app_get_description();
+    return stayoff_mark(app->app_elf_sha256, sizeof(app->app_elf_sha256));
+}
+
+static bool chip_known(uint8_t id) { return id == CHIP_ID_A || id == CHIP_ID_B; }
+
+/* The chip looks for a battery once USB power is there, and how long that
+ * takes the datasheet does not say. Only asked when all else says "off". */
+#define BATTERY_LOOKS   7
+#define BATTERY_LOOK_MS 50
+/* From the write to the rails going: milliseconds. Still here after this, the
+ * chip did not take it, and the board starts as if it had not been asked. */
+#define SOFT_OFF_WAIT_MS 1000
+
+/* What pmic_stay_off() does once it has the chip on a bus of its own. */
+static void stay_off(void)
+{
+    uint8_t id = 0, irq0 = 0, status = 0;
+    stayoff_t in = {.power_on = true, .battery = true, .own = own_mark()};
+    if (reg_read_twice(REG_CHIP_ID, &id) != ESP_OK || !chip_known(id) ||
+        reg_read_twice(REG_PWRON_STS, &in.pmic_on) != ESP_OK || reg_read_twice(REG_IRQ_EN0, &irq0) != ESP_OK ||
+        reg_read_twice(REG_RAN, &in.left) != ESP_OK) {
+        return; /* pmic_init() says so if it lasts */
+    }
+    in.switched_on = (irq0 & IRQ_EN0_MARK) != 0;
+    if (!stayoff(&in)) {
+        return;
+    }
+    int looks = 0;
+    do {
+        if (looks > 0) {
+            vTaskDelay(pdMS_TO_TICKS(BATTERY_LOOK_MS));
+        }
+        in.battery = reg_read(REG_STATUS1, &status) == ESP_OK && (status & STATUS1_BATTERY) != 0;
+    } while (!in.battery && ++looks < BATTERY_LOOKS);
+    if (!stayoff(&in)) {
+        ESP_LOGI(TAG, "plugged in while off, and no battery: starting");
+        return;
+    }
+    ESP_LOGW(TAG, "plugged in while off (0x20 = 0x%02X): staying off", in.pmic_on);
+    if (reg_update(REG_COMMON, 0x00, COMMON_SOFT_OFF) == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(SOFT_OFF_WAIT_MS));
+    }
+    ESP_LOGE(TAG, "the chip did not switch the board off; starting");
+}
+
+void pmic_stay_off(void)
+{
+    if (esp_reset_reason() != ESP_RST_POWERON) {
+        return; /* it was on */
+    }
+    i2c_master_bus_handle_t bus;
+    if (board_i2c_early(&bus) != ESP_OK) {
+        return;
+    }
+    if (i2c_master_bus_add_device(bus, &AXP2101_DEV, &s_dev) == ESP_OK) {
+        stay_off();
+        ESP_ERROR_CHECK_WITHOUT_ABORT(i2c_master_bus_rm_device(s_dev));
+    }
+    s_dev = NULL; /* pmic_init() adds the chip to the bus that lasts */
+    ESP_ERROR_CHECK_WITHOUT_ABORT(i2c_del_master_bus(bus));
+}
+
 void pmic_pwr_times(uint16_t *long_ms, uint16_t *off_ms)
 {
     *long_ms = s_pwr_long_ms;
@@ -232,12 +311,7 @@ esp_err_t pmic_init(pmic_status_t *out)
     if (s_dev == NULL) {
         i2c_master_bus_handle_t bus;
         ESP_RETURN_ON_ERROR(board_i2c_bus(&bus), TAG, "no I2C bus");
-        const i2c_device_config_t dev_cfg = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address  = AXP2101_ADDR,
-            .scl_speed_hz    = 100000,
-        };
-        ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus, &dev_cfg, &s_dev), TAG, "add axp2101");
+        ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus, &AXP2101_DEV, &s_dev), TAG, "add axp2101");
     }
 
     uint8_t id = 0;
@@ -245,7 +319,7 @@ esp_err_t pmic_init(pmic_status_t *out)
         ESP_LOGE(TAG, "AXP2101 did not answer at 0x%02X", AXP2101_ADDR);
         return ESP_ERR_NOT_FOUND;
     }
-    if (id != CHIP_ID_A && id != CHIP_ID_B) {
+    if (!chip_known(id)) {
         /* Refuse to write registers on a chip we have not identified. */
         ESP_LOGE(TAG, "unexpected chip id 0x%02X (want 0x%02X or 0x%02X); not writing", id,
                  CHIP_ID_A, CHIP_ID_B);
@@ -276,11 +350,18 @@ esp_err_t pmic_init(pmic_status_t *out)
         }
     }
 
+    /* And that this firmware has run on this chip, for the next power-on to
+     * go by (pmic_stay_off()). Not left, the board starts when it is next
+     * plugged in, as it always did. */
+    if (reg_write_twice(REG_RAN, own_mark()) != ESP_OK) {
+        ESP_LOGW(TAG, "the firmware's mark (0x05) not left with the chip");
+    }
+
     dump_rails("before");
 
     /* Two of the three writes made here to what the chip does (the others
-     * are to what it only keeps: the power-on mark above, and pmic_note()'s
-     * spare byte). ALDO1 = 3.3 V, then enable it. Voltage
+     * are to what it only keeps: the power-on mark and the firmware's, above,
+     * and pmic_note()'s spare byte). ALDO1 = 3.3 V, then enable it. Voltage
      * first, so the rail never comes up at the wrong level. Halo has just
      * switched ALDO1 off (see pmic.h), so "before" shows it off and the enable
      * is a real write on every boot, not a formality. */

@@ -101,6 +101,18 @@ bool pmic_power_sources(uint8_t *on, uint8_t *off, bool *switched_on);
 void pmic_note(uint8_t note);
 uint8_t pmic_note_take(void);
 
+/* Plugged in while it was switched off, the board stays off: if nothing but
+ * the cable switched it on (core/stayoff.h has the rule, and when the board
+ * stays on all the same), this has the chip switch it off again and does not
+ * return. Otherwise it returns, a few milliseconds later, having changed
+ * nothing. Before ui_init(), which lights the screen: it makes the I2C bus
+ * for itself and takes it down again.
+ *
+ * Off this way is off as by holding PWR: the battery charges, PWR switches
+ * the board on, and the next power-on finds "software" as the last power-off
+ * (0x21 bit 1). */
+void pmic_stay_off(void);
+
 #ifdef __cplusplus
 }
 #endif

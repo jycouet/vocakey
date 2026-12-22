@@ -99,12 +99,8 @@ esp_err_t board_i2c_bus(i2c_master_bus_handle_t *out)
     return ESP_OK;
 }
 
-esp_err_t board_i2c_create(void)
+esp_err_t board_i2c_early(i2c_master_bus_handle_t *out)
 {
-    i2c_master_bus_handle_t bus = NULL;
-    if (i2c_master_get_bus_handle(BOARD_I2C_PORT, &bus) == ESP_OK && bus != NULL) {
-        return ESP_OK;
-    }
     /* The same bus the display engine makes: internal pull-ups on, a short
      * glitch filter, each device added at its own speed. */
     const i2c_master_bus_config_t cfg = {
@@ -115,7 +111,16 @@ esp_err_t board_i2c_create(void)
         .glitch_ignore_cnt = 7,
         .flags.enable_internal_pullup = true,
     };
-    ESP_RETURN_ON_ERROR(i2c_new_master_bus(&cfg, &bus), TAG, "create I2C bus");
+    return i2c_new_master_bus(&cfg, out);
+}
+
+esp_err_t board_i2c_create(void)
+{
+    i2c_master_bus_handle_t bus = NULL;
+    if (i2c_master_get_bus_handle(BOARD_I2C_PORT, &bus) == ESP_OK && bus != NULL) {
+        return ESP_OK;
+    }
+    ESP_RETURN_ON_ERROR(board_i2c_early(&bus), TAG, "create I2C bus");
     ESP_LOGW(TAG, "I2C bus %d created here: the display engine did not start", (int)BOARD_I2C_PORT);
     return ESP_OK;
 }
