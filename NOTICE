@@ -71,9 +71,10 @@ Redistributing a binary requires retaining the following attributions.
     https://fontawesome.com/license/free
 
 The website (web/, published at https://vocakey.dev/) shows the firmware's own screens,
-captured from the device, on its 3D model of the board and in its videos. Those
-screens carry the Google Sans Flex glyphs and Font Awesome icons above, under
-the same licences. The site also bundles the following.
+captured from the device, on its 3D model of the board and in its videos, and a
+drawing of the main screen (docs/images/buttons.svg). Those screens carry the
+Google Sans Flex glyphs and Font Awesome icons above, under the same licences.
+The site also bundles the following.
 
   three.js
     Copyright (c) 2010-2026 three.js authors
