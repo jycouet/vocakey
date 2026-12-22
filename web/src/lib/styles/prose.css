@@ -238,6 +238,12 @@
 		0 24px 48px -20px rgb(13 13 12 / 0.45);
 }
 
+/* A drawing (docs/images/): the whole column on a phone, where its labels need it, and less than that on a wide screen */
+.prose img.drawing {
+	width: min(560px, 100%);
+	margin: 1.6em 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.prose .anchor,
 	.prose a {
