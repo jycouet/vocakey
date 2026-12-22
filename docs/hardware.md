@@ -89,7 +89,7 @@ load-bearing:
 2. **NVS.** The screen reads its brightness from it for the very first frame.
 3. **Charge, or start?** (`pmic_woken_by_cable()`.) Plugged in while it was
    switched off, the board shows the charging screen, and the start stops
-   after step 4 until somebody presses BOOT
+   after step 4 until somebody presses PWR
    ([below](#the-microphones-rail-axp2101)).
 4. **Halo (`ui_init()`).** It creates the I²C bus, powers the panel and resets
    it and the touch chip through the expander, starts the panel and the touch
@@ -189,12 +189,11 @@ Three more things live on this chip:
   sees nothing on the cable. What runs is the display, the touch chip (a touch
   lights a dimmed screen) and, with Automatic rotation, the accelerometer.
 
-  BOOT or a tap of PWR ends it, and the start goes on from where it stood. It
-  is not a restart: with BOOT held down, one would end in the ROM's
-  bootloader. The cable is looked at every 50 ms, and two looks in a row
-  without power switch the board off (`0x10` bit 0; the next power-on then
-  finds "software" in `0x21`). Holding PWR switches it off too, dark, with the
-  cable in.
+  A tap of PWR ends it, and the start goes on from where it stood, with no
+  restart. BOOT does nothing there. The cable is looked at every 50 ms, and two
+  looks in a row without power switch the board off (`0x10` bit 0; the next
+  power-on then finds "software" in `0x21`). Holding PWR switches it off too,
+  dark, with the cable in.
 
   It is the same firmware taking another way, not a second image: that would
   need a new partition table on every board in use. The board starts VocaKey
@@ -1035,7 +1034,7 @@ question off (**Update firmware without asking**: Settings → Updates, or the
 settings page), and the UI worker then restarts at once. It reads that setting
 from the store for each request, so switching it off takes effect at once.
 
-A board that only charges is not on the bus: press BOOT first, to start
+A board that only charges is not on the bus: press PWR first, to start
 VocaKey, and then flash.
 
 With firmware from before the question, or a board that does not start, force

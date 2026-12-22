@@ -13,9 +13,10 @@
 extern "C" {
 #endif
 
-/* The charging screen, until somebody presses BOOT or taps PWR: then it
- * returns, and the start goes on from where it stood (app_main.c). There is no
- * restart in between: with BOOT down, one would end in the ROM's bootloader.
+/* The charging screen, until somebody taps PWR, the button that switches the
+ * board on at any other time: then it returns, and the start goes on from
+ * where it stood (app_main.c), with no restart in between. BOOT does nothing
+ * here: it is for talking, and nothing is listening yet.
  *
  * If the cable is pulled the board switches off, and this does not return.
  * If the power chip cannot be asked about the cable it returns at once:

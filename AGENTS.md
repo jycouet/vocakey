@@ -169,9 +169,9 @@ root. A patch that stops applying fails the build and names itself.
 1. NVS. Then `pmic_woken_by_cable()`: plugged in while it was switched off, the board only charges
    (`core/chargemode.h` has the rule). `ui_charging(true)` makes the charging screen (`ui/ui_charge.h`) the first
    thing `ui_init()` shows, and `charge_run()` (`main/charge.c`) holds the start there: nothing below step 2 has run,
-   so that screen may use the display, the touch chip, the battery's state and nothing else. BOOT or a tap of PWR lets
-   the start go on; never by a restart, which with BOOT down ends in the ROM's bootloader. The cable pulled switches
-   the board off.
+   so that screen may use the display, the touch chip, the battery's state and nothing else. A tap of PWR lets the
+   start go on, with no restart (the owner's choice of button: it is the one that switches the board on at any other
+   time; BOOT does nothing there). The cable pulled switches the board off.
 2. `ui_init()`. Halo creates the shared I2C bus and switches every AXP2101 LDO off, including the microphone's
    rail.
 3. `pmic_init()` restores that rail, then the state machine, orientation, audio, beeper, buttons and BLE start.

@@ -4,7 +4,7 @@
  * that is set in the chip at its factory ("by customization", datasheet
  * 6.5.4.2): no register turns it off. So the firmware starts, and if nothing
  * but the cable started it, it shows the charging screen and nothing else of
- * VocaKey runs until BOOT or PWR is pressed (main/charge.h).
+ * VocaKey runs until PWR is pressed (main/charge.h).
  *
  * VocaKey starts right away unless all of this holds:
  *

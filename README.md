@@ -211,7 +211,7 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
 - **Charging:** plugged in while it was switched off, the board does not start
   VocaKey. It shows how full the battery is, with an animation, and nothing
   else runs: no Wi-Fi, no Bluetooth, no keyboard, and a computer sees nothing
-  on the cable. **BOOT** (or a tap of PWR) starts VocaKey. Pull the cable and
+  on the cable. A short press of **PWR** starts VocaKey. Pull the cable and
   the board switches off. Without a battery, and the first time new firmware
   runs, the cable starts VocaKey as it always did.
 - **USB or Bluetooth:** the switch in Settings → Bluetooth decides. Switched
@@ -597,7 +597,7 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   linker.lf        puts the statics of the screens and four other files in PSRAM
   hw_button.c      BOOT: hold to talk, tap to Send; PWR (read by Halo): tap to Undo;
                    in a menu, the menu's (core/menukey.c)
-  charge.c         the charging screen, until BOOT starts VocaKey or the cable is pulled
+  charge.c         the charging screen, until PWR starts VocaKey or the cable is pulled
   sleep_gate.c     light sleep while the screen is dark (core/sleepgate.c says
                    when): the lock that keeps the chip awake otherwise, and
                    what goes quiet so that it can sleep

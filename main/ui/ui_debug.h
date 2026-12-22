@@ -17,7 +17,7 @@
 //   ui error [TEXT]    an error line (no text — none)    ui status [TEXT]   a remark under "Ready" (no text — none)
 //   ui ssid TEXT       ui ip TEXT       ui pin TEXT        the network, the settings page's address and its PIN
 //   ui batt N|off|real [charging]       the battery: N %, none, or the real one
-//   ui charge 1|0      the charging screen (ui_charge.h), up / leaving as when BOOT starts VocaKey. The screen alone:
+//   ui charge 1|0      the charging screen (ui_charge.h), up / leaving as when PWR starts VocaKey. The screen alone:
 //                      VocaKey runs behind it. With ui batt N charging for its battery
 //   ui dim             dim now (not in demo mode)                       ui off   every override off (what shows
 //                      then: the device itself, or in demo mode the device as it was when demo mode began)

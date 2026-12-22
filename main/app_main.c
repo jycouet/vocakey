@@ -109,8 +109,8 @@ void app_main(void)
 
     bool orient_up = false;
     if (plugged_in && have_ui) {
-        /* Here until BOOT or PWR is pressed, or until the cable is pulled,
-         * which switches the board off. After it VocaKey starts as it always
+        /* Here until PWR is pressed, or until the cable is pulled, which
+         * switches the board off. After it VocaKey starts as it always
          * does. */
         orient_up = orient_start(cfg.orientation) == ESP_OK;
         charge_run();

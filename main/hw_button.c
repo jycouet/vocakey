@@ -172,9 +172,7 @@ static void quiet_wait(void)
 static void button_task(void *arg)
 {
     (void)arg;
-    /* Down already: the press that started VocaKey from the charging screen
-     * (charge.h), still held. Nobody's, and so is its release. */
-    bool pressed = gpio_get_level(BOOT_GPIO) == 0;
+    bool pressed = false;
     int agree = 0;
     int pwr_tick = 0;
     bool talking = false;  /* this press is holding a recording open */

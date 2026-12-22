@@ -56,7 +56,7 @@ def main():
         return 0
     if not keyboards:
         sys.exit("no board found: neither its bootloader or bring-up console (303a:1001) nor the VocaKey keyboard "
-                 "(303a:4004). If its screen shows the battery charging, press BOOT to start VocaKey, and try again. "
+                 "(303a:4004). If its screen shows the battery charging, press PWR to start VocaKey, and try again. "
                  "If not, switch it off (hold PWR until the screen goes dark), then hold BOOT, tap PWR, release BOOT, "
                  "and try again.")
     keyboard = keyboards[0]

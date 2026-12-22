@@ -2,8 +2,8 @@
 //
 // A layer of its own, over whatever is up, like the setup screen. While it shows for real nothing else of VocaKey
 // runs: no Wi-Fi, no Bluetooth, no keyboard, no sound. So it may read the battery (BATTERY()) and nothing of the
-// model or the worker's findings. BOOT or PWR starts VocaKey: the layer then leaves by its own short animation, while
-// the start goes on behind it.
+// model or the worker's findings. PWR starts VocaKey: the layer then leaves by its own short animation, while the start
+// goes on behind it.
 //
 // The picture. A vessel in the app's own shape, the wave of 10 lobes that the talk button turns into (ui_shape.h),
 // slowly turning, filled with emerald to the battery's level, the percentage in it. The charge comes in where the
@@ -36,7 +36,7 @@
 #define CH_SEED_R 17.0f   // the drop it opens from
 #define CH_BTN_R 64.0f    // the big button at rest (rc_shape, ui_record.h): what it leaves as
 #define CH_PORT_Y 230.0f  // the USB-C port, down the right edge
-#define CH_BOOT_Y 102.0f  // and the BOOT button above it
+#define CH_PWR_Y 357.0f   // and the PWR button below it
 #define CH_GOO 22.0f      // how far apart two shapes start to reach for each other (small ones, less: ChCircle)
 #define CH_NOTE_Y 388.0f
 #define CH_LIP 2.6f       // the light line along the liquid's surface
@@ -119,7 +119,7 @@ static struct {
   ChBox was[CH_DROPS + 2], now[CH_DROPS + 2];  // what was drawn where: vessel, port, drops
 } CD;
 static Line ch_title, ch_note;
-static Item ch_boot;
+static Item ch_pwr;
 
 enum { CH_WAIT, CH_CHARGING, CH_FULL, CH_IDLE };
 
@@ -367,7 +367,7 @@ static bool charge_update(float dt, bool leaving) {
   // The two lines, where the main screen has its own
   static const char *const TITLE[] = {"", "Charging", "Charged", "Plugged in"};
   if (CH.t > 0.25f) line_set(ch_title, TITLE[max(CH.state, 0)], t_title, C_ON_SURFACE);
-  if (CH.t > 0.70f) line_set(ch_note, "Press BOOT to start", t24, DIM);
+  if (CH.t > 0.70f) line_set(ch_note, "Press PWR to start", t24, DIM);
   HaloView vt = v;
   vt.a = 1 - gone;
   line_layout(ch_title, vt, RC_TITLE_Y), line_layout(ch_note, vt, CH_NOTE_Y);
@@ -438,16 +438,16 @@ static bool charge_update(float dt, bool leaving) {
   CD.behind = CH_BACK, CD.empty = C_RING_TRACK, CD.lip = C_RING;
   CD.num = 1 - halo_clamp01(CH.out / 0.06f);  // gone before the vessel is smaller than it
 
-  // BOOT's place on the edge
+  // PWR's place on the edge
   const float beat = (int)(CH.step % 240 - 84) / 54.0f;  // every 4 s, for 0.9 s
   const float nudge = beat > 0 && beat < 1 ? 0.5f - 0.5f * cosf(beat * 2 * HALO_PI) : 0;
   const float show = halo_clamp01((CH.t - 1.0f) * 3) * (1 - gone);
-  ch_boot.kind = HI_RRECT, ch_boot.w = 14, ch_boot.h = 44, ch_boot.r = 7, ch_boot.scale = 1, ch_boot.on_black = true;
+  ch_pwr.kind = HI_RRECT, ch_pwr.w = 14, ch_pwr.h = 44, ch_pwr.r = 7, ch_pwr.scale = 1, ch_pwr.on_black = true;
   const float proud = roundf((3.5f + 4 * nudge) * show * 16) / 16;  // in the steps the item tells apart
-  ch_boot.x = side > 0 ? HALO_W + 7 - proud : proud - 7;
-  ch_boot.y = side > 0 ? CH_BOOT_Y : HALO_H - CH_BOOT_Y;
-  ch_boot.color = mix_rgb(C_ICON_OFF, C_PRIMARY, nudge), ch_boot.alpha = show;
-  halo_view_commit(ch_boot, v);
+  ch_pwr.x = side > 0 ? HALO_W + 7 - proud : proud - 7;
+  ch_pwr.y = side > 0 ? CH_PWR_Y : HALO_H - CH_PWR_Y;
+  ch_pwr.color = mix_rgb(C_ICON_OFF, C_PRIMARY, nudge), ch_pwr.alpha = show;
+  halo_view_commit(ch_pwr, v);
 
   // The main screen, under the shrinking vessel (in steps its items tell apart)
   CD.main = leaving && halo_nav_at_home() ? roundf(256 * halo_ease(EASE_EMPH, (CH.out - 0.10f) / 0.32f)) / 256 : 0;
@@ -840,5 +840,5 @@ static void charge_draw() {
   if (icon) ch_icon(*icon, CD.cx, CD.cy + 50, CH.icon.x * 1.25f, CD.num);
   if (CD.main > 0) halo_item_draw(rc_big_ic);  // the microphone, on what is now the big button
   line_draw(ch_title), line_draw(ch_note);
-  halo_item_draw(ch_boot);
+  halo_item_draw(ch_pwr);
 }
