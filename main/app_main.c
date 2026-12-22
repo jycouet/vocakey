@@ -83,9 +83,14 @@ void app_main(void)
 
     /* Plugged in while it was switched off, the board charges and VocaKey
      * does not start (charge.h). Known before the screen comes up, so that
-     * the charging screen is the first thing it shows. */
+     * the charging screen is the first thing it shows, and the right way up:
+     * the charge comes in on the side the cable is on. (In Automatic the
+     * accelerometer says so a moment later.) */
     const bool plugged_in = pmic_woken_by_cable(config_first_start());
+    app_config_t cfg;
     if (plugged_in) {
+        ESP_ERROR_CHECK(config_load(&cfg));
+        ui_set_flip(cfg.orientation == ORIENT_FLIPPED);
         ui_charging(true);
     }
 
@@ -102,13 +107,11 @@ void app_main(void)
     ESP_LOGI(TAG, "internal heap after display: %u KB",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
 
-    app_config_t cfg;
     bool orient_up = false;
     if (plugged_in && have_ui) {
-        /* The right way up, as it is set. Then here until BOOT or PWR is
-         * pressed, or until the cable is pulled, which switches the board
-         * off. After it VocaKey starts as it always does. */
-        ESP_ERROR_CHECK(config_load(&cfg));
+        /* Here until BOOT or PWR is pressed, or until the cable is pulled,
+         * which switches the board off. After it VocaKey starts as it always
+         * does. */
         orient_up = orient_start(cfg.orientation) == ESP_OK;
         charge_run();
     } else if (plugged_in) {
