@@ -49,6 +49,7 @@ enum {
 
     /* Needed by non-US layouts. Listed so a future layout table can use them
      * without reaching for magic numbers. */
+    HID_KEY_KP_0         = 0x62, /* macOS types 0 with it on every layout */
     HID_KEY_NONUS_BSLASH = 0x64,
     HID_KEY_INTL1        = 0x87, /* ABNT2 '/?°' key */
     HID_KEY_INTL2        = 0x88,

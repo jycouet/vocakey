@@ -304,7 +304,7 @@ const text: SiteCopy = {
 		button: FIXED.sponsorButton
 	},
 	points: {
-		layouts: { title: 'Your keyboard layout', body: 'Fourteen layouts. Accents and symbols come out right.' },
+		layouts: { title: 'Your keyboard layout', body: 'Seventeen layouts. Accents and symbols come out right.' },
 		openSource: { title: 'Open source', body: 'Everything’s on GitHub. Change whatever you like.' }
 	},
 	docs: {

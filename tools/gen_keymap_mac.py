@@ -21,6 +21,19 @@ macOS swaps them for keyboards it has classified as ISO, and which way it
 classified this device depends on what the user answered in the Keyboard Setup
 Assistant. A character found only on those keys is a visible hole in the table
 (KEYMAP_SKIPPED) rather than a coin toss.
+
+Some layouts cannot do without them: Hungarian has 0 on the one and í on the
+other. --keyboard-type then makes a table for one of the two classifications,
+and the user picks the one their Mac made:
+
+    for t in ansi iso; do
+        python3 tools/gen_keymap_mac.py com.apple.keylayout.Hungarian \\
+            --name hu-mac-$t --keyboard-type $t --out components/core/keymap_humac$t.c
+    done
+
+Such a table strikes the two keys only for what no other key types, and takes
+0 from the number pad, which macOS never swaps: with the wrong table picked,
+the digits are still right.
 """
 
 import argparse
@@ -49,6 +62,14 @@ HID_TO_VK = {
 # 0x31 (ANSI backslash) and 0x32 (ISO hash) are the same key to macOS; keep the
 # ISO usage, which is what a European keyboard sends.
 del HID_TO_VK[0x31]
+
+# The two keys macOS swaps, by how it classified the keyboard, as IOHIDFamily
+# does it (IOHIDKeyboard.cpp, handlerID(); Cosmo_USB2ADB.c has the ANSI ones).
+SWAPPED = {
+    "ansi": {0x35: 0x32, 0x64: 0x0A},
+    "iso": {0x35: 0x0A, 0x64: 0x32},
+}
+KEYPAD_0 = {0x62: 0x52}  # types 0 under every layout: macOS has no Num Lock
 
 # HID modifier (what the firmware sends) -> UCKeyTranslate modifier state.
 # Right Alt reaches macOS as Option.
@@ -84,8 +105,14 @@ def main():
     ap.add_argument("layout", help="input source ID, e.g. com.apple.keylayout.Swedish-Pro")
     ap.add_argument("--name", required=True, help='settings token, e.g. "se-mac"')
     ap.add_argument("--symbol", help="C symbol (default keymap_<name without punctuation>)")
+    ap.add_argument("--keyboard-type", choices=sorted(SWAPPED),
+                    help="use HID 0x35 and 0x64 too, as macOS reads them on a keyboard it classified so")
     ap.add_argument("--out", help="output path (default stdout)")
     args = ap.parse_args()
+    swapped = SWAPPED.get(args.keyboard_type, {})
+    if swapped:
+        HID_TO_VK.update(KEYPAD_0)
+        HID_TO_VK.update(swapped)
 
     swift = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mac_layout_probe.swift")
     symbol = args.symbol or "keymap_" + re.sub(r"[^a-z0-9]", "", args.name)
@@ -132,23 +159,33 @@ def main():
     for cp, cands in direct.items():
         if cp < 0x20 or cp == 0x7F or cp == 0xA0:  # controls; textnorm owns nbsp
             continue
-        m, u, _ = gen_keymap.cheapest(cands)
+        m, u, _ = gen_keymap.cheapest([c for c in cands if c[1] not in swapped] or cands)
         entries[cp] = ([(m, u)], "")
     for cp, (_, seq) in comp.items():
         if cp < 0x20 or cp == 0x7F:
             continue
         entries[cp] = (seq, "dead key + base")
 
+    caveat = ["For a macOS host with this input source selected. Right Alt reaches",
+              "macOS as Option."]
+    if swapped:
+        kind, other = args.keyboard_type.upper(), "ISO" if args.keyboard_type == "ansi" else "ANSI"
+        caveat[1] += " Only for a Mac that has classified this keyboard"
+        caveat += [f"as {kind}: on one that says {other}, the two keys macOS swaps (HID 0x35 and",
+                   "0x64) type each other's characters. They are used only for what no",
+                   "other key types, and 0 is the number pad's, which is never swapped."]
+    else:
+        caveat[1] += " The two keys whose meaning macOS swaps on ISO"
+        caveat += ["keyboards (HID 0x35 and 0x64) are never used."]
+
     name, osver = header[0], header[1] if len(header) > 1 else "?"
-    meta = {"name": f"{name} (macOS)", "locale": args.layout.rsplit(".", 1)[-1]}
+    meta = {"name": f"{name} (macOS{', ' + args.keyboard_type.upper() if swapped else ''})", "locale": args.layout.rsplit(".", 1)[-1]}
     code = gen_keymap.emit(
         meta, entries, args.name, symbol,
         generator="tools/gen_keymap_mac.py",
         provenance=[f"Source: the {name} layout ({args.layout}) as installed on",
                     f"{osver}, read through UCKeyTranslate by tools/mac_layout_probe.swift."],
-        caveat=["For a macOS host with this input source selected. Right Alt reaches",
-                "macOS as Option. The two keys whose meaning macOS swaps on ISO",
-                "keyboards (HID 0x35 and 0x64) are never used."])
+        caveat=caveat)
     print(f"  {args.name}: {len(entries) + 2} entries", file=sys.stderr)
     if args.out:
         open(args.out, "w").write(code)
