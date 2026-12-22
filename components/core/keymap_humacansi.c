@@ -7,8 +7,8 @@
  * For a macOS host with this input source selected. Right Alt reaches
  * macOS as Option. Only for a Mac that has classified this keyboard
  * as ANSI: on one that says ISO, the two keys macOS swaps (HID 0x35 and
- * 0x64) type each other's characters. They are used only for what no
- * other key types, and 0 is the number pad's, which is never swapped.
+ * 0x64) type each other's characters. They are used only for what
+ * nothing else types.
  */
 #include "core/keymap.h"
 
@@ -37,7 +37,7 @@ static const keymap_entry_t keymap_humacansi_entries[] = {
     ONE('-', 0, 0x38),
     ONE('.', 0, 0x37),
     ONE('/', S, 0x23),
-    ONE('0', 0, 0x62),
+    ONE('0', 0, 0x64),
     ONE('1', 0, 0x1E),
     ONE('2', 0, 0x1F),
     ONE('3', 0, 0x20),

@@ -9,6 +9,10 @@
  * Alt as AltGr for this layout. macOS builds its Option combinations
  * differently; on a macOS host those entries may come out wrong until
  * validated.
+ *
+ * One exception: on Linux AltGr+3 types ^ itself, where Windows has it
+ * as a dead key. There ^ gets a space after it, and Â Î Ô â î ô come out
+ * as ^A ^I ^O ^a ^i ^o.
  */
 #include "core/keymap.h"
 

@@ -31,9 +31,11 @@ and the user picks the one their Mac made:
             --name hu-mac-$t --keyboard-type $t --out components/core/keymap_humac$t.c
     done
 
-Such a table strikes the two keys only for what no other key types, and takes
-0 from the number pad, which macOS never swaps: with the wrong table picked,
-the digits are still right.
+Such a table strikes the two keys only for what nothing else types, a dead-key
+composition included. With the wrong table picked, they type each other's
+characters (í comes out as 0). The number pad's 0 would be right on both, but a
+terminal in application keypad mode (vim, less, a zsh prompt) takes it for an
+escape sequence, so it is not used.
 """
 
 import argparse
@@ -69,7 +71,6 @@ SWAPPED = {
     "ansi": {0x35: 0x32, 0x64: 0x0A},
     "iso": {0x35: 0x0A, 0x64: 0x32},
 }
-KEYPAD_0 = {0x62: 0x52}  # types 0 under every layout: macOS has no Num Lock
 
 # HID modifier (what the firmware sends) -> UCKeyTranslate modifier state.
 # Right Alt reaches macOS as Option.
@@ -110,9 +111,7 @@ def main():
     ap.add_argument("--out", help="output path (default stdout)")
     args = ap.parse_args()
     swapped = SWAPPED.get(args.keyboard_type, {})
-    if swapped:
-        HID_TO_VK.update(KEYPAD_0)
-        HID_TO_VK.update(swapped)
+    HID_TO_VK.update(swapped)
 
     swift = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mac_layout_probe.swift")
     symbol = args.symbol or "keymap_" + re.sub(r"[^a-z0-9]", "", args.name)
@@ -147,11 +146,14 @@ def main():
     _, composed = probe(swift, args.layout, combos) if combos else (None, [])
     comp = {}
     for i, (seq, (cps, _)) in enumerate(zip(combos, composed)):
-        if len(cps) != 2 or cps[1] != tail_cp or cps[0] in direct:
-            continue  # unresolved, or a direct key already types it
+        if len(cps) != 2 or cps[1] != tail_cp:
+            continue  # unresolved
         (dm, du), (bm, bu), _ = seq
+        on_swapped = du in swapped or bu in swapped
+        if any(on_swapped or u not in swapped for _, u, _ in direct.get(cps[0], [])):
+            continue  # a direct key already types it, and as safely
         seq = [(dm, du), (bm, bu)]
-        rank = (gen_keymap.MOD_RANK[dm] + gen_keymap.MOD_RANK[bm], i)
+        rank = (on_swapped, gen_keymap.MOD_RANK[dm] + gen_keymap.MOD_RANK[bm], i)
         if cps[0] not in comp or rank < comp[cps[0]][0]:
             comp[cps[0]] = (rank, seq)
 
@@ -172,14 +174,15 @@ def main():
         kind, other = args.keyboard_type.upper(), "ISO" if args.keyboard_type == "ansi" else "ANSI"
         caveat[1] += " Only for a Mac that has classified this keyboard"
         caveat += [f"as {kind}: on one that says {other}, the two keys macOS swaps (HID 0x35 and",
-                   "0x64) type each other's characters. They are used only for what no",
-                   "other key types, and 0 is the number pad's, which is never swapped."]
+                   "0x64) type each other's characters. They are used only for what",
+                   "nothing else types."]
     else:
         caveat[1] += " The two keys whose meaning macOS swaps on ISO"
         caveat += ["keyboards (HID 0x35 and 0x64) are never used."]
 
     name, osver = header[0], header[1] if len(header) > 1 else "?"
-    meta = {"name": f"{name} (macOS{', ' + args.keyboard_type.upper() if swapped else ''})", "locale": args.layout.rsplit(".", 1)[-1]}
+    system = f"macOS, {args.keyboard_type.upper()}" if swapped else "macOS"
+    meta = {"name": f"{name} ({system})", "locale": args.layout.rsplit(".", 1)[-1]}
     code = gen_keymap.emit(
         meta, entries, args.name, symbol,
         generator="tools/gen_keymap_mac.py",

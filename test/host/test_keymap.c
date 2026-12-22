@@ -587,8 +587,7 @@ TEST_MAIN("keymap", {
     CHECK_EQ_INT(s.steps[0].key, 0x1F);
 
     /* On macOS the two tables differ in one thing: which of the two keys
-     * macOS swaps is which. 0 comes from the number pad, which it does not
-     * swap, so the wrong table still types every digit. */
+     * macOS swaps is which. */
     s = resolve(&keymap_humacansi, 0x00ED, &r); /* í */
     CHECK_EQ_INT(s.steps[0].key, HID_KEY_GRAVE);
     s = resolve(&keymap_humaciso, 0x00ED, &r);
@@ -606,9 +605,20 @@ TEST_MAIN("keymap", {
             CHECK_EQ_INT(s.steps[i].key, k == 0x35 ? 0x64 : k == 0x64 ? 0x35 : k);
         }
     }
-    for (uint32_t c = '0'; c <= '9'; c++) {
-        s = resolve(&keymap_humacansi, c, &r);
-        CHECK_EQ_INT(s.steps[0].mod, HID_MOD_NONE);
-        CHECK_EQ_INT(s.steps[0].key, c == '0' ? HID_KEY_KP_0 : 0x1E + (c - '1'));
+    s = resolve(&keymap_humacansi, '0', &r);
+    CHECK_EQ_INT(s.steps[0].mod, HID_MOD_NONE);
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_NONUS_BSLASH);
+    s = resolve(&keymap_humaciso, '0', &r);
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_GRAVE);
+
+    /* No layout strikes the number pad: a terminal in application keypad mode
+     * takes its keys for escape sequences, not digits. */
+    for (size_t li = 0; li < keymap_layouts_count; li++) {
+        for (uint32_t c = 0x20; c <= 0x2300; c++) {
+            s = resolve(keymap_layouts[li], c, &r);
+            for (uint8_t i = 0; i < s.n; i++) {
+                CHECK(s.steps[i].key < 0x54 || s.steps[i].key > 0x63);
+            }
+        }
     }
 })
