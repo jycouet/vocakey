@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "esp_app_desc.h"
 #include "esp_check.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -70,6 +71,8 @@ static const char *TAG = "config";
 /* The phrases: one blob, the list joined by '\n', which no phrase holds
  * (core/phrases.c tidies line breaks into spaces). */
 #define K_PHRASES "phrases"
+/* The image that ran last: the first bytes of its hash (config_first_start()). */
+#define K_IMAGE "image"
 
 /* Optional developer convenience: if main/secrets.h exists it seeds NVS on
  * first boot, so a bench build skips the portal. It is gitignored and must
@@ -754,6 +757,24 @@ esp_err_t config_erase(void)
 }
 
 uint32_t config_erase_count(void) { return s_erase_count; }
+
+bool config_first_start(void)
+{
+    uint32_t own, last = 0;
+    memcpy(&own, esp_app_get_description()->app_elf_sha256, sizeof(own));
+    lock();
+    nvs_handle_t h;
+    bool first = true;
+    if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+        first = nvs_get_u32(h, K_IMAGE, &last) != ESP_OK || last != own;
+        if (first && (nvs_set_u32(h, K_IMAGE, own) != ESP_OK || nvs_commit(h) != ESP_OK)) {
+            ESP_LOGW(TAG, "the image's first start not noted: the next one counts as the first too");
+        }
+        nvs_close(h);
+    }
+    unlock();
+    return first;
+}
 
 void config_mask_key(const char *key, char *out, size_t out_cap)
 {

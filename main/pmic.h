@@ -46,6 +46,26 @@ typedef struct {
  * failed call is not cached, so a later one tries again. */
 esp_err_t pmic_init(pmic_status_t *out);
 
+/* The part of pmic_init() the charging screen needs (charge.h): the chip on
+ * Halo's bus, identified, and how long the PWR key takes. No rail is touched,
+ * and nothing is read or cleared of what pmic_init() finds out later. After
+ * ui_init(). */
+esp_err_t pmic_attach(void);
+
+/* Did the cable, and nobody's finger, switch the board on, so that it is to
+ * charge and not to start (core/chargemode.h has the rule)? first_start: this
+ * image has never started here before (config_first_start()). Changes nothing.
+ * Before ui_init(), which has to know what to show: it makes the I2C bus for
+ * itself and takes it down again, a few milliseconds in all. False if the chip
+ * does not answer. */
+bool pmic_woken_by_cable(bool first_start);
+
+/* Switches the board off, as holding PWR does, and does not return, unless
+ * the chip did not take it. USB power arriving switches it on again, and so
+ * does PWR; the next power-on finds "software" as the last power-off (0x21
+ * bit 1). */
+void pmic_switch_off(void);
+
 /* Is USB-C delivering power right now?
  *
  * TinyUSB's tud_mounted() is configured bus-powered (self_powered = false), so
@@ -55,6 +75,9 @@ esp_err_t pmic_init(pmic_status_t *out);
  * the power-path controller, always knows: register 0x00 ("PMU status 1")
  * bit 5 is VBUS-good. Returns false if the chip is absent or the read fails. */
 bool pmic_vbus_present(void);
+
+/* The same, for who has to tell "no power" from "did not answer". */
+esp_err_t pmic_usb_power(bool *present);
 
 /* The PWR key's two times, as the chip has them after pmic_init(), read back
  * rather than assumed: how long a press lasts before the chip calls it a long

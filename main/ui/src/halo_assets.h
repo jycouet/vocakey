@@ -6,6 +6,7 @@ extern const HaloFont t_title;  // GoogleSansFlex.ttf 34 px, 110 glyphs, line 43
 extern const HaloFont t24;  // GoogleSansFlex.ttf 24 px, 427 glyphs, line 31, baseline 24
 extern const HaloFont t20;  // GoogleSansFlex.ttf 20 px, 427 glyphs, line 26, baseline 20
 extern const HaloFont n48;  // GoogleSansFlex.ttf 48 px, 15 glyphs, line 61, baseline 47
+extern const HaloFont n80;  // GoogleSansFlex.ttf 80 px, 10 glyphs, line 101, baseline 78
 extern const HaloFont n13;  // GoogleSansFlex.ttf 13 px, 4 glyphs, line 17, baseline 13
 extern const HaloFont ic24;  // fa-solid-900.ttf 24 px, 24 glyphs, line 26, baseline 22
 extern const HaloFont ic32;  // fa-solid-900.ttf 32 px, 7 glyphs, line 34, baseline 29

@@ -8,7 +8,8 @@
 //   ui setup 0|1|3     the setup screen down / up / up with Back       ui pending 0|1   a dictation waits for Send
 //   ui wifi 0|1        on a network (the status icon, "Ready", the Wi-Fi pages)
 //   ui ble 0..2        Bluetooth off / pairing / connected              ui bonded 0|1    a computer is paired
-//   ui host 0..2       where typing goes: none, USB, Bluetooth          ui usb 0|1       USB power
+//   ui host 0..2       where typing goes: none, USB, Bluetooth          ui usb 0|1       USB power (0 also lets the
+//                      screen go dark on the console's cable, with Always On off: ui_power.h)
 //   ui level N         the microphone, 0..100       ui voice SEED|off   a voice in it: syllables, words, pauses
 //   ui clip MS|auto    the recording's length (auto — counted from when the state turned to listening)
 //   ui clip from MS    counted like auto, but starting at MS: a recording already that far along, for a take too
@@ -16,6 +17,8 @@
 //   ui error [TEXT]    an error line (no text — none)    ui status [TEXT]   a remark under "Ready" (no text — none)
 //   ui ssid TEXT       ui ip TEXT       ui pin TEXT        the network, the settings page's address and its PIN
 //   ui batt N|off|real [charging]       the battery: N %, none, or the real one
+//   ui charge 1|0      the charging screen (ui_charge.h), up / leaving as when PWR starts VocaKey. The screen alone:
+//                      VocaKey runs behind it. With ui batt N charging for its battery
 //   ui dim             dim now (not in demo mode)                       ui off   every override off (what shows
 //                      then: the device itself, or in demo mode the device as it was when demo mode began)
 //   ui                 what is on: demo, grab, home (the main screen is up), menu and closing (whose a BOOT or PWR
@@ -134,6 +137,7 @@ static struct {
   volatile int state = -1, setup = -1, pending = -1, wifi = -1, ble = -1, bonded = -1, host = -1, usb = -1, level = -1;
   volatile int clip = -1;   // −2 — auto
   volatile int clip_from = 0;  // auto: where the count starts, ms (`ui clip from`)
+  volatile int charge = -1;
   volatile int batt = -2;   // −2 — the real battery, −1 — none, 0..100 — that much
   volatile bool batt_charging = false, dim = false;
   volatile uint32_t voice = 0;  // the voice's seed (0 — none)
@@ -541,6 +545,8 @@ static void dbg_command(const char *a) {
   } else if (!strcmp(key, "batt")) {
     dbg.batt = !strncmp(rest, "real", 4) || v < 0 ? -2 : off ? -1 : v > 100 ? 100 : v;
     dbg.batt_charging = strstr(rest, "charging") != nullptr;
+  } else if (!strcmp(key, "charge")) {
+    dbg.charge = v;
   } else if (!strcmp(key, "dim")) {
     dbg.dim = true;
   } else if (!strcmp(key, "error")) {
@@ -555,7 +561,7 @@ static void dbg_command(const char *a) {
     dbg_text(dbg.has_pin, dbg.pin, sizeof(dbg.pin), rest);
   } else if (!strcmp(key, "off")) {
     for (volatile int *p : {&dbg.state, &dbg.setup, &dbg.pending, &dbg.wifi, &dbg.ble, &dbg.bonded, &dbg.host,
-                            &dbg.usb, &dbg.level, &dbg.clip})
+                            &dbg.usb, &dbg.level, &dbg.clip, &dbg.charge})
       *p = -1;
     for (volatile bool *p : {&dbg.has_error, &dbg.has_status, &dbg.has_ssid, &dbg.has_ip, &dbg.has_pin}) *p = false;
     dbg.batt = -2;
@@ -649,7 +655,7 @@ static void dbg_command(const char *a) {
     else if (!strcmp(what, "clip") && isdigit((unsigned char)val[0])) ui_set_clip(strtoul(val, nullptr, 10), 0);
     else LOG("ui model state NAME | clip MS\n");
   } else {
-    LOG("ui [state|setup|pending|wifi|ble|bonded|host|usb|level|voice|clip|batt|error|status|ssid|ip|pin|dim|off|"
+    LOG("ui [state|setup|charge|pending|wifi|ble|bonded|host|usb|level|voice|clip|batt|error|status|ssid|ip|pin|dim|off|"
         "demo|set|hotspot|phrases|grab|pmic|show|ask|key|saver|model] ... (main/ui/ui_debug.h)\n");
   }
   halo_frame_wake();  // an override shows at the next refresh, on a still screen too (ui_power.h)
