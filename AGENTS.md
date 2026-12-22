@@ -166,7 +166,12 @@ root. A patch that stops applying fails the build and names itself.
 
 ### Boot order is load-bearing (`main/app_main.c`)
 
-1. NVS.
+1. NVS. Then `pmic_woken_by_cable()`: plugged in while it was switched off, the board only charges
+   (`core/chargemode.h` has the rule). `ui_charging(true)` makes the charging screen (`ui/ui_charge.h`) the first
+   thing `ui_init()` shows, and `charge_run()` (`main/charge.c`) holds the start there: nothing below step 2 has run,
+   so that screen may use the display, the touch chip, the battery's state and nothing else. BOOT or a tap of PWR lets
+   the start go on; never by a restart, which with BOOT down ends in the ROM's bootloader. The cable pulled switches
+   the board off.
 2. `ui_init()`. Halo creates the shared I2C bus and switches every AXP2101 LDO off, including the microphone's
    rail.
 3. `pmic_init()` restores that rail, then the state machine, orientation, audio, beeper, buttons and BLE start.
@@ -208,6 +213,10 @@ root. A patch that stops applying fails the build and names itself.
   `main/sleep_gate.c` gathers what it asks and holds the one power-management lock, `awake`, that keeps the chip up
   the rest of the time: Battery saver off, the screen lit or dimmed, a computer on the cable (or, for 5 s, new power
   on it or a sign of a computer on the bus), a button being dealt with. `docs/hardware.md` has the measurements.
+- On USB power, a computer's or a charger's, the screen never goes dark: Always On is then on whatever its switch says
+  (`pw_always_on()` in `ui_power.h`), by the owner's decision. So on a cable nothing here happens by itself. To
+  measure the dark or the sleep on one, tell a bring-up build that there is no power on it: `ui usb 0` (`ui usb -1`
+  to end it).
 - **Battery saver** is the owner's setting for all of this (`app_config_t.battery_saver`; Settings → Battery saver
   on the device, under Display on the settings page, `display.batterySaver` in a settings file), and it is **off by
   default**. Off, the gate never lets go of the lock and it is never quiet: the firmware must then run as it did

@@ -87,22 +87,26 @@ load-bearing:
 1. **Wait 200 ms.** The rails and the I²C devices need a moment after the
    AXP2101 lets go.
 2. **NVS.** The screen reads its brightness from it for the very first frame.
-3. **Halo (`ui_init()`).** It creates the I²C bus, powers the panel and resets
+3. **Charge, or start?** (`pmic_woken_by_cable()`.) Plugged in while it was
+   switched off, the board shows the charging screen, and the start stops
+   after step 4 until somebody presses BOOT
+   ([below](#the-microphones-rail-axp2101)).
+4. **Halo (`ui_init()`).** It creates the I²C bus, powers the panel and resets
    it and the touch chip through the expander, starts the panel and the touch
    chip, and on the way switches the AXP2101's unused rails off — **ALDO1, the
    microphone's rail, included** (next section).
-4. **`pmic_init()`**, straight after, to put ALDO1 back.
-5. Networking and the stored settings, then the state machine.
-6. **The orientation task**, which finds the accelerometer on Halo's bus by
+5. **`pmic_init()`**, straight after, to put ALDO1 back.
+6. Networking and the stored settings, then the state machine.
+7. **The orientation task**, which finds the accelerometer on Halo's bus by
    itself while the boot goes on.
-7. **Audio:** the microphone, then the speaker. ALDO1 is up by now, and
+8. **Audio:** the microphone, then the speaker. ALDO1 is up by now, and
    microphone first, then speaker, is the order the ES8311's two halves are
    known to come up in.
-8. **The BOOT button**, after the speaker, so the very first press already
+9. **The BOOT button**, after the speaker, so the very first press already
    clicks.
-9. **Bluetooth**, before TinyUSB so its bring-up still logs on the port you
-   flashed from, and so the boot log can say how much internal RAM it took.
-10. **TinyUSB, last.** Installing it costs the USB-Serial-JTAG console (see
+10. **Bluetooth**, before TinyUSB so its bring-up still logs on the port you
+    flashed from, and so the boot log can say how much internal RAM it took.
+11. **TinyUSB, last.** Installing it costs the USB-Serial-JTAG console (see
     [USB](#usb-the-console-and-reflashing)), so everything worth watching has
     already logged by then.
 
@@ -147,7 +151,7 @@ and then on, at every boot.
 Every write in `pmic.c` is read-modify-write, and it refuses to write at all if
 the chip ID does not match.
 
-Two more things live on this chip:
+Three more things live on this chip:
 
 - **The PWR key.** Halo enables its interrupt flags (`0x41`), and reads and
   clears them (`0x49`) every 100 ms, handing short and long presses and the
@@ -173,6 +177,32 @@ Two more things live on this chip:
   the access point keeps the association for minutes, and with Protected
   Management Frames refuses the next power-on's at first (`main/net_wifi.c`).
   If you let go after that, it rejoins.
+- **Charging while switched off.** The AXP2101 switches the board on when USB
+  power arrives, and no register stops it: which events do that is set at its
+  factory ("by customization", datasheet 6.5.4.2). So the firmware starts,
+  and first of all asks the chip what switched the board on (`0x20`). If it
+  was the cable (USB power, or a battery it charged past 3.3 V) and not the
+  PWR key, the board only charges: `main/charge.c` runs the charging screen
+  (`main/ui/ui_charge.h`) and nothing of VocaKey is started. Wi-Fi, Bluetooth,
+  the audio path, the state machine and TinyUSB stay down, and the pad of the
+  chip's own USB port is switched off, so after about a second a computer
+  sees nothing on the cable. What runs is the display, the touch chip (a touch
+  lights a dimmed screen) and, with Automatic rotation, the accelerometer.
+
+  BOOT or a tap of PWR ends it, and the start goes on from where it stood. It
+  is not a restart: with BOOT held down, one would end in the ROM's
+  bootloader. The cable is looked at every 50 ms, and two looks in a row
+  without power switch the board off (`0x10` bit 0; the next power-on then
+  finds "software" in `0x21`). Holding PWR switches it off too, dark, with the
+  cable in.
+
+  It is the same firmware taking another way, not a second image: that would
+  need a new partition table on every board in use. The board starts VocaKey
+  all the same if there is no battery (the cable is then the only switch), and
+  the first time a firmware image runs (`config_first_start()`: the image's
+  hash, in NVS), so that an install ends with VocaKey on the screen however it
+  was flashed. `core/chargemode.c` has the rule, `test_chargemode.c` holds it
+  to that.
 - **USB power.** TinyUSB is configured bus-powered, so it assumes VBUS is
   present whenever the firmware runs. But this board keeps running on battery
   after the cable is pulled, so the USB icon follows the AXP2101's
@@ -191,9 +221,13 @@ the two rates match at compile time.
 ## What rests while the screen is dark
 
 With Always On off the screen goes black after its time (`main/ui/ui_power.h`,
-`PW_DARK`), and three things rest with it. Wi-Fi, the Bluetooth link and USB
-stay up. With Battery saver switched on and no computer on the USB cable the
-chip itself sleeps as well: the next section.
+`PW_DARK`), and three things rest with it. Only on battery: with USB power on
+the cable, a computer's or a charger's, Always On is on whatever its switch
+says, so the screen dims and never goes black. The cable going in brings a
+black screen back dimmed, and one second after it comes out a dimmed one goes
+black. Wi-Fi, the Bluetooth link and USB stay up. With Battery saver switched
+on and no computer on the USB cable the chip itself sleeps as well: the next
+section.
 
 - **The panel** is in Sleep In, and Halo computes a frame only 15 times a
   second.
@@ -306,8 +340,8 @@ device wakes, how the touch chip's interrupt is taken and what a USB cable is
 taken for, none of which could be tried with a hand at the device before it
 was merged: whoever finds that something does not work as expected turns it
 off and has the firmware as it was. The note under the switch, on the device and on the page:
-"Saves battery while the screen is off. Only works when Always On is off. If
-something doesn't work as expected, turn this off."
+"Saves battery while the screen is off. Only works on battery, when Always On
+is off. If something doesn't work as expected, turn this off."
 
 Off, the gate's answer is "never" before it asks anything else, and it is
 never "quiet" either (`test_sleepgate.c` goes through every combination of the
@@ -331,6 +365,10 @@ goes by its level. What is still not as it was before the sleep existed:
 
 - **Battery saver is on** (above).
 - **The screen is dark.** Lit or dimmed, never: nothing about those changes.
+  With power on the cable the screen is never dark (above), so what follows
+  about cables matters for the second around a cable going in or out, and for
+  a bring-up build told that there is none (`ui usb 0`), which is how the
+  sleep is measured.
 - **No computer has the keyboard on the USB cable**, awake or asleep. USB
   does not run in light sleep (its controller has no clock), and on this chip
   nothing on the bus can end a sleep, so a computer that talked to a sleeping
@@ -996,6 +1034,9 @@ closes that, and it would close this way of flashing too.) The owner can switch 
 question off (**Update firmware without asking**: Settings → Updates, or the
 settings page), and the UI worker then restarts at once. It reads that setting
 from the store for each request, so switching it off takes effect at once.
+
+A board that only charges is not on the bus: press BOOT first, to start
+VocaKey, and then flash.
 
 With firmware from before the question, or a board that does not start, force
 the ROM bootloader with the buttons. They do not reset the board while the

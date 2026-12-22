@@ -121,6 +121,7 @@ static Model M;      // the frame task's copy, taken at the start of update
 static portMUX_TYPE model_mux = portMUX_INITIALIZER_UNLOCKED;
 static volatile int model_level;         // the microphone, 0..100, fifty times a second: no lock, the last one wins
 static volatile bool model_hw_button;    // BOOT or PWR was pressed
+static int64_t run_from_us;              // when VocaKey started: 0, or after charging when somebody pressed BOOT (About)
 static volatile bool model_prefs_taken;  // the worker took a settings file's preferences: the screen wakes (ui_power.h)
 // The setup screen's QR code: a row of modules per word, bit x — module x. [0] — as made (under model_mux), [1] — the
 // frame task's copy
@@ -1058,6 +1059,7 @@ extern "C" void ui_set_ble(int status) {
 
 extern "C" void ui_charging(bool on) {
   charging = on;
+  if (!on) run_from_us = esp_timer_get_time();
   if (!start_ok) return;  // before ui_init(): the first frame finds it
   halo_frame_wake();
   worker_wake();

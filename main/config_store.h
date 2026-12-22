@@ -274,6 +274,11 @@ esp_err_t config_erase(void);
  * device that no longer exists. */
 uint32_t config_erase_count(void);
 
+/* Is this the first time this very firmware image starts on this board? Asked
+ * once per start, and noted in the store for the next one (a write only when
+ * the answer is yes). An erased store has forgotten it: yes again. */
+bool config_first_start(void);
+
 /* "sk-proj-…GH4a" — for logs and the on-screen status line. Never log the
  * key itself; ESP_LOG output goes over a serial console anyone can attach. */
 void config_mask_key(const char *key, char *out, size_t out_cap);

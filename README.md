@@ -208,6 +208,12 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
 - **Power off:** hold **PWR** for four seconds. After the first second the
   screen shows a ring closing as the time runs out; let go before it closes and
   the board stays on. A short press of PWR switches it back on.
+- **Charging:** plugged in while it was switched off, the board does not start
+  VocaKey. It shows how full the battery is, with an animation, and nothing
+  else runs: no Wi-Fi, no Bluetooth, no keyboard, and a computer sees nothing
+  on the cable. **BOOT** (or a tap of PWR) starts VocaKey. Pull the cable and
+  the board switches off. Without a battery, and the first time new firmware
+  runs, the cable starts VocaKey as it always did.
 - **USB or Bluetooth:** the switch in Settings → Bluetooth decides. Switched
   on, with a computer paired, it types over Bluetooth and nowhere else, whether
   or not a USB cable is in (so it works the same on a computer's port, a
@@ -249,24 +255,25 @@ nor open files: **No file? Show the text** shows the file's text to copy, and
   to full brightness, and the touch presses what it lands on, as on a lit
   screen: hold the big button to dictate, or tap Settings, straight from the
   dimmed screen. The screen rests, and the processor slows to a third of its
-  speed until it lights again; Wi-Fi, Bluetooth and USB stay up. With Always
-  On switched off, the screen goes black instead, and the touch that lights it
-  presses nothing. The panel then sleeps rather than go on scanning a black
-  picture; it lights about a tenth of a second later than a dimmed one does.
-  The microphone and the speaker's codec rest with it, and the touch screen
-  looks for a finger less often: a very light, quick tap on the black screen
-  may take a second one. BOOT still starts a dictation at once, with its tone.
+  speed until it lights again; Wi-Fi, Bluetooth and USB stay up. Plugged in,
+  to a computer or a charger, Always On is on whatever its switch says. With
+  it switched off, on battery, the screen goes black instead, and the touch
+  that lights it presses nothing. The panel then sleeps rather than go on
+  scanning a black picture; it lights about a tenth of a second later than a
+  dimmed one does. The microphone and the speaker's codec rest with it, and
+  the touch screen looks for a finger less often: a very light, quick tap on
+  the black screen may take a second one. BOOT still starts a dictation at
+  once, with its tone.
 - **Battery saver:** saves battery while the screen is off. It is off by
   default. Turn it on in Settings → Battery saver on the device, or under
-  Display on the settings page; it applies at once. It only works when Always
-  On is off, because only then does the screen go fully off. With it on, the
-  processor sleeps while the screen is off and no computer is on the USB
-  cable (on the battery or a charger). Wi-Fi and Bluetooth stay connected,
-  and BOOT, a touch or PWR wake the device as before (PWR within a fifth of a
-  second). Wi-Fi then listens to the network less often, so the settings page
-  can take a moment longer to open while the screen is off. If something
-  doesn't work as expected, turn it off: the device then works as it did
-  before.
+  Display on the settings page; it applies at once. It only works on battery,
+  when Always On is off, because only then does the screen go fully off. With
+  it on, the processor sleeps while the screen is off. Wi-Fi and Bluetooth
+  stay connected, and BOOT, a touch or PWR wake the device as before (PWR
+  within a fifth of a second). Wi-Fi then listens to the network less often,
+  so the settings page can take a moment longer to open while the screen is
+  off. If something doesn't work as expected, turn it off: the device then
+  works as it did before.
 - **Orientation:** upright by default, with both buttons under your right
   thumb. Display → Rotation also offers upside down, and Automatic, which uses
   the board's accelerometer to pick between the two.
@@ -559,6 +566,7 @@ components/core/   pure C, no esp_* headers, host-testable
   menukey.c        BOOT and PWR in a menu: which is on top, whose press it is, what it does
   sleepgate.c      when the chip may sleep: Battery saver on, the screen dark,
                    no computer on USB
+  chargemode.c     plugged in while switched off: charge, or start VocaKey
   devname.c        the device's name, VocaKey-A1B2: the hotspot's and the Bluetooth keyboard's
   vkserver.c       the default service: which endpoint is its, the built-in key its host gets
                    in place of a profile's own, and its certificate always checked
@@ -581,6 +589,7 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
                    worker), ui_record.h (main screen), ui_settings.h,
                    ui_phrases.h (the Phrases list),
                    ui_setup.h (setup hotspot), ui_power.h (dimming, Always On),
+                   ui_charge.h (the charging screen),
                    ui_shape.h (the big button's wave, from HaloWatch),
                    ui_widgets.h, ui_debug.h (bring-up builds only)
   ui/assets/       halo.conf: the fonts and icons; ui/src/halo_assets.* is
@@ -588,6 +597,7 @@ main/              hardware. app_sm.c runs the actions sm.c returns.
   linker.lf        puts the statics of the screens and four other files in PSRAM
   hw_button.c      BOOT: hold to talk, tap to Send; PWR (read by Halo): tap to Undo;
                    in a menu, the menu's (core/menukey.c)
+  charge.c         the charging screen, until BOOT starts VocaKey or the cable is pulled
   sleep_gate.c     light sleep while the screen is dark (core/sleepgate.c says
                    when): the lock that keeps the chip awake otherwise, and
                    what goes quiet so that it can sleep

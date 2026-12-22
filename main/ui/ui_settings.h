@@ -478,7 +478,7 @@ static void about_layout(const HaloView &v0) {
   text_fit(ab_net, sizeof(ab_net), t24, I.sta ? I.ssid : "Not connected", 336);
   if (I.sta) snprintf(ab_url, sizeof(ab_url), "http://%s", I.ip);
   else ab_url[0] = 0;
-  resetwhy_running((uint64_t)esp_timer_get_time() / 1000000u, ab_up, sizeof(ab_up));
+  resetwhy_running((uint64_t)(esp_timer_get_time() - run_from_us) / 1000000u, ab_up, sizeof(ab_up));
   label(ab_head, v, t_title, MID_TITLE, "About", 44, TEXT);
   label(ab_label[0], v, t20, MID20, "Firmware", 90, DIM);
   label(ab_value[0], v, t24, MID24, ab_fw, 118, TEXT);

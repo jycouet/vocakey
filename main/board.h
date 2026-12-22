@@ -46,6 +46,12 @@ esp_err_t board_i2c_bus(i2c_master_bus_handle_t *out);
  * screen. Calling it when the bus exists is harmless. */
 esp_err_t board_i2c_create(void);
 
+/* The same bus before the display engine makes it, for whoever has to ask the
+ * power chip something before it is known which screen to light (pmic_woken_by_cable()). Theirs
+ * alone, and only for as long as that takes: they remove their device and
+ * delete it (i2c_del_master_bus()), or ui_init() cannot make its own. */
+esp_err_t board_i2c_early(i2c_master_bus_handle_t *out);
+
 /* The pins in light sleep (sleep_gate.h). ESP-IDF gives every pin of the
  * ESP32-S3 a second configuration for the sleep, and sets it to "not
  * connected": no output, no input, no pull (its answer to a pin that floats
