@@ -720,8 +720,8 @@
         /></label
       >
       <p class="h" id="bsh">
-        Saves battery while the screen is off. Only works when Always On is off. If something doesn't work as expected,
-        turn this off.
+        Saves battery while the screen is off. Only works on battery, when Always On is off. If something doesn't work
+        as expected, turn this off.
       </p>
       <!-- The rest of the Display and Sound settings, and the Bluetooth switch: set on the device itself, so no fields
            here. An imported settings file sends them with the save. -->
