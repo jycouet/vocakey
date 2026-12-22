@@ -10,6 +10,7 @@
 //   ui_setup.h     the setup hotspot's screen
 //   ui_off.h       PWR held: the countdown to the power going off
 //   ui_update.h    the computer asks to flash new firmware: Restart into the bootloader, or not
+//   ui_charge.h    the charging screen: the cable switched the board on, and nothing else of VocaKey runs
 //   ui_power.h     brightness and dimming
 //   ui_debug.h     bring-up builds only: the `ui` console command
 //
@@ -336,6 +337,8 @@ struct Item : HaloItem {
 
 #include "ui_update.h"
 
+#include "ui_charge.h"
+
 #include "ui_power.h"
 
 // ---------- BOOT and PWR in a menu: what this frame does with them ----------
@@ -369,8 +372,15 @@ static void menu_keys(uint32_t keys, bool lit) {
 }
 
 // ---------- The frame ----------
-enum { FR_NAV, FR_SETUP, FR_DARK, FR_OFF, FR_UPDATE };
+enum { FR_NAV, FR_SETUP, FR_DARK, FR_OFF, FR_UPDATE, FR_CHARGE };
 static int fr_mode = FR_NAV;  // what draw() draws: set at the end of update, so both see the same frame
+static volatile bool charging;  // ui_charging(): the board charges, and VocaKey has not been started
+static bool charge_up;          // its screen is up, or on its way out
+#if UI_DEBUG
+#define CHARGING() (charging || dbg.charge > 0)  // `ui charge 1`: the screen alone, VocaKey running behind it
+#else
+#define CHARGING() charging
+#endif
 
 // A press could not start a dictation for want of a computer (ui_show_bluetooth): the Bluetooth screen, over whatever
 // is open — unless it is what is open, which it is if it was laid out in the frame before this one. Halo opens a
@@ -439,8 +449,11 @@ static void update(float dt) {
   upd_tick(dt);     // the computer asks to flash new firmware
   power_tick(dt);   // dimming and brightness; hides a touch that only woke a black screen
   record_tick(dt);  // the main screen follows the state machine whatever is on top of it
+  const bool charge = CHARGING();
+  charge_up |= charge;
   const int mode = off_up            ? FR_OFF
                    : pw_mode == PW_DARK ? FR_DARK
+                   : charge_up          ? FR_CHARGE
                    : upd_up             ? FR_UPDATE
                    : M.setup            ? FR_SETUP
                                         : FR_NAV;
@@ -451,6 +464,7 @@ static void update(float dt) {
     case FR_OFF: off_update(); break;
     case FR_UPDATE: upd_update(dt); break;
     case FR_SETUP: setup_update(dt); break;
+    case FR_CHARGE: charge_up = charge_update(dt, !charge); break;
     case FR_NAV: halo_nav_update(dt); break;  // transitions, the top screen's update, the screens' layout
   }
   // For the presses after this frame: what is open. Closing: the first screen over the main one on its way back to
@@ -473,6 +487,7 @@ static void draw() {  // for each band with changes, on a black background
     case FR_OFF: off_draw(); break;
     case FR_UPDATE: upd_draw(); break;
     case FR_SETUP: setup_draw(); break;
+    case FR_CHARGE: charge_draw(); break;
     case FR_NAV: halo_nav_draw(); break;
   }
 }
@@ -675,6 +690,7 @@ static void worker_task(void *) {
   record_build();
   setup_build();
   off_build();
+  charge_build();
   power_build();
   halo_nav_begin(RECORD);  // home is the main screen; Settings and the rest open over it, back — from the left edge
 #if UI_DEBUG
@@ -706,6 +722,13 @@ static void worker_task(void *) {
     halo_cpu_scaling(false);
   }
   xSemaphoreGive(started);
+
+  // Charging, only Halo's own loop: the rest of this task asks the network, the keyboard and Bluetooth, which have
+  // not been started (charge.h)
+  while (charging) {
+    halo_loop_step();
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5));
+  }
 
   uint32_t info_at = 0, config_at = 0, erase_seen = config_erase_count();
   bool config_seen = false, phrases_seen = false;
@@ -1031,6 +1054,13 @@ extern "C" void ui_set_usb(bool connected) {
 
 extern "C" void ui_set_ble(int status) {
   MODEL_SET(ble, status);
+}
+
+extern "C" void ui_charging(bool on) {
+  charging = on;
+  if (!start_ok) return;  // before ui_init(): the first frame finds it
+  halo_frame_wake();
+  worker_wake();
 }
 
 extern "C" void ui_set_flip(bool flipped) {
