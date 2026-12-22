@@ -538,10 +538,10 @@ static const HaloScreen UPDATES_SCREEN = {updates_enter, updates_update, updates
 // ---------- Battery saver ----------
 // Switched on, the chip may sleep while the screen is dark and no computer is on the USB cable: ESP-IDF's automatic
 // light sleep, with Wi-Fi and Bluetooth still connected (sleep_gate.h). Off by default, and off the firmware never
-// sleeps. The screen goes dark only with Always On off, which the note says, and the switch works either way: it is
-// one setting, and Always On another. Stored with the settings (app_config_t), like the settings page's own switch
-// for it; as with Updates, the screens' copy changes at once and the worker stores it. The state machine tells the
-// gate when it next applies the stored settings: no restart
+// sleeps. The screen goes dark only with Always On off and no USB power (ui_power.h), which the note says, and the
+// switch works either way: it is one setting, and Always On another. Stored with the settings (app_config_t), like the
+// settings page's own switch for it; as with Updates, the screens' copy changes at once and the worker stores it. The
+// state machine tells the gate when it next applies the stored settings: no restart
 static Item bs_head, bs_note[6];
 static Option bs_switch;
 static float bs_dt;
@@ -561,7 +561,7 @@ static void saver_layout(const HaloView &v0) {
   // The settings page's own words (frontend/src/App.svelte), a sentence to a block of two lines, none wider than the
   // switch above them: what it does, what it needs, and what to do if something goes wrong
   static const char *const NOTE[6] = {"Saves battery while the screen", "is off.",
-                                      "Only works when",                "Always On is off.",
+                                      "Only works on battery, when",    "Always On is off.",
                                       "If something doesn't work as",   "expected, turn this off."};
   static const float NOTE_Y[6] = {168, 196, 236, 264, 304, 332};
   label(bs_head, v, t_title, MID_TITLE, "Battery saver", 44, TEXT);
@@ -624,7 +624,7 @@ static void settings_row(int k, CardRow &r) {
       break;
     case SE_DISPLAY:
       r.title = "Display", r.icon = "\uf042", r.color = 0xFFB030;
-      r.sub = prefs.always_on ? "Always On" : "Always On off";
+      r.sub = prefs.always_on ? "Always On" : "Always On when plugged in";  // on USB power it always is (ui_power.h)
       break;
     case SE_SAVER:
       r.title = "Battery saver", r.icon = "\uf240", r.color = 0xF28B82;
