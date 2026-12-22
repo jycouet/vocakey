@@ -1033,6 +1033,11 @@ extern "C" void ui_set_ble(int status) {
   MODEL_SET(ble, status);
 }
 
+extern "C" uint8_t ui_battery_percent(void) {
+  const HaloBattery b = halo_battery();
+  return b.ok && b.present ? b.percent : 100;
+}
+
 extern "C" void ui_set_flip(bool flipped) {
   halo_flip(flipped);  // a request the frame task applies between frames
 }
