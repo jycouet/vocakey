@@ -199,9 +199,11 @@ Three more things live on this chip:
   need a new partition table on every board in use. The board starts VocaKey
   all the same if there is no battery (the cable is then the only switch), and
   the first time a firmware image runs (`config_first_start()`: the image's
-  hash, in NVS), so that an install ends with VocaKey on the screen however it
-  was flashed. `core/chargemode.c` has the rule, `test_chargemode.c` holds it
-  to that.
+  hash, in NVS), so that an install of new firmware ends with VocaKey on the
+  screen however it was flashed. The same image flashed again, in the
+  bootloader entered by holding BOOT while the cable goes in, is not told from
+  a cable: that ends on the charging screen, and PWR starts VocaKey.
+  `core/chargemode.c` has the rule, `test_chargemode.c` holds it to that.
 - **USB power.** TinyUSB is configured bus-powered, so it assumes VBUS is
   present whenever the firmware runs. But this board keeps running on battery
   after the cable is pulled, so the USB icon follows the AXP2101's

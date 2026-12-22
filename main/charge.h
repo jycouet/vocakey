@@ -19,8 +19,9 @@ extern "C" {
  * here: it is for talking, and nothing is listening yet.
  *
  * If the cable is pulled the board switches off, and this does not return.
- * If the power chip cannot be asked about the cable it returns at once:
- * VocaKey starts, rather than a screen that nothing would end.
+ * If the power chip cannot be asked about the cable it returns, at once or as
+ * soon as that is clear: VocaKey starts, rather than a screen that nothing
+ * would end.
  *
  * After ui_init(), with ui_charging(true) before that. */
 void charge_run(void);

@@ -658,4 +658,4 @@ What transcribes is Cohere Transcribe 2.0 Nano (Apache-2.0), on the CPU, by `onn
 - `main/ui/ui_debug.h` lists the `ui` console overrides for showing screens in states the hardware is not in
   (bring-up builds only).
 - The shipping build's `diag` line (every 5 s on its console) ends with how much the chip has slept, in the last 5 s
-  and since the start: with a computer on the cable, never; the sum is what a night on a charger left behind.
+  and since the start: with power on the cable, never; the sum is what a night on the battery left behind.

@@ -624,7 +624,7 @@ static void settings_row(int k, CardRow &r) {
       break;
     case SE_DISPLAY:
       r.title = "Display", r.icon = "\uf042", r.color = 0xFFB030;
-      r.sub = prefs.always_on ? "Always On" : "Always On when plugged in";  // on USB power it always is (ui_power.h)
+      r.sub = prefs.always_on ? "Always On" : "Dark on battery";  // on USB power it is never dark (ui_power.h)
       break;
     case SE_SAVER:
       r.title = "Battery saver", r.icon = "\uf240", r.color = 0xF28B82;

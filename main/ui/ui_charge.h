@@ -225,6 +225,11 @@ static void ch_drop_step(ChDrop &d) {
   const float below = dy - fminf(ch_surface_y(dx), bottom);               // how far under the surface it is
   if (d.st == 1) {
     d.vx -= side * 1000 * dt;
+    // The board was turned over while it flew: it is pulled away, and does not come back
+    if (d.x < -80 || d.x > W + 80 || d.y < -80 || d.y > H + 80) {
+      d.st = 0;
+      return;
+    }
     if (dx * dx + dy * dy < (R + 2) * (R + 2)) {  // it is taken in
       // It loses speed to the vessel, and falls beside the digits; with little liquid, nearer the middle, where that is
       d.st = 2, d.vx *= 0.80f - 0.55f * halo_clamp01(CH.level.x);
@@ -402,8 +407,9 @@ static bool charge_update(float dt, bool leaving) {
   for (int i = 0; i < CH_DROPS + 2; i++) box[i] = {};
   box[0].take(CD.cx - CD.ro - reach, CD.cy - CD.ro - reach, CD.cx + CD.ro + reach, CD.cy + CD.ro + reach);
   if (leaving && gone < 1) box[0].take(CD.cx - 100, CD.cy - 72, CD.cx + 100, CD.cy + 72);  // the digits: wider than it
+  // What is on the edge of the screen stays on it: of the dimmed picture's shift it takes the part along the edge only
   if (CH.dome.x > 0.3f) {
-    const float R = 26, x = (side > 0 ? W : 0) + side * (R - CH.dome.x) + v.x;
+    const float R = 26, x = (side > 0 ? W : 0) + side * (R - CH.dome.x);
     const float y = (side > 0 ? CH_PORT_Y : H - CH_PORT_Y) + v.y;
     CD.c[CD.n++] = {x, y, R};
     box[1].take(x - R - reach, y - R - reach, x + R + reach, y + R + reach);
@@ -417,7 +423,9 @@ static bool charge_update(float dt, bool leaving) {
   for (int i = 0; i < CH_DROPS; i++) {
     const ChDrop &d = CH.drop[i];
     if (!d.st) continue;
-    const ChCircle a = {d.x + v.x, d.y + v.y, d.r};
+    // Off the edge it takes the rest of the shift little by little, all of it by the time it is at the vessel
+    const float in = halo_clamp01((side > 0 ? W - d.x : d.x) / (CX - CH_R));
+    const ChCircle a = {d.x + v.x * in, d.y + v.y, d.r};
     const ChCircle z = {a.x - d.vx * 0.038f, a.y - d.vy * 0.038f, d.st == 4 ? 1 : d.r * 0.55f};
     for (const ChCircle &c : {a, z}) {
       const float R = c.r + reach;
@@ -447,7 +455,9 @@ static bool charge_update(float dt, bool leaving) {
   ch_pwr.x = side > 0 ? HALO_W + 7 - proud : proud - 7;
   ch_pwr.y = side > 0 ? CH_PWR_Y : HALO_H - CH_PWR_Y;
   ch_pwr.color = mix_rgb(C_ICON_OFF, C_PRIMARY, nudge), ch_pwr.alpha = show;
-  halo_view_commit(ch_pwr, v);
+  HaloView ve = v;
+  ve.x = 0;
+  halo_view_commit(ch_pwr, ve);
 
   // The main screen, under the shrinking vessel (in steps its items tell apart)
   CD.main = leaving && halo_nav_at_home() ? roundf(256 * halo_ease(EASE_EMPH, (CH.out - 0.10f) / 0.32f)) / 256 : 0;

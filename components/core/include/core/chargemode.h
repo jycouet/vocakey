@@ -19,7 +19,9 @@
  *   - This very image has started before. The first start of new firmware is
  *     always VocaKey, however it was flashed: in the bootloader entered by
  *     holding BOOT while the cable went in, the last power-on was the
- *     cable's, and an install is to end with VocaKey on the screen.
+ *     cable's, and an install is to end with VocaKey on the screen. (The
+ *     same image again, flashed that way, is not told from a cable: the board
+ *     then charges, and says to press PWR.)
  *
  * Pure: no hardware in here. */
 #pragma once
