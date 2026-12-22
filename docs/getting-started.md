@@ -119,42 +119,28 @@ Good to know:
 
 ## 4. Talk
 
-This is VocaKey's main screen:
-
-![The main screen: Ready and USB keyboard at the top, the big button in the middle with Undo on its left and Send on its right, and the Settings and Phrases buttons below](../web/src/lib/screen/frames/still-usb.webp)
-
 1. On your computer, click where the words should go.
 2. Hold the big button in the middle, and speak.
 3. When you are done, let go. A moment later, your words are typed.
 
-The two buttons on the board's side work too:
-
-| | On the screen | On the side |
-|---|---|---|
-| **Talk** | Hold the big button | Hold BOOT |
-| **Send** | Tap the paper plane, on the right | Tap BOOT |
-| **Undo** | Tap the round arrow, on the left | Tap PWR |
-| **Switch off** | | Hold PWR for four seconds |
-| **Switch on** | | Press PWR |
+![VocaKey's buttons. On the screen: the big button in the middle is Talk: hold it and speak. Undo, the round arrow on its left, deletes the last text. Send, the paper plane on its right, presses Enter. Below them are Settings, the gear, and Phrases, the speech bubble. The icons at the top are green when connected. On the right side, BOOT is above the USB-C port: hold it to talk, tap it to send. PWR is below the port: tap it to undo, hold it for four seconds to switch off, and tap it to switch on again.](images/buttons.svg)
 
 - **Talk:** you can talk for two minutes at a time. The ring around the button
   fills as you talk, and turns amber for the last 15 seconds. At two minutes,
   VocaKey stops and types what you said.
-- **Send** presses Enter for you, or the Send key you picked in the settings.
-  To say more before you send, hold the button and talk again.
-- **Undo** deletes what was just typed. Tap it again to delete what was typed
-  before that, as far back as your last Send.
-- Send and Undo light up once something is typed.
-- **Phrases** are texts you use often. You save up to ten on the settings
-  page, under **Phrases**. On VocaKey, tap the speech-bubble button, then tap
-  a phrase. VocaKey types it and sends it.
+- **Undo** and **Send** light up once something is typed. To say more before
+  you send, hold the button and talk again.
+- **Undo:** tap it again to delete what was typed before that, as far back as
+  your last Send.
+- **Send** presses Enter, or the Send key you picked in the settings.
+- **Phrases:** you save up to ten on the settings page. Tap one on VocaKey, and
+  it types it and sends it.
 
 ## 5. Change settings
 
-**On VocaKey:** tap the gear button, at the left under the big button. It
-opens Settings: Wi-Fi, Bluetooth, Transcription (which speech service to use,
-if you saved more than one), Keyboard, Send key, Display, Battery saver, Sound,
-Updates and About.
+**On VocaKey:** tap the gear button. It opens Settings: Wi-Fi, Bluetooth,
+Transcription (which speech service to use, if you saved more than one),
+Keyboard, Send key, Display, Battery saver, Sound, Updates and About.
 
 **From a browser:** the setup page is on your Wi-Fi too.
 

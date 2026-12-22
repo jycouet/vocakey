@@ -26,10 +26,10 @@ const SOURCES = import.meta.glob<string>('../../../../docs/*.md', { query: '?raw
 
 /**
  * The images a doc may show, by URL. A doc names them by their path in the repository, as GitHub does; this is the
- * list of those the site can serve. The screen stills are the website's own captures of the firmware (frames.ts). A
- * new image elsewhere goes in this glob.
+ * list of those the site can serve. The screen stills are the website's own captures of the firmware (frames.ts); the
+ * drawings are the docs' own, docs/images/*.svg. A new image elsewhere goes in this glob.
  */
-const IMAGES = import.meta.glob<string>('../screen/frames/still-*.webp', {
+const IMAGES = import.meta.glob<string>(['../screen/frames/still-*.webp', '../../../../docs/images/*.svg'], {
 	query: '?url',
 	import: 'default',
 	eager: true
@@ -226,13 +226,15 @@ function renderAll(): Map<DocSlug, RenderedDoc> {
 				}
 				const alt = escape(decodeEntities(token.text));
 				// A screen still has its twice-as-sharp copy beside it (frames.ts), for the page's high-density screens
-				const sharp = images.get(target.replace(/\.webp$/, '@2x.webp'));
 				const screen = target.includes('/screen/frames/still-');
+				const sharp = screen && images.get(target.replace(/\.webp$/, '@2x.webp'));
+				const drawing = target.endsWith('.svg') ? svgSize(target) : undefined;
 				const attrs = [
 					`src="${url}"`,
 					sharp ? `srcset="${url} 1x, ${sharp} 2x"` : '',
 					`alt="${alt}"`,
 					screen ? `width="${SCREEN.width}" height="${SCREEN.height}" class="screen"` : '',
+					drawing ? `width="${drawing.width}" height="${drawing.height}" class="drawing"` : '',
 					'loading="lazy" decoding="async"'
 				];
 				return `<img ${attrs.filter(Boolean).join(' ')}>`;
@@ -255,6 +257,13 @@ function renderAll(): Map<DocSlug, RenderedDoc> {
 function fromDocs(written: string): string {
 	const joined = written.startsWith('/') ? written.slice(1) : path.posix.join('docs', written);
 	return path.posix.normalize(joined || '.').replace(/(.)\/$/, '$1');
+}
+
+/** A drawing's size, from its viewBox: the page keeps its place until it has loaded. */
+function svgSize(repoPath: string): { width: number; height: number } {
+	const box = /<svg[^>]*\sviewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(fs.readFileSync(path.join(ROOT, repoPath), 'utf8'));
+	if (!box) throw new Error(`docs: ${repoPath} has no viewBox="0 0 width height"`);
+	return { width: Number(box[1]), height: Number(box[2]) };
 }
 
 /** A link to the site itself (SITE, with or without its closing slash), as a path from the site's root. */

@@ -422,7 +422,9 @@ the link check shares); links to another published doc go to its page, anything 
 or anchor that does not resolve fails the build. Raw HTML shows as text, and a link may leave the repo only by http(s)
 or mailto. `bun run check:links` (in CI after the build) checks every link in the built site. To publish a doc: add it
 to `DOCS` in `web/src/lib/docs.ts` and its name and one-line description to `docs.pages` in `copy.ts`; an image it
-shows must be in `IMAGES` in `server/docs.ts`. `docs/streaming-transcription.md` is deliberately not published.
+shows must be in `IMAGES` in `server/docs.ts` (`docs/images/*.svg` is). `docs/images/buttons.svg`, the picture of the
+device and what its buttons do, is drawn by hand: change it when the main screen or what a button does changes, and its
+alt text in `docs/getting-started.md` with it. `docs/streaming-transcription.md` is deliberately not published.
 
 The published docs are for people who use the device and are not technical: very simple language, nothing about how it
 works inside. The site's Hardware and Security pages are `docs/boards.md` and `docs/what-is-saved.md` (the slugs stay
