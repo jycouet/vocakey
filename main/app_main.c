@@ -18,6 +18,7 @@
 #include "beeper.h"
 #include "ble_kbd.h"
 #include "board.h"
+#include "charge.h"
 #include "config_store.h"
 #include "diagnostics.h"
 #include "esp_app_desc.h"
@@ -46,7 +47,8 @@ void app_main(void)
      * readable. CONFIG_LOG_MAXIMUM_LEVEL_DEBUG is what keeps the ESP_LOGD calls
      * from being stripped at compile time. */
     for (const char *const *tag = (const char *const[]){"ui", "sm", "audio", "stt", "hid", "beep",
-                                                        "diag", "prov", "net", "pmic", "button", "ble", "orient", "board", "sleep", NULL};
+                                                        "diag", "prov", "net", "pmic", "button", "ble", "orient", "board", "sleep",
+                                                        "charge", NULL};
          *tag != NULL; tag++) {
         esp_log_level_set(*tag, ESP_LOG_DEBUG);
     }
@@ -79,6 +81,19 @@ void app_main(void)
                  (unsigned)room.total_entries, (unsigned)room.free_entries);
     }
 
+    /* Plugged in while it was switched off, the board charges and VocaKey
+     * does not start (charge.h). Known before the screen comes up, so that
+     * the charging screen is the first thing it shows, and the right way up:
+     * the charge comes in on the side the cable is on. (In Automatic the
+     * accelerometer says so a moment later.) */
+    const bool plugged_in = pmic_woken_by_cable(config_first_start());
+    app_config_t cfg;
+    if (plugged_in) {
+        ESP_ERROR_CHECK(config_load(&cfg));
+        ui_set_flip(cfg.orientation == ORIENT_FLIPPED);
+        ui_charging(true);
+    }
+
     /* The panel, the touch chip and the shared I2C bus. If the display engine
      * refuses to start (it does that once after two crash resets in a row)
      * there is no screen; the I2C bus is then made here, so that the PMIC,
@@ -91,6 +106,17 @@ void app_main(void)
     }
     ESP_LOGI(TAG, "internal heap after display: %u KB",
              (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+
+    bool orient_up = false;
+    if (plugged_in && have_ui) {
+        /* Here until PWR is pressed, or until the cable is pulled, which
+         * switches the board off. After it VocaKey starts as it always
+         * does. */
+        orient_up = orient_start(cfg.orientation) == ESP_OK;
+        charge_run();
+    } else if (plugged_in) {
+        ui_charging(false); /* no screen to show it on: VocaKey, which works without one */
+    }
 
     /* What each wired pin does in a light sleep: stay as it is (board.h).
      * After the screen: on its way up Halo clears any wake-up left on BOOT
@@ -117,14 +143,14 @@ void app_main(void)
      * decision, driven by whether an SSID is stored. */
     ESP_ERROR_CHECK(net_init_common());
 
-    app_config_t cfg;
     ESP_ERROR_CHECK(config_load(&cfg));
 
     app_sm_start(&cfg);
 
     /* Which way up, and the accelerometer for auto-flip. Not fatal: without
-     * the sensor, the two fixed ways still work. */
-    if (orient_start(cfg.orientation) != ESP_OK) {
+     * the sensor, the two fixed ways still work. Up already if the board
+     * was charging. */
+    if (!orient_up && orient_start(cfg.orientation) != ESP_OK) {
         ESP_LOGE(TAG, "orientation task failed to start");
     }
 

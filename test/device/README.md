@@ -174,11 +174,13 @@ takes any cable with power for its console's computer, so by itself a board on t
   sleeps the chip refused, how many a pin ended, how far the tick count ran ahead of the clock, and the levels of
   BOOT, the panel's TE and the touch chip's interrupt.
 - `sleep window S` takes the console's own cable for a charger's for S seconds: with Battery saver on and the screen
-  dark (`ui dim`, or its own time) the chip then sleeps. The console's USB pad is off for that long, so the port is
-  silent: the computer keeps it, and it answers again when the window is over. (Left alone, light sleep switches
-  that pad off and on twenty times a second, and after minutes of a port that answered only now and then macOS no
-  longer took it up by itself.) Nothing can end a window early, since nothing typed arrives: close the port, wait
-  it out, open the port again and ask `sleep`. It opened at the first try after windows of 20 s to 25 minutes.
+  dark the chip then sleeps. The screen never goes dark on USB power, and needs Always On off besides: `ui usb 0`
+  first, which tells the screens there is none, then a second later `ui dim` (or its own time). `ui usb -1` ends it.
+  The console's USB pad is off for that long, so the port is silent: the computer keeps it, and it answers again when
+  the window is over. (Left alone, light sleep switches that pad off and on twenty times a second, and after minutes of
+  a port that answered only now and then macOS no longer took it up by itself.) Nothing can end a window early, since
+  nothing typed arrives: close the port, wait it out, open the port again and ask `sleep`. It opened at the first try
+  after windows of 20 s to 25 minutes.
 - `sleep locks` prints ESP-IDF's table of power-management locks (who held the chip awake, for how long) and the
   time spent in each mode. The `awake` lock is the gate's own. `CONFIG_PM_PROFILING`, bring-up builds only.
 

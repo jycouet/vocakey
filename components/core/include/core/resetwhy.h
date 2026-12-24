@@ -24,7 +24,9 @@
  *   last time the board was off. The log gives it as "last off" and the About
  *   screen does not go by it.
  *     bit 0  the PWR key, held             bit 4  USB power over-voltage
- *     bit 1  software (register 0x10)      bit 5  a DCDC rail under-voltage
+ *     bit 1  software (register 0x10:      bit 5  a DCDC rail under-voltage
+ *            unplugged while charging,
+ *            main/charge.h)
  *     bit 2  the PWR pin low, in EN mode   bit 6  a DCDC rail over-voltage
  *     bit 3  VSYS under-voltage            bit 7  the chip too hot
  *

@@ -73,6 +73,12 @@ void ui_full_speed(void);
 void ui_set_wifi(bool connected);
 void ui_set_usb(bool connected);
 
+/* The board charges and VocaKey has not been started (charge.h): the charging
+ * screen, over everything, and the UI worker leaves alone what is not running.
+ * true before ui_init(), so that it is the first thing shown; false once
+ * VocaKey starts, which takes it down by its own short animation. */
+void ui_charging(bool on);
+
 /* Bluetooth: 0 = off / no host, 1 = pairing open, 2 = a paired host connected
  * (ble_kbd_status_t's values). */
 void ui_set_ble(int status);

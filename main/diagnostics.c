@@ -183,9 +183,9 @@ static void report_task(void *arg)
 
         /* The chip's sleep (sleep_gate.h): the share of the time since the
          * last line, the naps it took, and the sum since the start. The
-         * last is what a shipping build has to show for a night on a
-         * charger: its console is a computer's, and with a computer on the
-         * cable it does not sleep. */
+         * last is what a shipping build has to show for a night on the
+         * battery: its console is a computer's, and with power on the cable
+         * the screen is never dark and it does not sleep. */
         uint32_t naps;
         uint64_t asleep_us;
         sleep_gate_stats(&naps, &asleep_us);

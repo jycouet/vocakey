@@ -1,9 +1,13 @@
 #include "pmic.h"
 
 #include "board.h"
+#include "core/chargemode.h"
 #include "driver/i2c_master.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "pmic";
 
@@ -16,6 +20,7 @@ static const char *TAG = "pmic";
 #define REG_STATUS2   0x01
 #define REG_CHIP_ID   0x03
 #define REG_NOTE      0x04 /* DATA_BUFFER 0: a byte the chip only keeps (pmic_note()) */
+#define REG_COMMON    0x10 /* bit 0: written 1, the chip switches the board off. The other bits stay as they are */
 #define REG_PWRON_STS 0x20
 #define REG_PWROFF_STS 0x21
 #define REG_PWROFF_EN 0x22 /* bit1: holding PWR for OFFLEVEL powers the board off */
@@ -55,6 +60,11 @@ static const char *TAG = "pmic";
 static uint8_t aldo_mv_to_code(uint16_t mv) { return (uint8_t)((mv - 500u) / 100u); }
 static uint16_t aldo_code_to_mv(uint8_t code) { return (uint16_t)(500u + (code & ALDO_VOL_MASK) * 100u); }
 
+static const i2c_device_config_t AXP2101_DEV = {
+    .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+    .device_address  = AXP2101_ADDR,
+    .scl_speed_hz    = 100000,
+};
 static i2c_master_dev_handle_t s_dev;
 
 /* Called twice on purpose: once from app_main() straight after ui_init(),
@@ -82,6 +92,21 @@ static esp_err_t reg_read(uint8_t reg, uint8_t *val)
 }
 
 #define STATUS1_VBUS_GOOD (1u << 5)
+#define STATUS1_BATTERY   (1u << 3)
+#define COMMON_SOFT_OFF   0x01
+
+esp_err_t pmic_usb_power(bool *present)
+{
+    uint8_t v;
+    if (s_dev == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const esp_err_t err = reg_read(REG_STATUS1, &v);
+    if (err == ESP_OK) {
+        *present = (v & STATUS1_VBUS_GOOD) != 0;
+    }
+    return err;
+}
 
 bool pmic_vbus_present(void)
 {
@@ -89,14 +114,9 @@ bool pmic_vbus_present(void)
      * the accelerometer) says nothing about the cable: try once more, and then
      * keep the last answer. Typing over USB stops when this turns false. */
     static bool last;
-    if (s_dev == NULL) {
-        return false;
+    if (pmic_usb_power(&last) != ESP_OK) {
+        (void)pmic_usb_power(&last);
     }
-    uint8_t v;
-    if (reg_read(REG_STATUS1, &v) != ESP_OK && reg_read(REG_STATUS1, &v) != ESP_OK) {
-        return last;
-    }
-    last = (v & STATUS1_VBUS_GOOD) != 0;
     return last;
 }
 
@@ -215,6 +235,129 @@ static void pwr_times_read(void)
              s_pwr_long_ms, s_pwr_off_ms, v);
 }
 
+/* The chip on the bus there is, and that it is an AXP2101. */
+static esp_err_t identify(void)
+{
+    uint8_t id = 0;
+    if (reg_read(REG_CHIP_ID, &id) != ESP_OK) {
+        ESP_LOGE(TAG, "AXP2101 did not answer at 0x%02X", AXP2101_ADDR);
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (id != CHIP_ID_A && id != CHIP_ID_B) {
+        /* Refuse to write registers on a chip we have not identified. */
+        ESP_LOGE(TAG, "unexpected chip id 0x%02X (want 0x%02X or 0x%02X); not writing", id,
+                 CHIP_ID_A, CHIP_ID_B);
+        return ESP_ERR_NOT_FOUND;
+    }
+    s_status.chip_id = id;
+    return ESP_OK;
+}
+
+/* On Halo's bus, for good. Halo has a handle on this chip too, for the PWR key
+ * and the battery. The i2c_master driver serialises the two, transaction by
+ * transaction. */
+static esp_err_t attach(void)
+{
+    if (s_dev == NULL) {
+        i2c_master_bus_handle_t bus;
+        ESP_RETURN_ON_ERROR(board_i2c_bus(&bus), TAG, "no I2C bus");
+        ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus, &AXP2101_DEV, &s_dev), TAG, "add axp2101");
+    }
+    ESP_RETURN_ON_ERROR(identify(), TAG, "identify");
+    ESP_LOGI(TAG, "AXP2101 found, chip id 0x%02X", s_status.chip_id);
+    s_chip_ok = true;
+    return ESP_OK;
+}
+
+/* How long the PWR key takes. Holding it powers the board off, in the chip
+ * itself: after 4 s now, not the chip's own 6. And a press stops being a tap
+ * (Undo) after 1 s instead of 1.5, which is when the screen starts its
+ * countdown to that power-off (ui_off.h): three of the four seconds are then
+ * visibly a hold, with a way out. ONLEVEL, the press that powers the board on,
+ * stays as it is. Only these four bits change. If the write fails the chip
+ * keeps its times, and the read-back at the end is what the screen goes by. */
+static void pwr_times_set(void)
+{
+    _Static_assert(PMIC_PWR_LONG_MS >= 1000 && PMIC_PWR_LONG_MS <= 2500 && PMIC_PWR_LONG_MS % 500 == 0,
+                   "IRQLEVEL is 1 to 2.5 s in steps of 0.5");
+    _Static_assert(PMIC_PWR_OFF_MS >= 4000 && PMIC_PWR_OFF_MS <= 10000 && PMIC_PWR_OFF_MS % 2000 == 0,
+                   "OFFLEVEL is 4 to 10 s in steps of 2");
+    const uint8_t levels = (uint8_t)((((PMIC_PWR_LONG_MS - 1000) / 500) << PWRKEY_IRQLEVEL_SHIFT) |
+                                     (((PMIC_PWR_OFF_MS - 4000) / 2000) << PWRKEY_OFFLEVEL_SHIFT));
+    if (reg_update(REG_PWRKEY_TIMES,
+                   (PWRKEY_LEVEL_MASK << PWRKEY_IRQLEVEL_SHIFT) | (PWRKEY_LEVEL_MASK << PWRKEY_OFFLEVEL_SHIFT),
+                   levels) != ESP_OK) {
+        ESP_LOGW(TAG, "PWR key times not set; the chip keeps its own");
+    }
+    pwr_times_read();
+}
+
+esp_err_t pmic_attach(void)
+{
+    ESP_RETURN_ON_ERROR(attach(), TAG, "attach");
+    pwr_times_set();
+    return ESP_OK;
+}
+
+/* The chip looks for a battery once USB power is there, and how long that
+ * takes the datasheet does not say (on the owner's board it had one at the
+ * first look). Only asked when all else says "charge". */
+#define BATTERY_LOOKS   7
+#define BATTERY_LOOK_MS 50
+
+/* pmic_woken_by_cable(), once it has the chip on a bus of its own. */
+static bool woken_by_cable(bool first_start)
+{
+    uint8_t irq0 = 0, status = 0;
+    chargemode_t in = {.power_on = true, .battery = true, .first_start = first_start};
+    if (identify() != ESP_OK || reg_read_twice(REG_PWRON_STS, &in.pmic_on) != ESP_OK ||
+        reg_read_twice(REG_IRQ_EN0, &irq0) != ESP_OK) {
+        return false;
+    }
+    in.switched_on = (irq0 & IRQ_EN0_MARK) != 0;
+    if (!chargemode(&in)) {
+        return false;
+    }
+    int looks = 0;
+    do {
+        if (looks > 0) {
+            vTaskDelay(pdMS_TO_TICKS(BATTERY_LOOK_MS));
+        }
+        in.battery = reg_read(REG_STATUS1, &status) == ESP_OK && (status & STATUS1_BATTERY) != 0;
+    } while (!in.battery && ++looks < BATTERY_LOOKS);
+    return chargemode(&in);
+}
+
+bool pmic_woken_by_cable(bool first_start)
+{
+    if (esp_reset_reason() != ESP_RST_POWERON) {
+        return false; /* it was running */
+    }
+    i2c_master_bus_handle_t bus;
+    if (board_i2c_early(&bus) != ESP_OK) {
+        return false;
+    }
+    bool woken = false;
+    if (i2c_master_bus_add_device(bus, &AXP2101_DEV, &s_dev) == ESP_OK) {
+        woken = woken_by_cable(first_start);
+        ESP_ERROR_CHECK_WITHOUT_ABORT(i2c_master_bus_rm_device(s_dev));
+    }
+    s_dev = NULL; /* attach() adds the chip to the bus that lasts */
+    ESP_ERROR_CHECK_WITHOUT_ABORT(i2c_del_master_bus(bus));
+    return woken;
+}
+
+/* From the write to the rails going: milliseconds. */
+#define SWITCH_OFF_MS 1000
+
+void pmic_switch_off(void)
+{
+    if (s_chip_ok && reg_update(REG_COMMON, 0x00, COMMON_SOFT_OFF) == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(SWITCH_OFF_MS));
+    }
+    ESP_LOGE(TAG, "the chip did not switch the board off");
+}
+
 esp_err_t pmic_init(pmic_status_t *out)
 {
     if (s_done) {
@@ -227,33 +370,7 @@ esp_err_t pmic_init(pmic_status_t *out)
         *out = (pmic_status_t){0};
     }
 
-    /* Halo has a handle on this chip too, for the PWR key and the battery.
-     * The i2c_master driver serialises the two, transaction by transaction. */
-    if (s_dev == NULL) {
-        i2c_master_bus_handle_t bus;
-        ESP_RETURN_ON_ERROR(board_i2c_bus(&bus), TAG, "no I2C bus");
-        const i2c_device_config_t dev_cfg = {
-            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-            .device_address  = AXP2101_ADDR,
-            .scl_speed_hz    = 100000,
-        };
-        ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus, &dev_cfg, &s_dev), TAG, "add axp2101");
-    }
-
-    uint8_t id = 0;
-    if (reg_read(REG_CHIP_ID, &id) != ESP_OK) {
-        ESP_LOGE(TAG, "AXP2101 did not answer at 0x%02X", AXP2101_ADDR);
-        return ESP_ERR_NOT_FOUND;
-    }
-    if (id != CHIP_ID_A && id != CHIP_ID_B) {
-        /* Refuse to write registers on a chip we have not identified. */
-        ESP_LOGE(TAG, "unexpected chip id 0x%02X (want 0x%02X or 0x%02X); not writing", id,
-                 CHIP_ID_A, CHIP_ID_B);
-        return ESP_ERR_NOT_FOUND;
-    }
-    ESP_LOGI(TAG, "AXP2101 found, chip id 0x%02X", id);
-
-    s_chip_ok = true;
+    ESP_RETURN_ON_ERROR(attach(), TAG, "attach");
 
     /* How the board was last switched on and off, for diag_reset_init().
      * Nothing here changes either register, and nothing could. And whether
@@ -278,7 +395,7 @@ esp_err_t pmic_init(pmic_status_t *out)
 
     dump_rails("before");
 
-    /* Two of the three writes made here to what the chip does (the others
+    /* Two of the three writes a start makes to what the chip does (the others
      * are to what it only keeps: the power-on mark above, and pmic_note()'s
      * spare byte). ALDO1 = 3.3 V, then enable it. Voltage
      * first, so the rail never comes up at the wrong level. Halo has just
@@ -288,26 +405,8 @@ esp_err_t pmic_init(pmic_status_t *out)
     ESP_RETURN_ON_ERROR(reg_update(REG_ALDO1_VOL, ALDO_VOL_MASK, code), TAG, "set ALDO1 voltage");
     ESP_RETURN_ON_ERROR(reg_update(REG_LDO_ONOFF0, 0x00, ALDO1_EN_BIT), TAG, "enable ALDO1");
 
-    /* The third and last: how long the PWR key takes. Holding it powers
-     * the board off, in the chip itself: after 4 s now, not the chip's own 6.
-     * And a press stops being a tap (Undo) after 1 s instead of 1.5, which is
-     * when the screen starts its countdown to that power-off (ui_off.h): three
-     * of the four seconds are then visibly a hold, with a way out. ONLEVEL,
-     * the press that powers the board on, stays as it is. Only these four bits
-     * change. If the write fails the chip keeps its times, and the read-back
-     * below is what the screen goes by. */
-    _Static_assert(PMIC_PWR_LONG_MS >= 1000 && PMIC_PWR_LONG_MS <= 2500 && PMIC_PWR_LONG_MS % 500 == 0,
-                   "IRQLEVEL is 1 to 2.5 s in steps of 0.5");
-    _Static_assert(PMIC_PWR_OFF_MS >= 4000 && PMIC_PWR_OFF_MS <= 10000 && PMIC_PWR_OFF_MS % 2000 == 0,
-                   "OFFLEVEL is 4 to 10 s in steps of 2");
-    const uint8_t levels = (uint8_t)((((PMIC_PWR_LONG_MS - 1000) / 500) << PWRKEY_IRQLEVEL_SHIFT) |
-                                     (((PMIC_PWR_OFF_MS - 4000) / 2000) << PWRKEY_OFFLEVEL_SHIFT));
-    if (reg_update(REG_PWRKEY_TIMES,
-                   (PWRKEY_LEVEL_MASK << PWRKEY_IRQLEVEL_SHIFT) | (PWRKEY_LEVEL_MASK << PWRKEY_OFFLEVEL_SHIFT),
-                   levels) != ESP_OK) {
-        ESP_LOGW(TAG, "PWR key times not set; the chip keeps its own");
-    }
-    pwr_times_read();
+    /* The third and last: how long the PWR key takes. */
+    pwr_times_set();
 
     dump_rails("after");
 
@@ -317,7 +416,7 @@ esp_err_t pmic_init(pmic_status_t *out)
 
     s_status = (pmic_status_t){
         .present  = true,
-        .chip_id  = id,
+        .chip_id  = s_status.chip_id,
         .aldo1_on = (ldo & ALDO1_EN_BIT) != 0,
         .aldo1_mv = aldo_code_to_mv(vol),
     };

@@ -1724,7 +1724,7 @@ describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Use VocaKey server or Use my s
 // Not on the old page (E2E_ROOT), which had no such switch.
 describe.skipIf(!!process.env.E2E_ROOT)('hotspot: Battery saver', () => {
   const NOTE =
-    'Saves battery while the screen is off. Only works when Always On is off. If something doesn\'t work as expected, ' +
+    'Saves battery while the screen is off. Only works on battery, when Always On is off. If something doesn\'t work as expected, ' +
     'turn this off.';
 
   test('off unless switched on, with its note; sent only when it was changed here, on or off', async () => {

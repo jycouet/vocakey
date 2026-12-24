@@ -21,6 +21,7 @@ idf_component_register(
         "app_main.c"
         "app_sm.c"
         "board.c"
+        "charge.c"
         "config_store.c"
         "provisioning.c"
         "pmic.c"

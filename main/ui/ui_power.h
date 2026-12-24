@@ -7,6 +7,10 @@
 // presses nothing: on a black screen there was nothing to aim at. A finger that lands while the screen fades out
 // counts as landing on what the fade ends in. With "Dim after: Never" it stays lit.
 //
+// On USB power, a computer's or a charger's, Always On is on whatever its switch says (pw_always_on): there is no
+// battery to save. The cable going in brings a black screen back dimmed, and coming out sends a dimmed one to black, if
+// the switch is off. Neither lights it: a computer that cuts its ports' power as it sleeps would light the room.
+//
 // Black, the panel sleeps (halo_display_on(false): Display Off and Sleep In): at brightness 0 it went on scanning 60
 // times a second with its boosters up. Its TE stops with it, and the frames run by the clock instead (halo_frame.cpp).
 // Whatever lights the screen wakes it first: Sleep Out, the whole picture drawn into its memory, then Display On, so the
@@ -59,12 +63,16 @@
 
 #define PW_DIM_BRIGHT 28  // the dimmed panel (of 255); never more than half of the brightness set
 #define PW_STILL_EVERY 4  // dimmed or dark: a frame every 4th refresh while nothing moves
+// The cable is out once its power has not been seen for this long. The state machine looks twice a second (ui_set_usb),
+// so that is two looks in a row: one alone can be wrong, and the screen would blink black
+#define PW_UNPLUG_US 1000000
 
 enum { PW_ACTIVE, PW_FADING, PW_DIM, PW_DARK };
 static int pw_mode = PW_ACTIVE;
 static HaloSpring pw_power = {1, 0, 1};  // 1 — full brightness, 0 — dimmed (or off)
 static float pw_shown;                   // the brightness setting as shown: the slider's steps glide
 static int64_t pw_active_us;             // the last touch, button or dictation
+static int64_t pw_usb_us;                // when the cable last had power
 static bool pw_swallow;                  // the finger that woke a black screen is still down: it presses nothing
 static float pw_fx, pw_fy;               // the finger that woke a dimmed screen: the shift of the picture it landed on
 static bool pw_fmoved;                   // halo_finger holds that finger moved by it (power_finger_raw puts it back)
@@ -93,6 +101,12 @@ static uint8_t pw_start_level() {  // the first frame's brightness
   return BRIGHT[b <= BRIGHT_STEPS ? b : BRIGHT_STEPS];
 }
 
+// Always On as it applies now: switched on, or the board on USB power
+static bool pw_always_on(int64_t now) {
+  if (M.usb) pw_usb_us = now;
+  return prefs.always_on || now - pw_usb_us < PW_UNPLUG_US;
+}
+
 // Every frame, right before halo_finger_update: the finger back where the touch chip has it, for Halo's own reckoning
 // (its drag threshold is measured from where the finger came down)
 static void power_finger_raw() {
@@ -106,6 +120,7 @@ static void power_finger_raw() {
 static void power_tick(float dt) {
   HaloFinger &f = halo_finger;
   const int64_t now = esp_timer_get_time();
+  const bool always_on = pw_always_on(now);
   // A button, or a settings file's preferences taken (ui.cpp): either wakes the screen, and starts its time again
   const bool hw = __atomic_exchange_n(&model_hw_button, false, __ATOMIC_RELAXED) |
                   __atomic_exchange_n(&model_prefs_taken, false, __ATOMIC_RELAXED);
@@ -132,12 +147,12 @@ static void power_tick(float dt) {
       if (f.down || hw || busy || M.setup || off_up || upd_up) {  // in use: lit (a fade under way turns back)
         // A finger that lands while the screen fades to black is reaching for a screen that already looks dark: it
         // wakes it and presses nothing, as on a black one. Fading to dimmed (Always On), it presses, as on a dimmed one
-        if (pw_mode == PW_FADING && f.down && !prefs.always_on) pw_swallow = true;
+        if (pw_mode == PW_FADING && f.down && !always_on) pw_swallow = true;
         pw_active_us = now, pw_mode = PW_ACTIVE, pw_power.target = 1;
       } else if (pw_mode == PW_ACTIVE) {
         if (prefs.dim_s && now - pw_active_us > (int64_t)prefs.dim_s * 1000000) pw_mode = PW_FADING, pw_power.target = 0;
       } else if (pw_power.x < 0.01f) {
-        pw_mode = prefs.always_on ? PW_DIM : PW_DARK;
+        pw_mode = always_on ? PW_DIM : PW_DARK;
       }
       break;
     case PW_DIM:
@@ -147,6 +162,8 @@ static void power_tick(float dt) {
         pw_swallow = pw_mode == PW_DARK && (f.down || touch);  // dimmed, the touch presses what it lands on
         pw_mode = PW_ACTIVE, pw_active_us = now;
         halo_spring_set(pw_power, 1);
+      } else {
+        pw_mode = always_on ? PW_DIM : PW_DARK;  // the cable went in, or came out
       }
       break;
     }
@@ -170,7 +187,7 @@ static void power_tick(float dt) {
   const float want = pw_start_level();
   pw_shown += (want - pw_shown) * fminf(1, dt * 14);
   if (fabsf(want - pw_shown) < 0.5f) pw_shown = want;
-  const float k = halo_clamp01(pw_power.x), low = prefs.always_on ? fminf(PW_DIM_BRIGHT, pw_shown / 2) : 0;
+  const float k = halo_clamp01(pw_power.x), low = always_on ? fminf(PW_DIM_BRIGHT, pw_shown / 2) : 0;
   int level = (int)lroundf(low + (pw_shown - low) * k * k);  // the eye: the fade's end is the slow part
   if (pw_mode == PW_DARK) level = 0;
   if (level != pw_sent) halo_brightness(level), pw_sent = level;
