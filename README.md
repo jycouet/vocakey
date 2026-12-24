@@ -316,16 +316,20 @@ typed into the host.**
 | Settings file: export and import on the settings page | ✅ on hardware, on the home network, from Chromium: export, an import that changed the device's own preferences, and an import back that left every setting as it was; the hotspot and a phone's sign-in sheet: validation pending |
 | The Bluetooth screen opening when there is no computer to type into | ✅ the screen opening, on hardware; a real press with no computer: validation pending |
 | Upright, upside down, and auto-flip (QMI8658) | ✅ implemented; hardware validation pending |
-| Selectable keyboard layouts — 14, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
+| Selectable keyboard layouts — 17, see below | ✅ implemented; macOS tables checked against macOS's own layout data, hardware validation pending |
 | Cyrillic: Ukrainian | ✅ implemented; hardware validation pending |
 
 The setup page asks which layout the *computer* is set to — the host decodes
 our keystrokes through its own layout, so the two must match.
 
-- **For Windows and Linux** (12): US, UK, US International, Portuguese
+- **For Windows and Linux** (13): US, UK, US International, Portuguese
   (Brazil ABNT2 and Portugal), Spanish (Spain and Latin America), French
-  AZERTY, German QWERTZ, Italian, Swedish, and Ukrainian (Enhanced).
-- **For macOS** (2): Swedish - Pro and Ukrainian. US works on any computer.
+  AZERTY, German QWERTZ, Italian, Hungarian QWERTZ, Swedish, and Ukrainian
+  (Enhanced).
+- **For macOS** (4): Hungarian (an ANSI and an ISO version), Swedish - Pro and
+  Ukrainian. US works on any computer. macOS swaps two keys by whether it took
+  the keyboard for an ANSI or an ISO one, and Hungarian needs both: if `í`
+  comes out as `0`, pick the other version.
 
 Accents type natively (dead keys where the layout composes them). A character
 the layout cannot produce falls back to its bare letter (`ação` arrives as

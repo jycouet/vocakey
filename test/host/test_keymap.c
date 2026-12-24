@@ -146,7 +146,7 @@ TEST_MAIN("keymap", {
     CHECK(keymap_by_name("qwerty") == NULL);
     CHECK(keymap_by_name("") == NULL);
     CHECK(keymap_by_name(NULL) == NULL);
-    CHECK_EQ_INT(keymap_layouts_count, 14);
+    CHECK_EQ_INT(keymap_layouts_count, 17);
 
     /* --- invariants every built-in layout must hold --- */
     for (size_t li = 0; li < keymap_layouts_count; li++) {
@@ -550,4 +550,75 @@ TEST_MAIN("keymap", {
     s = resolve(&keymap_uamac, 0x0454, &r); /* є */
     CHECK_EQ_INT(r, KEYMAP_EXACT);
     CHECK_EQ_INT(s.steps[0].key, HID_KEY_APOSTROPHE);
+
+    /* Hungarian: QWERTZ, 0 left of 1, í right of left Shift, and every letter
+     * of its own is one key on every system. */
+    static const uint32_t hu_letters[] = {
+        0x00E1, 0x00E9, 0x00ED, 0x00F3, 0x00F6, 0x0151, 0x00FA, 0x00FC, 0x0171, /* á é í ó ö ő ú ü ű */
+        0x00C1, 0x00C9, 0x00CD, 0x00D3, 0x00D6, 0x0150, 0x00DA, 0x00DC, 0x0170, /* and the capitals */
+    };
+    static const keymap_layout_t *const hu[] = {&keymap_hu, &keymap_humacansi, &keymap_humaciso};
+    CHECK(keymap_by_name("hu") == &keymap_hu);
+    CHECK(keymap_by_name("hu-mac-ansi") == &keymap_humacansi);
+    CHECK(keymap_by_name("hu-mac-iso") == &keymap_humaciso);
+    for (size_t l = 0; l < 3; l++) {
+        for (size_t i = 0; i < sizeof(hu_letters) / sizeof(hu_letters[0]); i++) {
+            s = resolve(hu[l], hu_letters[i], &r);
+            CHECK_EQ_INT(r, KEYMAP_EXACT);
+            CHECK_EQ_INT(s.n, 1);
+            CHECK_EQ_INT(s.steps[0].mod, i < 9 ? HID_MOD_NONE : HID_MOD_LSHIFT);
+        }
+        s = resolve(hu[l], 'z', &r);
+        CHECK_EQ_INT(s.steps[0].key, 0x1C); /* the US Y key */
+        s = resolve(hu[l], 0x0151, &r);     /* ő */
+        CHECK_EQ_INT(s.steps[0].key, HID_KEY_LBRACKET);
+        s = resolve(hu[l], 0x0171, &r); /* ű */
+        CHECK_EQ_INT(s.steps[0].key, HID_KEY_NONUS_HASH);
+    }
+    s = resolve(&keymap_hu, '0', &r);
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_GRAVE);
+    s = resolve(&keymap_hu, 0x00ED, &r); /* í */
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_NONUS_BSLASH);
+    s = resolve(&keymap_hu, '@', &r);
+    CHECK_EQ_INT(s.steps[0].key, 0x19); /* AltGr-V; Option-Q on macOS */
+    CHECK_EQ_INT(s.steps[0].mod, HID_MOD_RALT);
+    s = resolve(&keymap_hu, 0x201E, &r); /* „ falls back to " */
+    CHECK_EQ_INT(r, KEYMAP_DEACCENTED);
+    CHECK_EQ_INT(s.steps[0].key, 0x1F);
+
+    /* On macOS the two tables differ in one thing: which of the two keys
+     * macOS swaps is which. */
+    s = resolve(&keymap_humacansi, 0x00ED, &r); /* í */
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_GRAVE);
+    s = resolve(&keymap_humaciso, 0x00ED, &r);
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_NONUS_BSLASH);
+    s = resolve(&keymap_humacansi, '@', &r);
+    CHECK_EQ_INT(s.steps[0].key, 0x14);
+    CHECK_EQ_INT(s.steps[0].mod, HID_MOD_RALT);
+    for (uint32_t c = 0x20; c <= 0x2300; c++) {
+        const hid_seq_t ansi = resolve(&keymap_humacansi, c, &r);
+        s = resolve(&keymap_humaciso, c, &r);
+        CHECK_EQ_INT(s.n, ansi.n);
+        for (uint8_t i = 0; i < s.n && i < ansi.n; i++) {
+            const uint8_t k = ansi.steps[i].key;
+            CHECK_EQ_INT(s.steps[i].mod, ansi.steps[i].mod);
+            CHECK_EQ_INT(s.steps[i].key, k == 0x35 ? 0x64 : k == 0x64 ? 0x35 : k);
+        }
+    }
+    s = resolve(&keymap_humacansi, '0', &r);
+    CHECK_EQ_INT(s.steps[0].mod, HID_MOD_NONE);
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_NONUS_BSLASH);
+    s = resolve(&keymap_humaciso, '0', &r);
+    CHECK_EQ_INT(s.steps[0].key, HID_KEY_GRAVE);
+
+    /* No layout strikes the number pad: a terminal in application keypad mode
+     * takes its keys for escape sequences, not digits. */
+    for (size_t li = 0; li < keymap_layouts_count; li++) {
+        for (uint32_t c = 0x20; c <= 0x2300; c++) {
+            s = resolve(keymap_layouts[li], c, &r);
+            for (uint8_t i = 0; i < s.n; i++) {
+                CHECK(s.steps[i].key < 0x54 || s.steps[i].key > 0x63);
+            }
+        }
+    }
 })

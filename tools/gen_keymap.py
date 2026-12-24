@@ -32,6 +32,7 @@ runtime, a hole the reader can see rather than a wrong character.
 import argparse
 import re
 import sys
+import textwrap
 
 # Windows scancode (set 1) -> USB HID usage, for every key a .klc LAYOUT
 # section can name on the main block. Numpad scancodes (0x53, 0x7e) are
@@ -227,7 +228,7 @@ def emit(meta, entries, name, symbol, klc_file=None, *, generator="tools/gen_key
         a(f" * {line}")
     a(" *")
     for line in caveat:
-        a(f" * {line}")
+        a(f" * {line}".rstrip())
     if missing:
         a(" *")
         a(" * This layout cannot type these printable ASCII characters at all;")
@@ -279,6 +280,7 @@ def main():
     ap.add_argument("klc")
     ap.add_argument("--name", required=True, help='settings token, e.g. "fr"')
     ap.add_argument("--symbol", help="C symbol (default keymap_<name>)")
+    ap.add_argument("--note", help="where Linux differs from the .klc file, for the generated header")
     ap.add_argument("--out", help="output path (default stdout)")
     args = ap.parse_args()
 
@@ -286,7 +288,8 @@ def main():
     meta, direct, dead_pos, dead_tables = parse_klc(args.klc)
     entries = build_entries(direct, dead_pos, dead_tables)
     import os
-    code = emit(meta, entries, args.name, symbol, os.path.basename(args.klc))
+    caveat = KLC_CAVEAT + ([""] + textwrap.wrap(args.note, 70) if args.note else [])
+    code = emit(meta, entries, args.name, symbol, os.path.basename(args.klc), caveat=caveat)
 
     print(f"  {args.name}: {len(entries) + 2} entries", file=sys.stderr)
     if args.out:

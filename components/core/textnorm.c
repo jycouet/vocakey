@@ -73,10 +73,17 @@ uint32_t textnorm_deaccent(uint32_t cp)
     case 0x00F9: case 0x00FA: case 0x00FB: case 0x00FC: return 'u';
     case 0x00FD: case 0x00FF: return 'y';
 
+    /* Hungarian's long vowels, outside Latin-1. */
+    case 0x0150: return 'O'; /* Ő */
+    case 0x0151: return 'o'; /* ő */
+    case 0x0170: return 'U'; /* Ű */
+    case 0x0171: return 'u'; /* ű */
+
     /* Punctuation a transcription service is apt to emit. */
     case 0x2018: case 0x2019: return '\''; /* curly single quotes */
     case 0x02BC: return '\'';               /* the Ukrainian apostrophe, as in м'ясо */
     case 0x201C: case 0x201D: return '"';  /* curly double quotes */
+    case 0x201E: return '"';               /* the low opening quote, as in „így” */
     case 0x00AB: case 0x00BB: return '"';  /* guillemets, the pt-PT quotes */
     case 0x2013: case 0x2014: return '-';  /* en/em dash */
     case 0x00A0: return ' ';               /* non-breaking space */

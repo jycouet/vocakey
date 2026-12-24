@@ -245,9 +245,10 @@ static void prefs_changed() {
 }
 
 // The keyboard layouts, in the settings page's order: the stored name, and what the picker calls it. The font has
-// Latin letters only, so the two Ukrainian layouts are named in English here
+// Latin letters only, so the two Ukrainian layouts are named in English here. `brief` is the system in few enough
+// letters to fit after the name in the settings list, where neither "macOS" nor "PC" would tell it from another
 struct LayoutChoice {
-  const char *id, *label, *os;
+  const char *id, *label, *os, *brief = nullptr;
 };
 static const LayoutChoice LAYOUTS[] = {
     {"us", "English (US)", "Any computer"},
@@ -258,10 +259,13 @@ static const LayoutChoice LAYOUTS[] = {
     {"es-la", "Español (Latam)", "Windows / Linux"},
     {"fr", "Français (AZERTY)", "Windows / Linux"},
     {"it", "Italiano", "Windows / Linux"},
+    {"hu", "Magyar", "Windows / Linux"},
     {"abnt2", "Português (Brasil)", "Windows / Linux"},
     {"pt", "Português (Portugal)", "Windows / Linux"},
     {"se", "Svenska", "Windows / Linux"},
     {"ua", "Ukrainian", "Windows / Linux"},
+    {"hu-mac-ansi", "Magyar", "macOS (ANSI)", "Mac ANSI"},
+    {"hu-mac-iso", "Magyar", "macOS (ISO)", "Mac ISO"},
     {"se-mac", "Svenska", "macOS"},
     {"ua-mac", "Ukrainian", "macOS"},
 };

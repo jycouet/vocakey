@@ -23,6 +23,7 @@ export const LAYOUT_GROUPS: [group: string, layouts: Layout[]][] = [
       ['es-la', 'Español — Latinoamérica'],
       ['fr', 'Français (AZERTY)'],
       ['it', 'Italiano'],
+      ['hu', 'Magyar'],
       ['abnt2', 'Português — Brasil (ABNT2)'],
       ['pt', 'Português — Portugal'],
       ['se', 'Svenska'],
@@ -32,6 +33,9 @@ export const LAYOUT_GROUPS: [group: string, layouts: Layout[]][] = [
   [
     'macOS',
     [
+      // Two, by how macOS classified this keyboard: with the wrong one, í comes out as 0
+      ['hu-mac-ansi', 'Magyar (Hungarian, ANSI)'],
+      ['hu-mac-iso', 'Magyar (Hungarian, ISO)'],
       ['se-mac', 'Svenska (Swedish - Pro)'],
       ['ua-mac', 'Українська (Ukrainian)'],
     ],

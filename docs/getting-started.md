@@ -71,7 +71,8 @@ hotspot), and shows how to join it:
 5. Under **Keyboard**, pick the layout your computer is set to. That is its
    keyboard language: English (US), Deutsch and so on. You find it in your
    computer's keyboard settings. If the two don't match, some letters and
-   symbols come out wrong.
+   symbols come out wrong. Hungarian has two versions for a Mac: if í is typed
+   as 0, pick the other one.
 6. Tap **Save and connect**.
 
 VocaKey saves your settings and joins your Wi-Fi. When its screen says

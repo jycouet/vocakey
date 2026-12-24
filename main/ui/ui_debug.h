@@ -55,7 +55,7 @@
 // device's name on the Bluetooth screen is a made-up one (`ui hotspot`), and the screen never dims. A real BOOT press
 // on the main screen still starts a real dictation: nobody touches the board during a take.
 //   ui demo 1|0        on / off (off by default, and after every reset)
-//   ui set KEY N       demo mode only — a setting as the screens show it: layout (0..13), sendkey (0..3), rotation
+//   ui set KEY N       demo mode only — a setting as the screens show it: layout (0..16), sendkey (0..3), rotation
 //                      (0 upright, 1 upside down, 2 automatic), bright (0..8), alwayson (0|1), dim (seconds, 0 never),
 //                      volume (0..100), bluetooth (0|1), saver (0|1: Battery saver), profile (1..4: the transcription
 //                      profile in use, among demo mode's four made-up ones; the stored ones never show in demo mode)

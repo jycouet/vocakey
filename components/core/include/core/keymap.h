@@ -59,6 +59,11 @@ extern const keymap_layout_t keymap_se;     /* Swedish */
 extern const keymap_layout_t keymap_semac;  /* Swedish - Pro, on macOS */
 extern const keymap_layout_t keymap_ua;     /* Ukrainian (Enhanced) */
 extern const keymap_layout_t keymap_uamac;  /* Ukrainian, on macOS */
+extern const keymap_layout_t keymap_hu;     /* Hungarian (QWERTZ) */
+/* Hungarian on macOS, twice: 0 and í are on two keys that macOS swaps by how
+ * it classified this keyboard (tools/gen_keymap_mac.py, --keyboard-type). */
+extern const keymap_layout_t keymap_humacansi;
+extern const keymap_layout_t keymap_humaciso;
 
 /* Every built-in layout, for tests and UIs that enumerate them. */
 extern const keymap_layout_t *const keymap_layouts[];

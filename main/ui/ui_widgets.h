@@ -219,7 +219,7 @@ static void switch_draw(const Switch &w) {
 // A card has a title and, optionally, a subtitle, an icon in a coloured disc at the left, and at the right either a
 // check mark or a switch. Whoever owns the list describes row k each frame through a callback; a row's texts may
 // change from frame to frame (the items notice).
-#define CL_ROWS 16
+#define CL_ROWS 20  // the most a list holds: the layouts are the longest (HALO_LIST_MAX, less the header, is the limit)
 #define CL_W 328.0f    // 20 px to each screen edge
 #define CL_H 104.0f    // a card with a subtitle
 #define CL_H1 80.0f    // a card with a title only

@@ -39,6 +39,11 @@ TEST_MAIN("textnorm", {
     CHECK_EQ_INT(textnorm_deaccent(0x00E7), 'c'); /* ç */
     CHECK_EQ_INT(textnorm_deaccent(0x00C7), 'C'); /* Ç */
     CHECK_EQ_INT(textnorm_deaccent(0x00F5), 'o'); /* õ */
+    CHECK_EQ_INT(textnorm_deaccent(0x0151), 'o'); /* ő */
+    CHECK_EQ_INT(textnorm_deaccent(0x0150), 'O'); /* Ő */
+    CHECK_EQ_INT(textnorm_deaccent(0x0171), 'u'); /* ű */
+    CHECK_EQ_INT(textnorm_deaccent(0x0170), 'U'); /* Ű */
+    CHECK_EQ_INT(textnorm_deaccent(0x201E), '"'); /* „ */
     CHECK_EQ_INT(textnorm_deaccent(0x2019), '\''); /* ’ */
     CHECK_EQ_INT(textnorm_deaccent(0x201C), '"');  /* “ */
     CHECK_EQ_INT(textnorm_deaccent(0x00AB), '"');  /* « */
