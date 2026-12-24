@@ -83,6 +83,10 @@ static const char *const CORPUS[] = {
     /* 16 nothing to type: an empty answer, and one that is only whitespace */
     "",
     " \n\t ",
+    /* 18 Hungarian: "Öt szép szűzlány őrült írót nyúz. „Árvíztűrő” tükörfúrógép: 100 Ft, 2026. ŐŰÍ" */
+    "\xc3\x96t sz\xc3\xa9p sz\xc5\xb1zl\xc3\xa1ny \xc5\x91r\xc3\xbclt \xc3\xadr\xc3\xb3t ny\xc3\xbaz. "
+    "\xe2\x80\x9e\xc3\x81rv\xc3\xadzt\xc5\xb1r\xc5\x91\xe2\x80\x9d t\xc3\xbck\xc3\xb6rf\xc3\xbar\xc3\xb3g\xc3\xa9p: "
+    "100 Ft, 2026. \xc5\x90\xc5\xb0\xc3\x8d",
 };
 #define N_CORPUS (sizeof(CORPUS) / sizeof(CORPUS[0]))
 

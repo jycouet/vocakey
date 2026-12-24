@@ -75,6 +75,7 @@ static void pick_open(const Picker &p) {
 }
 
 // The keyboard layout of the computer being typed into
+static_assert(N_LAYOUTS <= CL_ROWS && CL_ROWS < HALO_LIST_MAX, "the picker would leave the last layouts out");
 static const Picker PICK_LAYOUT = {
     "Layout", N_LAYOUTS, true,
     [](int k) { return LAYOUTS[k].label; },
@@ -608,13 +609,14 @@ static void settings_row(int k, CardRow &r) {
       break;
     case SE_LAYOUT: {
       r.title = "Keyboard", r.icon = "\uf11c", r.color = 0xFDD663;
-      // A layout that exists once for Windows and Linux and once for macOS says which: the two share a name, and
+      // A layout that exists once for Windows and Linux and again for macOS says which: they share a name, and
       // the wrong twin would otherwise look right here while typing the wrong characters. "PC" because the picker's
       // own "Windows / Linux" does not fit beside the name
       const LayoutChoice &l = LAYOUTS[I.layout >= 0 && I.layout < N_LAYOUTS ? I.layout : 0];
       bool twin = false;
       for (int i = 0; i < N_LAYOUTS; i++) twin |= &LAYOUTS[i] != &l && !strcmp(LAYOUTS[i].label, l.label);
-      if (twin) snprintf(se_layout, sizeof(se_layout), "%s, %s", l.label, !strcmp(l.os, "macOS") ? "macOS" : "PC");
+      if (twin)
+        snprintf(se_layout, sizeof(se_layout), "%s, %s", l.label, l.brief ? l.brief : !strcmp(l.os, "macOS") ? "macOS" : "PC");
       r.sub = twin ? se_layout : l.label;
       break;
     }

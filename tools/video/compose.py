@@ -530,7 +530,7 @@ class Showcase:
         kickers = [(-0.05, 13.25, "SETTINGS, ON THE DEVICE"), (13.15, None, "FIRST SETUP")]
         tour = [
             (0.0, 3.95, "USB or Bluetooth", "One switch decides where the typing goes"),
-            (3.85, 7.95, "Match your computer's\nkeyboard layout", "14 layouts, so accented letters come out right"),
+            (3.85, 7.95, "Match your computer's\nkeyboard layout", "17 layouts, so accented letters come out right"),
             (7.85, 13.25, "Brightness and\nAlways On", "Left alone, the screen dims instead of going dark"),
             (13.15, None, "Set up from your phone", "Scan the code, then enter your Wi-Fi\nand transcription service"),
         ]

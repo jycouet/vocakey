@@ -260,7 +260,9 @@ root. A patch that stops applying fails the build and names itself.
 ### Keyboard layouts are generated, never written from memory
 
 - Windows/Linux tables come from `tools/gen_keymap.py` (Microsoft `.klc` files, which are not committed).
-- macOS tables come from `tools/gen_keymap_mac.py` (`UCKeyTranslate` on an installed layout).
+- macOS tables come from `tools/gen_keymap_mac.py` (`UCKeyTranslate` on an installed layout). macOS swaps two keys
+  (HID 0x35 and 0x64) by whether it classified the keyboard as ANSI or ISO, and the device cannot tell which: a table
+  leaves both out, except Hungarian's, which needs them and so has one for each (`--keyboard-type`).
 - `keymap_us`, `keymap_abnt2` and `keymap_pt` are maintained by hand.
 - Adding a layout takes:
   - the generator run

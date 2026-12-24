@@ -126,11 +126,12 @@ describe('hotspot', () => {
     expect(await attr('#pass', 'autocomplete')).toBe('current-password');
     expect(await attr('#lang', 'placeholder')).toBe('Detected from speech');
     const layouts = await page.$$eval('#layout option', (o) => o.map((x) => (x as HTMLOptionElement).value));
-    expect(layouts).toEqual(['us', 'uk', 'us-intl', 'de', 'es', 'es-la', 'fr', 'it', 'abnt2', 'pt', 'se', 'ua', 'se-mac', 'ua-mac']);
+    expect(layouts).toEqual(['us', 'uk', 'us-intl', 'de', 'es', 'es-la', 'fr', 'it', 'hu', 'abnt2', 'pt', 'se', 'ua', 'hu-mac-ansi', 'hu-mac-iso', 'se-mac', 'ua-mac']);
     const labels = await page.$$eval('#layout option', (o) => o.map((x) => x.textContent));
     expect(labels[0]).toBe('English (US) — any computer');
     expect(labels).toContain('Español — Latinoamérica');
     expect(labels).toContain('Українська (Ukrainian)');
+    expect(labels).toContain('Magyar (Hungarian, ANSI)');
     const groups = await page.$$eval('#layout optgroup', (o) => o.map((x) => (x as HTMLOptGroupElement).label));
     expect(groups).toEqual(['Windows / Linux', 'macOS']);
   });
